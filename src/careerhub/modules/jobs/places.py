@@ -243,10 +243,8 @@ def fold(text: str) -> str:
 
 #: Short forms that begin many city names, and the word they stand for.
 _SHORT_FORMS = {"st": "saint", "ste": "sainte", "ft": "fort", "mt": "mount"}
-
-
-#: "D.C.", "L.A.": single letters with dots, read as one word.
-_INITIALS = re.compile(r"\b(?:[a-z]\.){2,}")
+#: "D.C.", "L.A", single letters with dots between them, read as one word.
+_INITIALS = re.compile(r"\b(?:[a-z]\.)+[a-z]\b\.?")
 #: The okina (U+02BB) in Hawaiian names, and the apostrophe of a possessive ("St. John's").
 _DROPPED = re.compile(r"\u02bb|['\u2018\u2019`](?=s\b)")
 

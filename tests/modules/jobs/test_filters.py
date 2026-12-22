@@ -332,6 +332,8 @@ def test_prefilter_ignores_accents_when_matching_places(
         ("Winston\u2212Salem, NC", "Winston-Salem, NC"),
         ("Los Angeles, CA", "L.A., CA"),
         ("NYC.Manhattan, NY", "New York, NY"),
+        ("L.A., CA", "L.A, CA"),
+        ("東京都, 日本", "東京, 日本"),
     ],
 )
 def test_prefilter_accepts_other_spellings_of_a_wanted_city(

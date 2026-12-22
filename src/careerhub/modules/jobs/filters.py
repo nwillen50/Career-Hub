@@ -104,9 +104,10 @@ def _city(place: str) -> str:
 def _names_city(city: str, place: str) -> bool:
     """Say whether `place` names `city`. A very short name must be a whole word.
 
-    "la" (from "L.A.") is inside "Dallas" and "Atlanta", which are not Los Angeles.
+    "la" (from "L.A.") is inside "Dallas" and "Atlanta", which are not Los Angeles. This is only
+    for Latin letters: Japanese or Chinese names are often two characters, with no word spaces.
     """
-    if len(city) <= 3:
+    if len(city) <= 3 and city.isascii():
         return re.search(rf"(?<!\w){re.escape(city)}(?!\w)", place) is not None
     return city in place
 
