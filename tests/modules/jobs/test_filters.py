@@ -210,6 +210,77 @@ def test_different_words_that_start_the_same_are_not_matched(title: str) -> None
     assert result.passed and result.uncertain == []
 
 
+@pytest.mark.parametrize(
+    ("title", "excluded"),
+    [
+        ("Machine Learning Engineer", "machine operator"),
+        ("Assistant to the President", "vice president"),
+        ("President, Vice Media", "vice president"),
+        ("Series C Startup Engineer", "C++"),
+        ("C Developer", "C#"),
+        ("C++ Developer", "C"),
+        ("ベッド 販売", "ペット"),
+        ("データ Analyst", "データ entry"),
+    ],
+)
+def test_a_title_with_only_part_of_an_excluded_entry_passes(title: str, excluded: str) -> None:
+    """CH-224: a phrase is excluded as a phrase, not word by word."""
+    assert titled(title, [excluded]).passed
+
+
+@pytest.mark.parametrize(
+    ("title", "excluded"),
+    [
+        ("Vice President, Sales", "vice president"),
+        ("Vice-President of Sales", "Vice  President"),
+        ("Senior C++ Developer", "c++"),
+        ("Developer (C#)", "C#"),
+        ("S\u00e9nior Engineer", "senior"),
+        ("Ing\u00e9nieur logiciel", "ing\u00e9nieur"),
+        ("Engineer#2", "engineer"),
+        ("Sales_Lead", "sales"),
+        ("Staff Engineer", "senior, staff"),
+        ("Staff Engineer", "senior | staff"),
+        ("Senior工程师", "senior"),
+        ("Salesforce™ Developer", "salesforce"),
+        ("Engineer², Platform", "engineer"),
+        ("Intern# 1234", "intern"),
+        ("C#Developer", "c#"),
+        ("C♯ Developer", "c#"),
+        ("CI/CD Engineer", "CI/CD"),
+        ("Part\u2013Time Cashier", "part-time"),
+        ("Engineer (Contract)", "engineer (contract)"),
+    ],
+)
+def test_a_whole_excluded_entry_still_rejects(title: str, excluded: str) -> None:
+    result = titled(title, [excluded])
+    assert not result.passed
+    assert "excluded word(s)" in result.reasons[0]
+
+
+def test_a_loose_form_inside_a_phrase_is_flagged_not_rejected() -> None:
+    result = titled("Machine Operators, Night Shift", ["machine operator"])
+    assert result.passed
+    assert any("'machine operators'" in note for note in result.uncertain)
+
+
+@pytest.mark.parametrize(
+    "title", ["Software Engineer, Data (Entry Level)", "Software Engineer, Data / Entry Level"]
+)
+def test_a_phrase_split_by_punctuation_is_flagged_not_rejected(title: str) -> None:
+    result = titled(title, ["data entry"])
+    assert result.passed
+    assert any("'data entry'" in note for note in result.uncertain)
+
+
+def test_a_huge_title_is_checked_quickly() -> None:
+    assert titled("data " * 100_000, ["data " * 5_000 + "x", "senior"]).passed
+
+
+def test_blank_and_symbol_only_entries_exclude_nothing() -> None:
+    assert titled("Software Engineer", ["", "  ", "!!", "-"]).passed
+
+
 def test_an_exact_hit_and_a_loose_hit_are_reported_separately() -> None:
     result = titled("Sr. Intern", ["intern", "senior"])
     assert not result.passed and "intern" in result.reasons[0]

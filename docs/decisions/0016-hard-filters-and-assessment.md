@@ -16,7 +16,8 @@ explanation, model, and prompt version (CH-26). Hard constraints come from `pref
    and the score columns that CH-67 fills (`fit_score`, `explanation`, `model_used`,
    `prompt_version`, `rubric_version`). Odds and urgency (in the PRD's entity) are added when
    something computes them.
-2. **Filters are pure code** (no model): excluded companies, excluded title words (whole words),
+2. **Filters are pure code** (no model): excluded companies, excluded title words (whole words;
+   an entry of several words matches only as that phrase, CH-224),
    locations by city or remote, minimum salary against the top of the listed range.
 3. **Reject only on facts we have.** A missing location or salary is recorded under `uncertain`
    and the job passes. Every rejection stores a plain-English reason in `filter_results`.

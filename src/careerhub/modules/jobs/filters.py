@@ -21,7 +21,12 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.places import country_matches, parse_places, place_key
+from careerhub.modules.jobs.places import (
+    country_matches,
+    drop_accents,
+    parse_places,
+    place_key,
+)
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
 from careerhub.profile.models import HardConstraints
@@ -36,8 +41,32 @@ class FilterResult:
     uncertain: list[str] = field(default_factory=list)
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", text.lower()))
+#: One word of a title. "C++", "C#" and "F#" are words of their own, not a single letter.
+_WORD = re.compile(r"(?<![a-z0-9])(?:c\+\+|[cf]#)|[a-z0-9]+")
+#: Punctuation that ends a phrase: "Data (Entry Level)" does not say "data entry".
+_PHRASE_BREAK = re.compile(r"[,;:|()\[\]\u2022\u00b7\u3001]|\s[-/\u2013\u2014]\s")
+#: Titles are at most 500 characters in the database; anything longer is not a real title.
+_TITLE_LIMIT = 1000
+#: Separators between entries when someone writes a list as one entry ("senior, staff").
+_ENTRY_BREAK = re.compile(r"[,;|\n\u3001]")
+
+
+def _words(text: str) -> list[str]:
+    """Return the words of `text` in order, lowercase and without accents (Latin letters only)."""
+    return _WORD.findall(drop_accents(text).replace("\u266f", "#"))  # the sharp sign, as in C#
+
+
+def _has_other_script(text: str) -> bool:
+    """Say whether `text` has letters `_words` can't read, such as Japanese."""
+    return any(ch.isalpha() and not ch.isascii() for ch in drop_accents(text))
+
+
+def _contains(words: list[str], allowed: list[set[str]]) -> list[str] | None:
+    """Return the first run of `words` whose every word is in the matching `allowed` set."""
+    for start in range(len(words) - len(allowed) + 1):
+        if all(words[start + i] in forms for i, forms in enumerate(allowed)):
+            return words[start : start + len(allowed)]
+    return None
 
 
 #: Endings that still mean the same word: "intern" matches "interns" and "internship", but
@@ -72,18 +101,34 @@ def _loose_forms(word: str) -> set[str]:
 
 
 def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str]]:
-    """Return (exact hits, loose-hit explanations) of excluded words in `title`.
+    """Return (exact hits, loose-hit explanations) of excluded entries in `title`.
 
-    An exact hit is the same whole word. A loose hit is a plural or ending of it, or an
-    abbreviation ("Sr." for "senior"); it is reported with the words involved so it can be shown.
+    An exact hit is the same whole word, or for an entry of several words ("vice president") the
+    same words in a row: one of its words alone is not a hit (CH-224). A loose hit has a plural or
+    ending of a word, an abbreviation ("Sr." for "senior"), or a phrase split by punctuation; it is
+    reported with the words involved so it can be shown. An entry in another script matches nothing.
     """
-    title_words = _words(title)
-    exact = sorted(title_words & _words(" ".join(excluded)))
-    loose = []
-    for word in sorted(_words(" ".join(excluded)) - set(exact)):
-        for found in sorted(title_words & _loose_forms(word)):
-            loose.append(f"'{found}' in the title looks like your excluded word '{word}'")
-    return exact, loose
+    title = title[:_TITLE_LIMIT]
+    all_words = _words(title)
+    parts = [_words(part) for part in _PHRASE_BREAK.split(title)]
+    exact: set[str] = set()
+    loose: dict[str, str] = {}
+    for entry in _ENTRY_BREAK.split("\n".join(excluded)):
+        wanted = _words(entry)
+        if not wanted or _has_other_script(entry):
+            continue
+        name = " ".join(wanted)
+        same = [{word} for word in wanted]
+        # An entry with its own punctuation ("engineer (contract)") is looked for across it.
+        where = [all_words] if _PHRASE_BREAK.search(entry) else parts
+        if any(_contains(part, same) for part in where):
+            exact.add(name)
+        elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
+            loose[name] = " ".join(found)
+    return sorted(exact), [
+        f"'{found}' in the title looks like your excluded word '{name}'"
+        for name, found in sorted(loose.items())
+    ]
 
 
 def _aliases(city: str, extra: list[str]) -> set[str]:

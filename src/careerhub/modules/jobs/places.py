@@ -234,6 +234,17 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
 _NO_DECOMPOSITION = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe"})
 
 
+def drop_accents(text: str) -> str:
+    """Lowercase `text` and drop Latin accents only: other scripts and symbols are unchanged.
+
+    Unlike `fold`, "™" stays a symbol (not the letters "tm") and Japanese marks, which tell letters
+    apart, are kept. Used for job titles (CH-224).
+    """
+    split = unicodedata.normalize("NFD", text.lower())
+    kept = re.sub(r"[\u0300-\u036f]", "", split)
+    return unicodedata.normalize("NFC", kept).translate(_NO_DECOMPOSITION)
+
+
 def fold(text: str) -> str:
     """Lowercase `text` and drop accents: "Zürich" equals "Zurich", "Łódź" equals "Lodz"."""
     decomposed = unicodedata.normalize("NFKD", text.lower())

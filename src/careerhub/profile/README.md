@@ -36,7 +36,7 @@ hard_constraints:
   onsite_ok: true     # onsite jobs pass only in one of your locations
   min_salary_usd: 90000
   excluded_companies: [Acme]
-  excluded_title_words: [senior]
+  excluded_title_words: [senior, vice president]   # a phrase matches only as a phrase
 timeline: {earliest_start: 2027-06-01}
 weekly_time_budget_hours: 6
 company_aliases: {"Old Name Labs": "New Name"}   # optional; loops are rejected

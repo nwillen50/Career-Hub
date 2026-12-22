@@ -155,6 +155,10 @@ Excluded title words match the exact word (rejects the job) and also plurals, en
 abbreviations: "intern" also sees "interns" and "internship", "senior" sees "Sr.", "manager" sees
 "Mgr". Those looser hits never filter a job out: they are listed as *uncertain* with the words
 involved ("'sr' in the title looks like your excluded word 'senior'"). "Internal" is not "intern".
+An entry of several words ("vice president") matches only as that phrase, never one of its words
+alone (CH-224); if punctuation splits it in the title, the job is only flagged. A comma, semicolon
+or "|" inside an entry separates entries; a "/" does not. "C++" and "C#" are not the letter C, and
+accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
 Places match by city substring as before, and also by built-in metro names (NYC, Manhattan, SF, Bay
 Area, DC...) and your own `location_aliases` in `preferences.yaml`, as whole words only.
 
