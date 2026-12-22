@@ -114,7 +114,8 @@ visa sponsorship, and deadline and lists every miss. File format and scoring rul
 
 `assess_filters(session, job, preferences.hard_constraints)` saves an `Assessment` with
 `filter_passed` and `filter_results` (`reasons` for a rejection, `uncertain` for facts it couldn't
-check). A job is rejected only when a known fact breaks a rule; missing information passes. See
+check). A job is rejected only when a known fact breaks a rule; missing information passes, and so does
+pay that can't be yearly dollars or dates that contradict each other (CH-225). See
 [ADR-0016](../../../../docs/decisions/0016-hard-filters-and-assessment.md).
 
 `prefilter(session, job, constraints)` (CH-216) runs before extraction, with no model: only an

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.filters import apply_filters, assess_filters, prefilter
+from careerhub.profile.eligibility import Eligibility
 from careerhub.profile.models import HardConstraints
 
 
@@ -465,3 +467,31 @@ def test_filters_survive_hostile_listed_locations(hostile: str) -> None:
     )
     result = apply_filters(job(title="Senior (x+)+ ‮ Engineer", location=hostile), None, constraints)
     assert isinstance(result.passed, bool)
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(None, 45), (None, 120), (40, 45), (None, 0), (120_000, 12_000), (120_000, 80_000)],
+)
+def test_pay_that_cannot_be_a_yearly_range_is_uncertain_not_rejected(
+    low: int | None, high: int
+) -> None:
+    """CH-225: a model may return hourly pay, thousands, or a range that contradicts itself."""
+    fields = JobFields(salary_min_usd=low, salary_max_usd=high)
+    result = apply_filters(job(), fields, HardConstraints(min_salary_usd=90_000))
+    assert result.passed
+    assert any("pay" in note for note in result.uncertain)
+
+
+def test_a_believable_low_yearly_range_still_rejects() -> None:
+    fields = JobFields(salary_min_usd=30_000, salary_max_usd=40_000)
+    assert not apply_filters(job(), fields, HardConstraints(min_salary_usd=90_000)).passed
+
+
+def test_a_graduation_window_that_ends_before_it_starts_is_uncertain() -> None:
+    fields = JobFields(graduation_earliest=date(2028, 1, 1), graduation_latest=date(2026, 1, 1))
+    result = apply_filters(
+        job(), fields, HardConstraints(), Eligibility(graduation=date(2027, 5, 1))
+    )
+    assert result.passed
+    assert any("graduation window" in note for note in result.uncertain)

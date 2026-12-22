@@ -89,6 +89,10 @@ BUILT_IN_PLACES = (
 )
 
 
+#: Less than this is not a full-time year in dollars; it is an hourly rate or thousands.
+LOWEST_YEARLY_PAY = 10_000
+
+
 def _loose_forms(word: str) -> set[str]:
     """Return the other words that count as `word` (plurals, endings, abbreviations)."""
     forms = {word + suffix for suffix in _SUFFIXES}
@@ -195,6 +199,15 @@ def _location_ok(
     return False, f"located in {', '.join(job_places)}, outside your locations"
 
 
+def _believable_pay(low: int | None, top: int) -> bool:
+    """Say whether a model's pay range can be yearly dollars (CH-225).
+
+    A model sometimes returns hourly pay (45), thousands (120), or a range whose top is below its
+    bottom. Those are misreadings, not facts, so they must not reject a job.
+    """
+    return top >= LOWEST_YEARLY_PAY and (low is None or low <= top)
+
+
 def _eligibility(
     fields: JobFields | None, me: Eligibility, reasons: list[str], uncertain: list[str]
 ) -> None:
@@ -218,6 +231,8 @@ def _eligibility(
     if low or high:
         if me.graduation is None:
             uncertain.append("targets a graduation window; your graduation date isn't known")
+        elif low and high and low > high:
+            uncertain.append("targets a graduation window, but its dates contradict each other")
         elif (high and me.graduation > high) or (low and me.graduation < low):
             window = f"{low or 'any time'} to {high or 'any time'}"
             reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
@@ -271,6 +286,8 @@ def apply_filters(
         top = fields.salary_max_usd if fields else None
         if top is None:
             uncertain.append("no salary was listed")
+        elif not _believable_pay(fields.salary_min_usd if fields else None, top):
+            uncertain.append(f"the listed pay (${top:,}) doesn't read as a yearly range")
         elif top < constraints.min_salary_usd:
             reasons.append(f"pay tops out at ${top:,}, below your ${constraints.min_salary_usd:,}")
     me = eligibility or Eligibility()
