@@ -241,6 +241,30 @@ def fold(text: str) -> str:
     return stripped.translate(_NO_DECOMPOSITION)
 
 
+#: Short forms that begin many city names, and the word they stand for.
+_SHORT_FORMS = {"st": "saint", "ste": "sainte", "ft": "fort", "mt": "mount"}
+
+
+#: "D.C.", "L.A.": single letters with dots, read as one word.
+_INITIALS = re.compile(r"\b(?:[a-z]\.){2,}")
+#: The okina (U+02BB) in Hawaiian names, and the apostrophe of a possessive ("St. John's").
+_DROPPED = re.compile(r"\u02bb|['\u2018\u2019`](?=s\b)")
+
+
+def place_key(text: str) -> str:
+    """Return `text` spelled one way, only for comparing places (CH-223). Never shown.
+
+    On top of `fold`, it treats dots, apostrophes and hyphens as spaces, drops invisible
+    characters, and writes out short forms: "St. Louis" equals "Saint Louis", "Winston-Salem"
+    equals "Winston Salem". Commas stay, so "Boston, MA" still reads as a city and its state.
+    """
+    visible = "".join(ch for ch in fold(text) if unicodedata.category(ch) != "Cf")
+    joined = _DROPPED.sub("", _INITIALS.sub(lambda m: m[0].replace(".", "") + " ", visible))
+    plain = re.sub(r"[-\u2010-\u2015\u2212.'\u2018\u2019`]", " ", joined)
+    spelled = re.sub(r"\w+", lambda word: _SHORT_FORMS.get(word[0], word[0]), plain)
+    return " ".join(spelled.split()).replace(" ,", ",")
+
+
 def country_matches(wanted: str, places: Iterable[Place]) -> bool:
     """Say whether `wanted` ("Germany", "DE", "Munich, Germany") names a country some place is in.
 
@@ -253,7 +277,7 @@ def country_matches(wanted: str, places: Iterable[Place]) -> bool:
     for place in places:
         if place.country != target.country:
             continue
-        if target.city is not None and fold(place.city or "") != fold(target.city):
+        if target.city is not None and place_key(place.city or "") != place_key(target.city):
             continue
         if target.region is not None and place.region != target.region:
             continue

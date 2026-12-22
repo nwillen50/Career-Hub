@@ -330,3 +330,21 @@ def test_extraction_reads_target_companies_first_then_the_newest() -> None:
     jobs = [make(1, "Other", 25), make(2, "Acme", 1), make(3, "Acme", 20), make(4, "Other", 5)]
     ordered = extraction_order(jobs, {"acme"}, {})
     assert [j.id for j in ordered] == [3, 2, 1, 4]
+
+
+def test_an_early_rejection_ends_when_the_preference_changes_even_if_no_model_answers(
+    env: Any,
+) -> None:
+    """CH-223: the old reason must not stay on a job the current preferences allow."""
+    engine, data = env
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    (data / "profile" / "preferences.yaml").write_text("hard_constraints: {}\n")
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(model_ok=False), NOW)
+    with session_factory(engine)() as session:
+        senior = session.scalars(
+            select(Assessment).join(Job).where(Job.title.like("Senior%"))
+        ).one()
+        assert senior.filter_passed
+        assert senior.filter_results["reasons"] == []
+        assert not senior.filter_results.get("prefiltered")
+        assert senior.fit_score is None  # allowed again, but still waiting to be read

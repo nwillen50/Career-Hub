@@ -315,6 +315,67 @@ def test_prefilter_ignores_accents_when_matching_places(
 
 
 @pytest.mark.parametrize(
+    ("listed", "wanted"),
+    [
+        ("Saint Louis, MO", "St. Louis, MO"),
+        ("St Louis, MO", "St. Louis, MO"),
+        ("St. Paul, MN", "Saint Paul, MN"),
+        ("Ft. Worth, TX", "Fort Worth, TX"),
+        ("Winston Salem, NC", "Winston-Salem, NC"),
+        ("Coeur d\u2019Alene, ID", "Coeur d'Alene, ID"),
+        ("Bos\u200bton, MA", "Boston, MA"),
+        ("St.Louis, MO", "St. Louis, MO"),
+        ("Coeur d\u2018Alene, ID", "Coeur d'Alene, ID"),
+        ("K\u0101ne\u02bbohe, HI", "Kaneohe, HI"),
+        ("O Fallon, MO", "O'Fallon, MO"),
+        ("St. Johns, NL", "St. John's, NL"),
+        ("Winston\u2212Salem, NC", "Winston-Salem, NC"),
+        ("Los Angeles, CA", "L.A., CA"),
+        ("NYC.Manhattan, NY", "New York, NY"),
+    ],
+)
+def test_prefilter_accepts_other_spellings_of_a_wanted_city(
+    session: Session, listed: str, wanted: str
+) -> None:
+    saved = _stored(session, "Analyst", listed)
+    assert prefilter(session, saved, HardConstraints(locations=[wanted])) is None
+
+
+@pytest.mark.parametrize(
+    ("listed", "wanted"),
+    [
+        ("Saint Paul, MN", "St. Louis, MO"),
+        ("Fort Wayne, IN", "Ft. Worth, TX"),
+        ("Stamford, CT", "St. Louis, MO"),
+        ("Dallas, TX", "L.A., CA"),
+        ("Atlanta, GA", "LA, CA"),
+    ],
+)
+def test_prefilter_still_rules_out_a_different_city(
+    session: Session, listed: str, wanted: str
+) -> None:
+    saved = _stored(session, "Analyst", listed)
+    assert prefilter(session, saved, HardConstraints(locations=[wanted])) is not None
+
+
+def test_an_alias_still_matches_after_an_apostrophe() -> None:
+    limits = HardConstraints(
+        locations=["Barcelona, Spain"], location_aliases={"Barcelona, Spain": ["Hospitalet"]}
+    )
+    assert apply_filters(job(location="L'Hospitalet de Llobregat, Spain"), None, limits).passed
+
+
+def test_prefilter_clears_a_rejection_the_full_filters_saved(session: Session) -> None:
+    """With no model set up, `assess_filters` rejects unread jobs; that must not stick either."""
+    saved = _stored(session, "Analyst", "Dallas, TX")
+    assert not assess_filters(
+        session, saved, HardConstraints(locations=["Boston, MA"])
+    ).filter_passed
+    assert prefilter(session, saved, HardConstraints()) is None
+    assert session.scalars(select(Assessment)).one().filter_passed
+
+
+@pytest.mark.parametrize(
     "hostile",
     [
         "",

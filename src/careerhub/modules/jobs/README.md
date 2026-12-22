@@ -121,7 +121,9 @@ check). A job is rejected only when a known fact breaks a rule; missing informat
 excluded company, an excluded title word, or a listed place outside every wanted place (and not
 remote/hybrid/anywhere, or missing) rule a job out. It saves the failing `Assessment` with
 `prefiltered: true`, and the nightly run never sends that posting to a model. Anything unsure
-goes on to extraction.
+goes on to extraction. Places are compared by `places.place_key`, so "St. Louis" matches "Saint
+Louis" and "Winston-Salem" matches "Winston Salem" (CH-223). If a preference change means a job is
+no longer ruled out, the saved rejection is cleared at once, even if no model can read the job yet.
 
 ## Scoring
 

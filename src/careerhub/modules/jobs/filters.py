@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.places import country_matches, fold, parse_places
+from careerhub.modules.jobs.places import country_matches, parse_places, place_key
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
 from careerhub.profile.models import HardConstraints
@@ -88,7 +88,7 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
 
 def _aliases(city: str, extra: list[str]) -> set[str]:
     """Return the other names for `city`: the built-in metro groups plus the user's own."""
-    names = {" ".join(fold(name).split()) for name in extra}
+    names = {place_key(name) for name in extra}
     for group in BUILT_IN_PLACES:
         if city in group:
             names.update(group)
@@ -97,8 +97,18 @@ def _aliases(city: str, extra: list[str]) -> set[str]:
 
 
 def _city(place: str) -> str:
-    """Return the city part of "Boston, MA" in lowercase."""
-    return " ".join(fold(place.split(",")[0]).split())
+    """Return the city part of "Boston, MA", spelled for comparing (see `place_key`)."""
+    return place_key(place.split(",")[0])
+
+
+def _names_city(city: str, place: str) -> bool:
+    """Say whether `place` names `city`. A very short name must be a whole word.
+
+    "la" (from "L.A.") is inside "Dallas" and "Atlanta", which are not Los Angeles.
+    """
+    if len(city) <= 3:
+        return re.search(rf"(?<!\w){re.escape(city)}(?!\w)", place) is not None
+    return city in place
 
 
 def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
@@ -123,7 +133,7 @@ def _location_ok(
         return True, ""  # a remote job passes from anywhere
     if not job_places:
         return None, "no location was found for this job"
-    places = [" ".join(fold(place).split()) for place in job_places]
+    places = [place_key(place) for place in job_places]
     read_places = parse_places(job_places)
     for wanted in constraints.locations:
         if country_matches(
@@ -131,7 +141,7 @@ def _location_ok(
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
         city = _city(wanted)
-        if city and any(city in place for place in places):
+        if city and any(_names_city(city, place) for place in places):
             return True, ""
         names = _aliases(city, constraints.location_aliases.get(wanted, []))
         if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
@@ -279,9 +289,15 @@ def prefilter(
     if not sure or _REMOTE_HINTS.search(job.location or ""):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases)
-    if result.passed:
-        return None
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
+    if result.passed:
+        if assessment is not None and not assessment.filter_passed:
+            # An earlier run ruled this unread job out, but today's rules don't. Drop the old
+            # reason now: a model may not get to the job for days (daily cap) (CH-223).
+            assessment.filter_passed = True
+            assessment.filter_results = {"reasons": [], "uncertain": result.uncertain}
+            session.commit()
+        return None
     if assessment is None:
         assessment = Assessment(job_id=job.id)
         session.add(assessment)
