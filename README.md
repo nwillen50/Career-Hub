@@ -7,11 +7,11 @@ week around the time you actually have.
 It runs on your Mac. Your data stays on your machine, encrypted. It drafts and advises, but it never
 sends, submits, or applies on your behalf.
 
-> **Status (Oct 23, 2026):** steps 1 to 9 are built and merged, and most of step 10. That covers
-> Milestone A (a ranked nightly shortlist) and the local web app. Nothing has run on real data or a
-> real Mac yet; the Mac checks are in [`docs/mac-session.md`](docs/mac-session.md). Next: lighter
-> skill matching and pay in scoring, a Browse page, tracking a company from its careers page, school
-> name matching, and the rest of step 10. The live status is on the project board.
+> **Status (Dec 22, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
+> shortlist) and the local web app. The first run on real data (Oct 24) reached a free model's request
+> limit; the fixes are in review. Still to do: the checks on a real Mac in
+> [`docs/mac-session.md`](docs/mac-session.md) and five real nights in a row (Milestone B). The live
+> status is on the project board.
 
 ## How this project is built
 
@@ -29,8 +29,8 @@ piece of work is a ticket (`CH-1`, `CH-2`, ...) on the project board.
 | 6 | Prioritize: filters, scoring, explanations, nightly shortlist | **A: ranked shortlist** | Built |
 | 7 | Network: who you know at each company | B | Built |
 | 8 | Advise and plan: tailoring notes, calendar, weekly plan | B | Built |
-| 9 | Interface: local web app, menu-bar icon, morning notification | B | Web app built; menu-bar count and notification logic built, the menu-bar helper itself still to build on a Mac |
-| 10 | Schedule: hardened nightly runs | **B: full MVP** | Mostly built (plugged-in only, retries, midday refresh, restore, failure alert); five real nights to go |
+| 9 | Interface: local web app, menu-bar icon, morning notification | B | Built; the menu-bar icon and the notification still to check on a Mac |
+| 10 | Schedule: hardened nightly runs | **B: full MVP** | Built (plugged-in only, retries, midday refresh, catch-up, restore, failure alert); five real nights to go |
 
 ## What it does today
 
@@ -113,7 +113,7 @@ docs/design/          wireframes for the interface
 CLAUDE.md             instructions every Claude session follows: team, workflow, rules
 ```
 
-Packages for later steps (such as the menu-bar helper) are added when their ticket starts, not before.
+New packages are added when their ticket starts, not before.
 
 ## Development
 
