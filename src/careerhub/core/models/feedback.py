@@ -31,5 +31,5 @@ class Feedback(TimestampMixin, Base):
     #: One of REASONS, only for "not_interested" and only if the user chose one.
     reason: Mapped[str | None] = mapped_column(String(20))
     #: What the reaction changed in the tracker, `{"before": ..., "after": ...}`, so Undo can put it
-    #: back (CH-253). Each side is None (not tracked) or a status and applied date.
+    #: back (CH-253). Each side is None (not tracked) or a status and its dates.
     tracker_change: Mapped[dict[str, Any] | None] = mapped_column(JSON)
