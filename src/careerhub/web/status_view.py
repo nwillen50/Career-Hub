@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from careerhub.catchup import catchup_note
 from careerhub.core.companies import pending_merges
 from careerhub.core.models import LLMUsage, RunLog, Source, utcnow
+from careerhub.core.runlog import CUT_OFF, ended_runs
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import load_settings
 from careerhub.llm.catalog import PERSONAL_TASKS, PUBLIC_TASKS, ollama_is_running, with_catalog
@@ -86,6 +87,8 @@ class StatusView:
 
 def _problems(run: RunLog) -> list[str]:
     """Return what to show for a run. A failed run always has at least its error (CH-238)."""
+    if run.status == "running":  # in the list of ended runs, so it was cut off
+        return [CUT_OFF]
     saved = list(run.problems or [])
     if run.status == "failed" and not any(line.startswith("run failed") for line in saved):
         saved.insert(0, f"run failed: {run.error_summary or 'no reason was recorded'}")
@@ -104,10 +107,12 @@ def gather_status(
     now = now or utcnow()
     settings = load_settings()
     zone = ZoneInfo(settings.timezone)
+    steps = ["nightly", "refresh"]
+    cut_off = {r.id for r in ended_runs(session, steps, now) if r.status == "running"}
     runs = [
         RunView(
             r.step,
-            r.status,
+            "cut off" if r.id in cut_off else r.status,
             local_stamp(r.started_at, zone) or "",
             r.items_processed,
             f"${r.cost_usd:,.2f}",
@@ -146,12 +151,7 @@ def gather_status(
             routes.append((task, route, setup.reasons.get(task, "")))
     except Exception as error:  # the Keychain or settings may be unavailable; say so, don't fail
         models_problem = f"Models could not be read ({type(error).__name__})."
-    last = session.scalars(
-        select(RunLog)
-        .where(RunLog.step.in_(("nightly", "refresh")), RunLog.status != "running")
-        .order_by(RunLog.started_at.desc(), RunLog.id.desc())
-        .limit(1)
-    ).first()
+    last = next(iter(ended_runs(session, steps, now)), None)
     readiness = current_readiness(session, settings.profile_min_skills)
     return StatusView(
         runs=runs,

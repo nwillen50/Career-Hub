@@ -20,12 +20,12 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
-from careerhub.core.models import Assessment, Job, RunLog, Source, utcnow
+from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.paths import data_dir
+from careerhub.core.runlog import ended_runs, why_it_failed
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.age import age_days, days_left, posting_date
 from careerhub.modules.jobs.believable import believable_facts
@@ -120,22 +120,14 @@ def gather_shortlist(
         if row[0].id not in hide
     ][:wanted]
     entries = build_entries(session, ranked, now)
-    runs = list(
-        session.scalars(
-            select(RunLog)
-            .where(RunLog.step == RUN_STEP, RunLog.status != "running")
-            .order_by(RunLog.started_at.desc(), RunLog.id.desc())
-            .limit(20)
-        )
-    )
+    runs = ended_runs(session, [RUN_STEP], now)
     success = next((run for run in runs if run.status == "succeeded"), None)
-    error = runs[0].error_summary if runs and runs[0].status == "failed" else None
     settings = load_settings()
     readiness = current_readiness(session, settings.profile_min_skills)
     return ShortlistData(
         entries,
         success.finished_at if success is not None else None,
-        error or ("The last run failed." if runs and runs[0].status == "failed" else None),
+        why_it_failed(runs[0]) if runs else None,
         None if readiness.on else tuple(readiness.missing),
         settings.score_tier_high,
         settings.score_tier_mid,

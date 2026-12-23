@@ -8,12 +8,15 @@ from typing import Any
 from sqlalchemy import select
 from test_pipeline import NOW, SETTINGS, env, handler  # noqa: F401  (env is a fixture)
 
-from careerhub.core.models import RunLog
+from careerhub.core.models import LLMUsage, RunLog, utcnow
+from careerhub.core.runlog import CUT_OFF
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import session_factory
 from careerhub.modules.attention import attention_state
 from careerhub.modules.notify import FakeNotifier, notify_once_a_day
 from careerhub.pipeline import run_nightly
+from careerhub.web.shortlist import gather_shortlist
+from careerhub.web.status_view import gather_status
 
 TODAY = date(2026, 10, 21)
 
@@ -69,3 +72,28 @@ def test_a_run_that_was_cut_off_is_closed_and_counts_as_a_failure_until_the_next
         assert (first.status, first.error_summary) == ("failed", "interrupted")
         assert second.status == "succeeded"
         assert attention_state(session).error is False
+
+
+def test_a_run_cut_off_in_the_night_shows_the_next_morning(env: Any) -> None:  # noqa: F811
+    """The icon, Today, the banner and System status all said nothing was wrong."""
+    engine, _ = env
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)  # a good night before it
+    with session_factory(engine)() as session:
+        now = utcnow() + timedelta(days=1)
+        run = RunLog(step="nightly", status="running", started_at=now)
+        session.add(run)
+        session.commit()
+        assert not attention_state(session, now + timedelta(minutes=20)).error  # still working
+        call = LLMUsage(provider="p", model="m", run_id=run.id, created_at=now + timedelta(hours=2))
+        session.add(call)
+        session.commit()
+        assert not attention_state(session, now + timedelta(hours=2, minutes=30)).error
+        morning = now + timedelta(hours=6)
+        state = attention_state(session, morning)
+        assert state.error
+        banner = notify_once_a_day(state, TODAY, FakeNotifier())
+        assert banner is not None and "failed" in banner.body
+        assert "cut off" in (gather_shortlist(session, now=morning).last_error or "")
+        status = gather_status(session, InMemoryKeyStore(), morning, lambda: False)
+        assert status.runs[0].status == "cut off" and status.problems == [CUT_OFF]
+        assert session.get(RunLog, run.id).status == "running"  # type: ignore[union-attr]
