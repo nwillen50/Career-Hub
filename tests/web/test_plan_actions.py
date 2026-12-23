@@ -18,6 +18,7 @@ from test_today import add_job
 from careerhub.core.models import Person, PlanBlock, utcnow
 from careerhub.core.settings import Settings, save_settings
 from careerhub.modules.jobs.applications import track
+from careerhub.modules.jobs.reactions import react
 from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done, start_over
 from careerhub.modules.plan.weekly import PlanTask, build_tasks
 from careerhub.web.plan_view import gather_plan, suggest
@@ -93,7 +94,7 @@ def test_one_message_covers_every_job_at_a_company(session: Session) -> None:
     session.commit()
 
     def messages() -> list[PlanTask]:
-        tasks = build_tasks(session, ZoneInfo("America/New_York"))
+        tasks = build_tasks(session, ZoneInfo("America/New_York"), now=MONDAY)
         return [task for task in tasks if task.kind == "outreach"]
 
     (message,) = messages()
@@ -122,3 +123,65 @@ def test_two_tabs_keep_the_plan_once(session: Session) -> None:
         sent = [pool.submit(post, client, "/plan/keep", "", token=token) for _ in range(4)]
     assert {reply.result().status_code for reply in sent} == {303}
     assert session.query(PlanBlock).count() == 1
+
+
+def know_someone(session: Session, company_id: int) -> None:
+    session.add(Person(full_name="Ada Sample", company_id=company_id, how_known="friend"))
+    session.commit()
+
+
+@pytest.mark.parametrize("deadline", ["2026-10-19", "2026-10-01"])
+def test_a_passed_deadline_does_not_cost_the_company_its_message(
+    session: Session, deadline: str
+) -> None:
+    late = add_job(session, 1, 60, deadline=deadline)  # MONDAY is 2026-10-19
+    add_job(session, 2, 90)
+    know_someone(session, late.company_id)
+    messages = [b.task for b in suggest(session, MONDAY).blocks if b.task.kind == "outreach"]
+    assert [task.job_id for task in messages] == [2]
+
+
+@pytest.mark.parametrize("how", ["closed", "not interested", "applied"])
+def test_the_message_stays_while_another_job_there_is_open(session: Session, how: str) -> None:
+    first = add_job(session, 1, 60, deadline="2026-10-30")  # due first, so it carries the message
+    second = add_job(session, 2, 90)
+    know_someone(session, first.company_id)
+    keep_plan(session, suggest(session, MONDAY), utcnow())
+
+    def message() -> str:
+        return next(b.state for b in kept_blocks(session, utcnow()) if b.block.kind == "outreach")
+
+    for job in (first, second):
+        assert message() == "open"
+        if how == "closed":
+            job.status = "closed"
+            session.commit()
+        elif how == "applied":
+            track(session, job.id, "applied")
+        else:
+            react(session, job.id, "not_interested")
+    assert message() == "dropped"
+
+
+def test_correcting_the_tracker_brings_the_job_back(session: Session) -> None:
+    job = add_job(session, 1, 60)
+    keep_plan(session, suggest(session, MONDAY), utcnow())
+    track(session, job.id, "applied")
+    start_over(session, utcnow())
+    assert suggest(session, MONDAY).blocks == []
+    assert suggest(session, utcnow()).budget_minutes < 300  # the time still counts
+    track(session, job.id, "interested")
+    assert [block.task.job_id for block in suggest(session, MONDAY).blocks] == [job.id]
+
+
+def test_a_finished_job_is_not_planned_again_from_its_copy(session: Session) -> None:
+    job, copy = add_job(session, 1, 60), add_job(session, 2, 60)
+    copy.duplicate_of_id, copy.dedupe_key = job.id, job.dedupe_key
+    session.commit()
+    keep_plan(session, suggest(session, MONDAY), utcnow())
+    (kept,) = kept_blocks(session, utcnow())
+    set_done(session, kept.block.id, True, utcnow())
+    start_over(session, utcnow())
+    job.status = "closed"  # so the copy stands in for it
+    session.commit()
+    assert suggest(session, MONDAY).blocks == []
