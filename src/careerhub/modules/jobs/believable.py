@@ -19,8 +19,11 @@ LOWEST_YEARLY_PAY = 20_000
 def believable_pay(low: int | None, high: int | None) -> bool:
     """Say whether a stated pay range can be yearly dollars. No pay at all is believable.
 
-    A minimum of 0 only means the posting gave no minimum.
+    A minimum of 0 only means the posting gave no minimum, and a top of 0 with a real minimum means
+    it gave no top. A top of 0 alone is a misreading.
     """
+    if low and not high:
+        high = None
     if any(pay is not None and pay < LOWEST_YEARLY_PAY for pay in (low or None, high)):
         return False
     return not low or high is None or low <= high
@@ -47,6 +50,8 @@ def believable_facts(fields: Mapping[str, Any]) -> dict[str, Any]:
     facts = dict(fields)
     if not believable_pay(facts.get("salary_min_usd"), facts.get("salary_max_usd")):
         facts.update(salary_min_usd=None, salary_max_usd=None)
+    elif facts.get("salary_max_usd") == 0:
+        facts["salary_max_usd"] = None
     window = _day(facts.get("graduation_earliest")), _day(facts.get("graduation_latest"))
     if not believable_window(*window):
         facts.update(graduation_earliest=None, graduation_latest=None)
