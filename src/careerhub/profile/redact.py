@@ -123,17 +123,56 @@ def redact_contacts(text: str) -> str:
     return text
 
 
+#: Letters Unicode doesn't split into a plain letter and an accent, and how people type them.
+_PLAIN = {"\u0142": "l", "\u00f8": "o", "\u0111": "d", "\u00f0": "d", "\u0131": "i"}
+_PLAIN |= {"\u00df": "ss", "\u00e6": "ae", "\u0153": "oe", "\u00fe": "th"}
+
+
+def _plain(ch: str) -> str:
+    """Return a letter without its accent, in lowercase ("\u00e9" is "e")."""
+    ch = ch.lower()
+    return _PLAIN.get(ch) or unicodedata.normalize("NFD", ch)[:1]
+
+
+def _accented_forms() -> dict[str, str]:
+    """Map each plain letter to the accented letters that are written for it."""
+    forms: dict[str, str] = {}
+    for ch in map(chr, [*range(0xC0, 0x250), *range(0x1E00, 0x1F00)]):
+        if ch.isalpha() and "a" <= _plain(ch) <= "z":
+            forms[_plain(ch)] = forms.get(_plain(ch), "") + ch
+    return forms
+
+
+_ACCENTED = _accented_forms()
+
+
+def _letter_pattern(ch: str) -> str:
+    """Match one letter of a name with or without its accent, or damaged by a wrong encoding.
+
+    The user may be "Jos\u00e9" in one file and "Jose" in another (CH-230). A file read in the wrong
+    encoding turns an accented letter into one to five odd characters, the first not ASCII or (after
+    `normalize`) a digit.
+    """
+    if ch.isascii():
+        return f"[{ch}{_ACCENTED[ch.lower()]}]" if ch.lower() in _ACCENTED else re.escape(ch)
+    if not ch.isalpha():
+        return re.escape(ch)
+    plain = _plain(ch)
+    same = f"[{plain}{_ACCENTED.get(plain, '')}]" if len(plain) == 1 else re.escape(plain)
+    return rf"(?:{re.escape(ch)}|{same}|[^\x00-\x7f].{{0,4}}?|\d)"
+
+
 def _letters_pattern(part: str) -> str:
     """Match `part` even when its letters are spread out ("W I L L E N" or "W.I.L.L.E.N")."""
     gap = r"[\s.\-]?" if part.isalpha() and len(part) <= 20 else ""
-    return gap.join(re.escape(ch) for ch in part)
+    return gap.join(_letter_pattern(ch) for ch in part)
 
 
 def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     """Replace the name, each part of it, and any aliases with `[name]`.
 
     Parts are split on spaces and hyphens. Matches whole words only (the name "Ann" leaves
-    "Annual" alone), ignoring case, accents written as combining marks, and letter spacing.
+    "Annual" alone), ignoring case, accents (left out, added, or damaged), and letter spacing.
     A part shorter than 3 letters ("Wu") is removed only next to a longer part of the name
     ("Wu, Wei"). Aliases are nicknames and handles listed in `profile.md`.
     """

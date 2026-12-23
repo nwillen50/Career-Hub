@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
@@ -76,11 +76,12 @@ def import_connections(
         employer, url = row.get("Company", ""), row.get("URL", "").strip()
         # An alias added since the last import must still find people saved under the old name.
         keys = {company_key(employer), company_key(employer, aliases)} - {""}
-        person = _find_person(session, name, url, keys)
+        company = get_or_create_company(session, employer, aliases)
+        person = _find_person(session, name, url, company, keys)
         wanted: dict[str, Any] = {
             "title": row.get("Position", "").strip() or None,
             "email": row.get("Email Address", "").strip() or None,
-            "company": get_or_create_company(session, employer, aliases),
+            "company": company,
             "profile_url": url or None,
         }
         if person is not None:
@@ -122,8 +123,13 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
         raise ProfileFileError(f"{path.name} can't be read as a table (CSV).") from None
 
 
-def _find_person(session: Session, name: str, url: str, keys: set[str]) -> Person | None:
-    """Find an existing person by profile URL, else by name and company (`keys`).
+def _find_person(
+    session: Session, name: str, url: str, company: Company | None, keys: set[str]
+) -> Person | None:
+    """Find an existing person by profile URL, else by name and company.
+
+    `company` is where the row's employer belongs now, after merges and aliases; `keys` are its
+    names, which find someone saved under the old one.
 
     The person may come from another list, such as alumni. With no company to go by, a name alone
     is only enough for someone LinkedIn already gave us.
@@ -133,8 +139,10 @@ def _find_person(session: Session, name: str, url: str, keys: set[str]) -> Perso
         if found is not None:
             return found
     query = select(Person).where(Person.full_name == name)
-    if keys:
-        query = query.join(Person.company).where(Company.name_key.in_(keys))
+    if company is not None:
+        query = query.join(Person.company).where(
+            or_(Company.id == company.id, Company.name_key.in_(keys))
+        )
     else:
         query = query.where(Person.company_id.is_(None), Person.origin == ORIGIN)
     if url:
