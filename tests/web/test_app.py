@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import socket
 from pathlib import Path
 
 import pytest
@@ -264,3 +265,26 @@ def test_every_page_can_say_that_a_change_was_not_saved() -> None:
     assert '<div id="problem" class="problem-bar" role="alert"></div>' in html  # read out at once
     script = client.get("/static/problems.js").text
     assert "htmx:responseError" in script and "htmx:sendError" in script and "http" not in script
+
+
+def test_the_demo_and_the_real_app_can_be_open_in_one_browser() -> None:
+    """Browsers share cookies between ports, so opening one app ended the other's session."""
+    real, demo = (create_app(TOKEN, port, lambda: True) for port in (PORT, PORT + 1))
+    first = TestClient(real, base_url=f"http://127.0.0.1:{PORT}")
+    second = TestClient(demo, base_url=f"http://127.0.0.1:{PORT + 1}", cookies=first.cookies)
+    second.cookies = first.cookies  # one browser
+    assert first.get(f"/?t={TOKEN}").status_code == 200
+    assert second.get(f"/?t={TOKEN}").status_code == 200
+    assert first.get("/today").status_code == 200 and second.get("/today").status_code == 200
+
+
+def test_a_port_in_use_is_explained_and_no_dead_link_is_printed(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with socket.socket() as running:
+        running.bind(("127.0.0.1", 0))
+        running.listen()
+        port = running.getsockname()[1]
+        assert main(["web", "--port", str(port)], InMemoryKeyStore()) == 1
+    out = capsys.readouterr().out
+    assert f"Port {port} is already in use" in out and "?t=" not in out

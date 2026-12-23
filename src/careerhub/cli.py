@@ -663,11 +663,25 @@ def _port_from(options: list[str], default: int) -> int | None:
 
 
 def _serve(port: int, app_for: Callable[[str], Any]) -> int:
-    """Print the one-time link and serve `app_for(token)` on 127.0.0.1 until Ctrl-C."""
+    """Print the one-time link and serve `app_for(token)` on 127.0.0.1 until Ctrl-C.
+
+    A port already in use is reported before any link is printed, since that link could not work.
+    """
     import secrets
+    import socket
 
     import uvicorn
 
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+    except OSError:
+        print(
+            f"Port {port} is already in use, most likely by a Career Hub that is still running. "
+            "Use the link in its terminal window, or choose another port with --port."
+        )
+        return 1
     token = secrets.token_urlsafe(32)
     print(f"Career Hub is at http://127.0.0.1:{port}/?t={token}")
     print("Open that link; press Ctrl-C to stop.")

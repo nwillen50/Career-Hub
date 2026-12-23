@@ -136,7 +136,7 @@ from careerhub.web.tracker_view import (
 
 #: A job id the database can hold (SQLite integers are 64-bit); anything else is a 422, not a 500.
 JobId = Annotated[int, Path(ge=1, le=2**63 - 1)]
-SESSION_COOKIE = "ch_session"
+SESSION_COOKIE = "ch_session"  # the port is added to it
 SECTION_COOKIE = "ch_today_section"
 REACTION_LABELS = {
     "interested": "interested",
@@ -276,12 +276,15 @@ def create_app(
     )
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
     sessions: dict[str, str] = {}  # session id -> CSRF token
+    # Browsers share cookies between ports, so the port is in the name: the demo and the real app
+    # must not end each other's session when both are open (CH-258).
+    session_cookie = f"{SESSION_COOKIE}_{port}"
     opened = {"ok": False}  # once the database has opened, it is not re-checked on every page
     static_dir = str(resources.files("careerhub.web").joinpath("static"))
     app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     def page(request: Request, status: int, **context: Any) -> HTMLResponse:
-        csrf = sessions.get(request.cookies.get(SESSION_COOKIE, ""), "")
+        csrf = sessions.get(request.cookies.get(session_cookie, ""), "")
         base = {"tabs": TABS, "current": request.url.path, "csrf": csrf}
         return templates.TemplateResponse(
             request, "page.html", {**base, **context}, status_code=status
@@ -300,11 +303,11 @@ def create_app(
         if path.startswith("/static/"):
             response = await call_next(request)
         elif path == "/" and "t" in request.query_params:
-            response = _start_session(request, token, sessions)
+            response = _start_session(request, token, sessions, session_cookie)
             if response.status_code == 303:
                 response.headers["location"] = entry_path()
         else:
-            sid = request.cookies.get(SESSION_COOKIE, "")
+            sid = request.cookies.get(session_cookie, "")
             if sid not in sessions:
                 response = page(
                     request,
@@ -369,7 +372,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/profile",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Get started",
                 "heading": "Get started",
                 "setup": view,
@@ -430,7 +433,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/today",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Today",
                 "heading": f"Today, {data.local_now or data.now:%a %b %d}",
                 "built": f"{data.local_now or data.now:%a %b %d, %H:%M}",
@@ -477,7 +480,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/browse",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Browse",
                 "heading": "Browse",
                 "view": view,
@@ -503,7 +506,7 @@ def create_app(
             request, "label.html",
             {
                 "tabs": TABS, "current": "/browse", "title": "Label postings",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "heading": "Label postings", "job": job, "skip": skip, "counts": found,
                 "note": note,
             },
@@ -554,7 +557,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/plan",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Plan",
                 "heading": "Plan",
                 "plan": view,
@@ -576,7 +579,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/profile",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Profile",
                 "heading": "Profile",
                 "profile": view,
@@ -621,7 +624,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/status",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "System status",
                 "heading": "System status",
                 "status": view,
@@ -637,7 +640,7 @@ def create_app(
         context = {
             "tabs": TABS,
             "current": "/browse",
-            "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+            "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
             "title": "Add a job",
             "heading": "Add a job by link",
             "form": form,
@@ -670,7 +673,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/today",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": detail.title,
                 "heading": detail.title,
                 "listed": listed == "1",  # Add job found this one instead of adding another
@@ -681,7 +684,7 @@ def create_app(
 
     def reaction_page(request: Request, name: str, **context: Any) -> Response:
         """Answer a reaction: a small card fragment for HTMX, or back to Today for a plain form."""
-        csrf = sessions.get(request.cookies.get(SESSION_COOKIE, ""), "")
+        csrf = sessions.get(request.cookies.get(session_cookie, ""), "")
         if request.headers.get("hx-request") != "true":
             return RedirectResponse("/today", status_code=303)
         return templates.TemplateResponse(request, name, {"csrf": csrf, **context})
@@ -765,7 +768,7 @@ def create_app(
         return {
             "tabs": TABS,
             "current": "/tracker",
-            "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+            "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
             "status_choices": STATUS_CHOICES,
             **extra,
         }
@@ -872,7 +875,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": path,
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": title,
                 "heading": title,
                 "note": None,
@@ -1005,7 +1008,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/today",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Ask a question",
                 "heading": "Ask a question",
                 "messages": recent_messages(session, job_id),
@@ -1093,7 +1096,7 @@ def create_app(
             {
                 "tabs": TABS,
                 "current": "/today",
-                "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "title": "Check the effect",
                 "heading": "Check the effect of a rubric change",
                 "proposal": proposal,
@@ -1172,7 +1175,7 @@ def create_app(
 
     @app.post("/session/end")
     def end_session(request: Request) -> Response:
-        sessions.pop(request.cookies.get(SESSION_COOKIE, ""), None)
+        sessions.pop(request.cookies.get(session_cookie, ""), None)
         response = page(
             request,
             200,
@@ -1181,7 +1184,7 @@ def create_app(
             message="Open the link `hub web` printed to start again.",
             plain=True,
         )
-        response.delete_cookie(SESSION_COOKIE)
+        response.delete_cookie(session_cookie)
         return response
 
     @app.exception_handler(SettingsError)
@@ -1209,15 +1212,19 @@ def _when(moment: datetime | None) -> str | None:
     return f"{moment:%a %b %d, %H:%M}" if moment else None
 
 
-def _start_session(request: Request, token: str, sessions: dict[str, str]) -> Response:
+def _start_session(request: Request, token: str, sessions: dict[str, str], cookie: str) -> Response:
     """Check the one-time-per-start token; set the session cookie and go to Today."""
     given = request.query_params.get("t", "")
     if not hmac.compare_digest(given.encode(), token.encode()):
-        return HTMLResponse("That link is not valid for this run of Career Hub.", status_code=403)
+        return HTMLResponse(
+            "That link is not valid for this run of Career Hub. "
+            "Use the newest link in your terminal.",
+            status_code=403,
+        )
     sid = secrets.token_urlsafe(32)
     sessions[sid] = secrets.token_urlsafe(32)
     response = RedirectResponse("/today", status_code=303)
-    response.set_cookie(SESSION_COOKIE, sid, httponly=True, samesite="strict", path="/")
+    response.set_cookie(cookie, sid, httponly=True, samesite="strict", path="/")
     return response
 
 
