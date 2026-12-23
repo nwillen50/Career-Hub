@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -120,7 +121,10 @@ def test_switched_on_models_and_routes_are_listed_and_the_key_is_never_shown(
     store.set(api_key_name("claude-haiku"), SECRET)
     html = web(session, store).get("/status").text
     assert "claude-haiku" in html and "extract" in html and "score" in html
-    assert SECRET not in html and "sk-" not in html
+    # The page's random form token can contain "sk-" by chance, which failed a CI run (CH-250).
+    token = re.search(r'name="csrf" value="([^"]+)"', html)
+    assert token
+    assert SECRET not in html and "sk-" not in html.replace(token.group(1), "")
 
 
 def test_the_budget_comes_from_settings(session: Session) -> None:
