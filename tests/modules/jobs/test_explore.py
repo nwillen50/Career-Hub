@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -18,6 +18,7 @@ from careerhub.modules.jobs.reactions import react
 from careerhub.web.today import gather_today
 
 DAY = date(2026, 12, 23)
+NOON = datetime(2026, 12, 23, 17, tzinfo=UTC)  # noon in New York
 
 
 @pytest.fixture
@@ -95,18 +96,18 @@ def test_one_day_gets_its_picks_once_and_a_job_is_never_picked_twice(usual: Sess
     add(usual, "Music", 70, "music")
     assert pick_for(usual, DAY, [], 1, 55) == 1
     assert pick_for(usual, DAY, [], 1, 55) == 0  # a second run the same day
-    assert [job.id for job, _ in current_picks(usual)] == [health.id]
+    assert [job.id for job, _ in current_picks(usual, DAY, 1)] == [health.id]
     assert pick_for(usual, date(2026, 12, 24), [], 2, 55) == 1
-    assert [job.title for job, _ in current_picks(usual)] == ["Music"]
+    assert [job.title for job, _ in current_picks(usual, date(2026, 12, 24), 1)] == ["Music"]
     assert pick_for(usual, date(2026, 12, 25), [], 0, 55) == 0  # switched off
     assert usual.query(ExplorationPick).count() == 2
 
 
-@pytest.mark.parametrize("how", ["reacted", "tracked", "closed", "now a top job"])
+@pytest.mark.parametrize("how", ["reacted", "tracked", "closed", "now a top job", "filtered out"])
 def test_a_pick_leaves_today_once_it_is_handled_or_gone(usual: Session, how: str) -> None:
     health = add(usual, "Health", 80, "health")
     pick_for(usual, DAY, [], 1, 55)
-    today = gather_today(usual)
+    today = gather_today(usual, NOON)
     assert [entry.title for entry, _ in today.explore] == ["Health"] and len(today.jobs) == 5
     if how == "reacted":
         react(usual, health.id, "interested")
@@ -114,12 +115,52 @@ def test_a_pick_leaves_today_once_it_is_handled_or_gone(usual: Session, how: str
         track(usual, health.id, "applied")
     elif how == "closed":
         health.status = "closed"
+    elif how == "filtered out":
+        usual.query(Assessment).filter_by(job_id=health.id).one().filter_passed = False
     else:
         usual.query(Assessment).filter_by(job_id=health.id).one().fit_score = 99
     usual.commit()
-    assert gather_today(usual).explore == []
+    assert gather_today(usual, NOON).explore == []
 
 
 def test_topic_words_ignore_filler_and_odd_values() -> None:
     assert topic_words("Applied ML, Computer Vision systems") == {"ml", "computer", "vision"}
     assert topic_words(None) == topic_words(["x"]) == topic_words("engineering") == set()
+
+
+def test_an_old_pick_is_not_shown_and_the_setting_hides_picks_at_once(
+    usual: Session, tmp_path: Path
+) -> None:
+    """The same pick stayed on Today for as long as no new one replaced it."""
+    add(usual, "Health", 80, "health")
+    pick_for(usual, DAY, [], 1, 55)
+    assert len(current_picks(usual, date(2026, 12, 24), 1)) == 1
+    assert current_picks(usual, date(2026, 12, 25), 1) == []
+    (tmp_path / "settings.json").write_text('{"exploration_picks": 0}', encoding="utf-8")
+    assert gather_today(usual, NOON).explore == []
+
+
+def test_the_same_job_under_another_posting_is_not_picked_or_shown(usual: Session) -> None:
+    first = add(usual, "Health", 80, "health")
+    again = add(usual, "Health again", 79, "health", "Health Co")
+    again.dedupe_key = first.dedupe_key
+    usual.commit()
+    assert pick_for(usual, DAY, [], 1, 55) == 1
+    assert chosen(usual, 2) == []
+    react(usual, again.id, "interested")
+    assert current_picks(usual, DAY, 1) == []
+
+
+def test_a_field_named_only_with_common_words_can_be_turned_down(usual: Session) -> None:
+    refused = add(usual, "Pipelines", 80, "Data engineering")
+    react(usual, refused.id, "not_interested", "field")
+    add(usual, "More pipelines", 79, "data  engineering")
+    add(usual, "Health data", 70, "health data")
+    assert chosen(usual, 2) == ["Health data"]
+
+
+def test_a_company_in_the_tracker_is_not_a_new_one(usual: Session) -> None:
+    tracked = add(usual, "Tracked", 80, "robotics", "Bolt")
+    track(usual, tracked.id, "applied")
+    add(usual, "Second role", 79, "robotics", "Bolt")
+    assert chosen(usual) == []

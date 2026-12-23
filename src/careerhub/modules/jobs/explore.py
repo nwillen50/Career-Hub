@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, ExplorationPick, Feedback, Job
+from careerhub.core.models import Application, Assessment, ExplorationPick, Feedback, Job
 from careerhub.modules.jobs.places import drop_accents
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
@@ -25,6 +25,8 @@ from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 USUAL = 5
 #: How far down the ranking to look for a pick.
 MAX_SCAN = 300
+#: How many days a pick stays on Today when no newer one replaces it: the day itself and the next.
+SHOWN_FOR = timedelta(days=1)
 #: Words that say little about a field.
 _COMMON = frozenset(
     "and the for with new general other software engineer engineering developer development "
@@ -43,6 +45,11 @@ def topic_words(text: object) -> set[str]:
     }
 
 
+def _phrase(text: str) -> str:
+    """Return a field's name in a form that can be compared, common words included."""
+    return " ".join(re.findall(r"[a-z0-9+#]+", drop_accents(text)))
+
+
 def role_focus(job: Job) -> str:
     """Return the field a posting is about, as it was read from the text, or ""."""
     fields = (job.structured_fields or {}).get("fields") or {}
@@ -50,16 +57,22 @@ def role_focus(job: Job) -> str:
 
 
 def _reacted(session: Session) -> tuple[set[str], set[str], set[int]]:
-    """Return (words of fields liked, words of fields turned down, companies reacted to)."""
+    """Return (fields liked, fields turned down, companies reacted to or tracked).
+
+    A field counts by its telling words and by its whole name, so that turning down "data
+    engineering", which has only common words, still counts.
+    """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
     liked: set[str] = set()
     refused: set[str] = set()
-    companies: set[int] = set()
+    companies = set(
+        session.scalars(select(Job.company_id).join(Application, Application.job_id == Job.id))
+    )
     for reaction, job in session.execute(
         select(Feedback, Job).join(Job, Job.id == Feedback.job_id).where(Feedback.id.in_(newest))
     ):
         companies.add(job.company_id)
-        words = topic_words(role_focus(job))
+        words = topic_words(role_focus(job)) | ({_phrase(role_focus(job))} - {""})
         if reaction.reaction != "not_interested":
             liked |= words
         elif reaction.reason == "field":
@@ -72,7 +85,11 @@ def choose(
 ) -> list[tuple[Job, str]]:
     """Return up to `count` (job, reason) picks, the most different and best-scored first."""
     handled = handled_job_ids(session)
-    already = set(session.scalars(select(ExplorationPick.job_id)))
+    # A posting listed twice, or posted again, is the same job: compare what it is, not its number.
+    picked = select(ExplorationPick.job_id)
+    already = set(
+        session.scalars(select(Job.dedupe_key).where(Job.id.in_(picked) | Job.id.in_(handled)))
+    )
     ranked: list[tuple[Job, Assessment]] = [
         row
         for row in ranked_jobs(session, MAX_SCAN + len(handled), **current_rank_adjustments())
@@ -88,7 +105,9 @@ def choose(
     new_company: list[tuple[Job, str]] = []
     for job, assessment in rest:  # already best first
         words = topic_words(role_focus(job))
-        if job.id in already or (assessment.fit_score or 0) < min_score or words & refused:
+        if job.dedupe_key in already or (assessment.fit_score or 0) < min_score:
+            continue
+        if (words | {_phrase(role_focus(job))}) & refused:
             continue
         if words and not words & familiar:
             new_field.append((job, f"A different field from your top jobs: {role_focus(job)}."))
@@ -115,16 +134,32 @@ def pick_for(
     return len(picks)
 
 
-def current_picks(session: Session, shown: Iterable[int] = ()) -> list[tuple[Job, str]]:
-    """Return the newest day's picks still worth showing: open, not handled, not in `shown`."""
+def current_picks(
+    session: Session, today: date, count: int, shown: Iterable[int] = ()
+) -> list[tuple[Job, str]]:
+    """Return up to `count` of the newest picks still worth showing on `today` (the user's day).
+
+    A pick must still pass the filters and be open, and not be handled or in `shown`, also not under
+    another posting of the same job. Picks older than yesterday's are gone: they are not news.
+    """
     newest = session.scalar(select(func.max(ExplorationPick.picked_on)))
-    if newest is None:
+    if newest is None or newest < today - SHOWN_FOR:
         return []
     hide = handled_job_ids(session) | set(shown)
+    keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(hide))))
     rows = session.execute(
         select(Job, ExplorationPick.reason)
         .join(ExplorationPick, ExplorationPick.job_id == Job.id)
-        .where(ExplorationPick.picked_on == newest, Job.status != "closed")
+        .join(Assessment, Assessment.job_id == Job.id)
+        .where(
+            ExplorationPick.picked_on == newest,
+            Job.status != "closed",
+            Assessment.filter_passed.is_(True),
+        )
         .order_by(ExplorationPick.id)
     )
-    return [(job, reason) for job, reason in rows if job.id not in hide]
+    return [
+        (job, reason)
+        for job, reason in rows
+        if not {job.id, job.duplicate_of_id} & hide and job.dedupe_key not in keys
+    ][:count]

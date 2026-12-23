@@ -16,6 +16,17 @@ def no_real_waiting_between_retries(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def never_the_real_data_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A test that forgets to choose a data folder must not read or create the user's own.
+
+    A test that sets `CAREERHUB_DATA_DIR` (or removes it, to check the default) still wins.
+    """
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path_factory.mktemp("no-data-folder")))
+
+
+@pytest.fixture(autouse=True)
 def never_the_real_keychain(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> object:

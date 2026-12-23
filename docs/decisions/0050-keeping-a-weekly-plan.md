@@ -17,9 +17,11 @@ done.
    still saves nothing.
 2. **A kept plan stays the same for seven days**, then the page suggests a new one.
 3. **Progress** is the blocks the user marked done, plus "Apply" blocks whose job is Applied or further
-   in the Tracker. A block for a job the user turned down counts neither way.
-4. **Make a new plan** sets unfinished blocks aside and suggests again. Time finished in the past seven
-   days comes off the weekly budget, and a message marked done isn't suggested again for that job.
+   in the Tracker. A block for a job the user turned down, or whose posting
+   closed, counts neither way.
+4. **Make a new plan** sets unfinished blocks aside and suggests again. Time finished in a
+   plan kept less than seven days ago comes off the weekly budget; after that, the new week starts with all
+   of it. An application marked done isn't suggested again, nor is a message to a company.
 5. **Nothing is deleted.** Replaced blocks keep a `replaced_at` time, so plan versus actual can be
    reported later. Nothing is written to a calendar.
 

@@ -18,7 +18,7 @@ from careerhub.modules.plan.kept import (
     Progress,
     keep_plan,
     kept_blocks,
-    minutes_done_since,
+    minutes_done_this_week,
     progress,
     set_done,
     start_over,
@@ -79,7 +79,7 @@ def test_marking_blocks_done_and_not_done(session: Session) -> None:
     first = kept_blocks(session, NOW)[0].block
     assert set_done(session, first.id, True, NOW)
     assert progress(kept_blocks(session, NOW)) == Progress(1, 3, 60, 180)
-    assert minutes_done_since(session, NOW - HOUR) == 60
+    assert minutes_done_this_week(session, NOW) == 60
     assert set_done(session, first.id, False, NOW)
     assert states(session) == ["open"] * 3
     assert not set_done(session, 999, True, NOW)
@@ -125,4 +125,25 @@ def test_starting_over_keeps_what_was_done_and_deletes_nothing(session: Session)
         (False, True),
         (True, False),
     ]
-    assert minutes_done_since(session, NOW - HOUR) == 120
+    assert minutes_done_this_week(session, NOW) == 120
+
+
+def test_a_closed_posting_and_a_job_withdrawn_unapplied_drop_out(session: Session) -> None:
+    keep_plan(session, plan(), NOW)
+    job = session.get(Job, 1)
+    assert job is not None
+    job.status = "closed"
+    session.commit()
+    track(session, 2, "interested")
+    track(session, 2, "withdrawn")
+    assert states(session) == ["dropped", "dropped", "dropped"]
+
+
+def test_each_new_week_starts_with_the_whole_budget(session: Session) -> None:
+    """Finishing a plan late in its week emptied the next week's plan."""
+    keep_plan(session, plan(), NOW)
+    late = NOW + timedelta(days=6)
+    for kept in kept_blocks(session, late):
+        set_done(session, kept.block.id, True, late)
+    assert minutes_done_this_week(session, late) == 180
+    assert minutes_done_this_week(session, NOW + timedelta(days=7)) == 0

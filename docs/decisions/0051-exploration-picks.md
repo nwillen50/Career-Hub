@@ -22,9 +22,10 @@ preferences". Today had the section, but nothing filled it.
 3. **Reactions steer it.** A field turned down with the reason "field" is never picked again. A liked
    field becomes familiar, so picks move on.
 4. **The nightly run saves the day's pick** (`exploration_pick`). A job is picked at most once, and Today
-   says why it was chosen. The midday refresh adds none.
+   says why it was chosen. The midday refresh adds none. The same job under another posting counts as
+   picked. Today shows a pick that day and the next, while it still passes the filters.
 5. **No pick is better than a poor one.** When nothing qualifies, Today says so.
-6. `exploration_picks` (0, 1, or 2) sets how many.
+6. `exploration_picks` (0, 1, or 2) sets how many; 0 also hides the ones already saved.
 
 ## Evidence
 
@@ -38,4 +39,4 @@ preferences". Today had the section, but nothing filled it.
 ## Consequences
 
 Quality depends on `role_focus`. A posting without one can only be picked for its company. Inferred
-interests, shown for confirmation, are a separate ticket (CH-248).
+interests, shown for confirmation, are a separate ticket (CH-249).
