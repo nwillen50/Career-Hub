@@ -30,7 +30,7 @@ from careerhub.core.models import Company, Job, Source
 from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
-from careerhub.modules.jobs.ingest import FetchError
+from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.store import NormalizedJob, _squash, store_jobs
 
 MANUAL_URL = "manual://added-by-you"
@@ -208,6 +208,10 @@ def _from_company_board(
 
 
 def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | None = None) -> Job:
+    try:
+        item = clean_posting(item)
+    except TypeError:
+        raise ManualJobError("The job board gave no title or address for that posting.") from None
     store_jobs(session, manual_source(session), [item], close_missing=False, aliases=aliases)
     job = session.scalars(
         select(Job).where(

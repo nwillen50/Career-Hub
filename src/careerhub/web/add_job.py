@@ -1,0 +1,100 @@
+"""Add a job by link from the web app (CH-247), with the rules of `hub add-job` (ADR-0034).
+
+A Greenhouse, Lever, or Ashby link is read from that company's public board. Any other link needs
+the company, the title, and the pasted description, and its page is never requested: LinkedIn and
+Handshake are refused in `modules/jobs/manual.py` itself. Nothing here applies to a job.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from urllib.parse import parse_qs
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy.orm import Session
+
+from careerhub.modules.jobs.manual import (
+    ManualJobError,
+    add_job,
+    classify,
+    guess_from_link,
+    with_scheme,
+)
+from careerhub.profile.files import ProfileFileError, load_preferences
+
+#: The longest description kept (a long posting is about 10,000 characters).
+MAX_TEXT = 40_000
+MAX_FIELD = 300
+MAX_LINK = 1000
+
+
+@dataclass(frozen=True)
+class AddJobForm:
+    """What the user typed, kept so a problem never loses it."""
+
+    url: str = ""
+    company: str = ""
+    title: str = ""
+    text: str = ""
+
+    @classmethod
+    def read(cls, body: bytes) -> AddJobForm:
+        """Read the posted form, cutting each field to its limit."""
+        form = parse_qs(body.decode("utf-8", "replace"))
+
+        def field(name: str, most: int) -> str:
+            return form.get(name, [""])[0].replace("\x00", "").strip()[:most]
+
+        return cls(
+            field("url", MAX_LINK + 1),
+            field("company", MAX_FIELD),
+            field("title", MAX_FIELD),
+            field("text", MAX_TEXT),
+        )
+
+
+def add_from_form(session: Session, form: AddJobForm, client: httpx.Client) -> int:
+    """Add the job and return its id. Raises `ManualJobError` saying what is missing."""
+    if not form.url:
+        raise ManualJobError("Paste the job's link first.")
+    if len(form.url) > MAX_LINK:
+        raise ManualJobError("That link is too long. Copy it again from your browser.")
+    url = with_scheme(form.url)
+    guess = guess_from_link(url) if classify(url) is None else None
+    title = form.title or (guess[0] if guess else "")
+    company = form.company or (guess[1] if guess else "")
+    preferences = load_preferences()
+    aliases = preferences.alias_keys() if preferences else {}
+    result = add_job(session, url, company or None, title or None, form.text, client, aliases)
+    return result.job.id
+
+
+def add_job_routes(
+    app: FastAPI,
+    open_session: Callable[[], AbstractContextManager[Session]] | None,
+    client: Callable[[], httpx.Client],
+    render: Callable[..., Response],
+) -> None:
+    """Add the `/add-job` page. `render(request, form, problem, status)` draws it."""
+
+    @app.get("/add-job", response_class=HTMLResponse)
+    def show(request: Request) -> Response:
+        return render(request, AddJobForm(), None, 200)
+
+    @app.post("/add-job")
+    async def add(request: Request) -> Response:
+        if open_session is None:
+            return HTMLResponse("Not found.", status_code=404)
+        form = AddJobForm.read(await request.body())
+        with open_session() as session:
+            try:
+                job_id = add_from_form(session, form, client())
+            except ManualJobError as error:
+                return render(request, form, str(error), 200)
+            except ProfileFileError as error:
+                return render(request, form, f"Nothing was added. {error}", 200)
+        return RedirectResponse(f"/jobs/{job_id}", status_code=303)

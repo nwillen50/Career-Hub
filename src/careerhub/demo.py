@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
@@ -146,6 +147,18 @@ def demo_folder() -> Path:
     """Return the demo's folder, next to the real one (`CareerHubDemo`), never inside it."""
     real = default_data_dir()
     return real.with_name(real.name + "Demo")
+
+
+def offline_client() -> httpx.Client:
+    """Return an HTTP client that never leaves this computer: every request fails (CH-247).
+
+    The demo promises no network, but its Follow and Add a job buttons would look for boards.
+    """
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("the demo has no network", request=request)
+
+    return httpx.Client(transport=httpx.MockTransport(refuse))
 
 
 def check_folder(folder: Path) -> None:

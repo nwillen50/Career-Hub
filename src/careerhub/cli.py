@@ -701,6 +701,7 @@ def _demo(options: list[str]) -> int:
         build_demo,
         check_folder,
         demo_folder,
+        offline_client,
         reset_folder,
     )
     from careerhub.web.app import create_app, database_opens, make_session_opener
@@ -735,6 +736,7 @@ def _demo(options: list[str]) -> int:
             keys,
             lambda: False,
             banner=LABEL,
+            track_client=offline_client,
         ),
     )
 

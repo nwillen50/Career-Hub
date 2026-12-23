@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/browse">&larr; Browse</a></p>
+<p>Paste a link from anywhere. For a Greenhouse, Lever, or Ashby posting, the link is enough. For any other site, also fill in the company, the title, and the description: Career Hub never opens LinkedIn, Handshake, or other job sites for you.</p>
+{% if problem %}<section class="card error" role="alert"><p>{{ problem }}</p></section>{% endif %}
+<form method="post" action="/add-job" class="card stacked">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p><label for="url">Link to the job</label><br>
+    <input id="url" name="url" type="text" inputmode="url" value="{{ form.url }}" maxlength="1000" required autocomplete="off"></p>
+  <p><label for="add-company">Company</label><br>
+    <input id="add-company" name="company" type="text" value="{{ form.company }}" maxlength="300"></p>
+  <p><label for="add-title">Job title</label><br>
+    <input id="add-title" name="title" type="text" value="{{ form.title }}" maxlength="300"></p>
+  <p><label for="add-text">Description, pasted from the page</label><br>
+    <textarea id="add-text" name="text" rows="10" cols="60" maxlength="40000">{{ form.text }}</textarea></p>
+  <p><button type="submit">Add this job</button></p>
+  <p class="muted">The next nightly run reads and scores it. Adding a job never applies to it.</p>
+</form>
+{% endblock %}

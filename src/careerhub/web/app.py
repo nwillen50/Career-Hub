@@ -97,6 +97,7 @@ from careerhub.profile.facts import UnknownExtraction, decide
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
 from careerhub.profile.rubric import load_rubric
+from careerhub.web.add_job import AddJobForm, add_job_routes
 from careerhub.web.browse_view import (
     AGES,
     MODES,
@@ -150,7 +151,7 @@ SECTION_LABELS = (
 )
 ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-MAX_FORM_BYTES = 64 * 1024
+MAX_FORM_BYTES = 512 * 1024
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
@@ -599,6 +600,22 @@ def create_app(
         )
 
     add_source_routes(app, open_session)
+
+    def add_job_page(
+        request: Request, form: AddJobForm, problem: str | None, status: int
+    ) -> Response:
+        context = {
+            "tabs": TABS,
+            "current": "/browse",
+            "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
+            "title": "Add a job",
+            "heading": "Add a job by link",
+            "form": form,
+            "problem": problem,
+        }
+        return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
+
+    add_job_routes(app, open_session, track_client, add_job_page)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId) -> Response:

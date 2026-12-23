@@ -73,7 +73,7 @@ class Listing(list[NormalizedJob]):
         self.unread_ids: set[str] = set()
 
 
-def _clean(job: NormalizedJob) -> NormalizedJob:
+def clean_posting(job: NormalizedJob) -> NormalizedJob:
     """Return `job` ready to store, or raise `TypeError` if it lacks what every job needs.
 
     Sources sometimes send null or a number where text belongs, or half an emoji (a lone
@@ -112,7 +112,7 @@ def read_listing(records: object, normalize: Callable[[Any], NormalizedJob]) -> 
     jobs = Listing()
     for record in records:
         try:
-            jobs.append(_clean(normalize(record)))
+            jobs.append(clean_posting(normalize(record)))
         except (KeyError, TypeError, AttributeError, ValueError):
             jobs.skipped += 1
             given = record.get("id") if isinstance(record, dict) else None
