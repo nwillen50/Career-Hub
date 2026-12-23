@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the checks still running or waiting for its older commit, because
+# only the newest commit can be merged and macOS runners are few (CH-251). Checks on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   secret-scan:
     runs-on: ubuntu-latest
