@@ -143,6 +143,8 @@ def store_jobs(
             seen_again += job.status != "closed"
             job.title, job.url, job.location = item.title, item.url, item.location
             job.raw_text, job.raw_payload = item.raw_text, item.raw_payload
+            # A retitled posting is compared by its new title from now on (CH-244).
+            job.dedupe_key = dedupe_key(item.company_name, item.title, item.location, aliases)
             job.posted_on = stated_date(item.raw_payload, zone)
             job.last_seen_at = now
             if job.status == "closed":
@@ -216,7 +218,7 @@ def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
         before = [
             old.first_seen_at
             for old in earlier.get((job.source_id, job.dedupe_key), [])
-            if old.id != job.id and old.last_seen_at <= job.first_seen_at
+            if old.id != job.id and old.last_seen_at < job.first_seen_at
         ]
         if before:
             found[job.id] = min(before)
