@@ -330,6 +330,8 @@ def test_pages_with_job_cards_offer_the_keyboard_shortcuts(
 def test_an_empty_page_has_no_shortcuts(session: Session) -> None:
     client = web(session)
     assert "shortcuts.js" not in client.get("/today").text + client.get("/browse").text
+
+
 @pytest.mark.parametrize("hour, shown", [(18, True), (20, True), (23, True), (30, False)])
 def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bool) -> None:
     """At 8 p.m. in New York it is already tomorrow in UTC, but still today for the user."""
