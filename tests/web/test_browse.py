@@ -297,3 +297,15 @@ def test_a_job_where_you_can_already_work_has_no_visa_flag(
     preferences.write_text("work_rights: [US]\n")
     add_job(session, 1, 90)
     assert "Visa:" not in web(session).get(path).text
+
+
+@pytest.mark.parametrize("path", ["/today", "/today?group=place", "/browse"])
+def test_a_card_opens_to_a_short_summary_of_the_job(session: Session, path: str) -> None:
+    job = add_job(session, 1, 90)
+    job.structured_fields = {"fields": {"summary": "Builds <b>robots</b> for warehouses."}}
+    add_job(session, 2, 80)  # no summary was read: no empty heading
+    session.commit()
+    html = web(session).get(path).text
+    assert "Builds &lt;b&gt;robots&lt;/b&gt; for warehouses." in html
+    assert html.count("What the job is") == 1
+    assert check_page(html) == []

@@ -82,6 +82,8 @@ class ShortlistEntry:
     visa_flag: str | None = None
     #: False until a model has scored the job (`score` is then 0 and means nothing).
     scored: bool = True
+    #: Two or three sentences on what the job is, read from the posting (CH-237).
+    summary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,7 @@ def build_entries(
             deadline=_deadline(job),
             job_id=job.id,
             visa_flag=_visa_note(job, rights),
+            summary=str(_stated(job).get("summary") or "").strip() or None,
         )
         for job, assessment in rows
     ]
