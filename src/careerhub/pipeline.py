@@ -323,12 +323,24 @@ def _understand_and_rank(
             ):
                 report.filtered_out += 1  # ruled out by title, company or place; no model needed
                 continue
-            if (
-                extract_routes
-                and not budget_hit
-                and extract_and_save(session, setup.router, job, extract_routes)
-            ):
-                report.extracted += 1
+            try:
+                if (
+                    extract_routes
+                    and not budget_hit
+                    and extract_and_save(session, setup.router, job, extract_routes)
+                ):
+                    report.extracted += 1
+            except (ValidationFailed, ProviderError, BudgetExceeded):
+                # An edited posting could not be read again. Its last facts are still saved, so
+                # apply today's rules to them rather than keep an old result (CH-228).
+                if (
+                    job.structured_fields.get("fields")
+                    and not assess_filters(
+                        session, job, constraints, eligibility, aliases
+                    ).filter_passed
+                ):
+                    report.filtered_out += 1
+                raise
             assessment = assess_filters(session, job, constraints, eligibility, aliases)
             if not assessment.filter_passed:
                 report.filtered_out += 1

@@ -24,6 +24,7 @@ from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.profile.changes import build_snapshot
 from careerhub.profile.extract import ProfileFacts
@@ -132,8 +133,8 @@ HIDDEN_FIELDS = frozenset({"preferred_skills"})
 
 
 def posting_facts(job: Job) -> dict[str, object]:
-    """Return the extracted facts for scoring: everything except nice-to-have skills."""
-    fields = (job.structured_fields or {}).get("fields") or {}
+    """Return the extracted facts for scoring: all but nice-to-have skills and misread values."""
+    fields = believable_facts((job.structured_fields or {}).get("fields") or {})
     return {k: v for k, v in fields.items() if k not in HIDDEN_FIELDS}
 
 

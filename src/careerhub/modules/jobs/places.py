@@ -231,7 +231,10 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
 
 
 # Letters that Unicode does not split into a base letter plus an accent, so NFKD alone leaves them.
-_NO_DECOMPOSITION = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe"})
+_NO_DECOMPOSITION = str.maketrans(
+    {"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe"}
+    | {"ð": "d", "þ": "th", "ı": "i", "ə": "e"}  # Icelandic, Turkish, Azerbaijani
+)
 
 
 def drop_accents(text: str) -> str:

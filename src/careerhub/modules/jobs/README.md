@@ -13,6 +13,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `rank_pairs` | `run_pair_eval`: two postings that differ in one way (an unlisted skill, pay) and how their scores compare | CH-175 | Built |
 | `scoring` | `score_job`, `ranked_jobs`: rubric scores with explanations | CH-67 | Built |
 | `filters` | Hard filters (companies, title words, locations, salary) with reasons | CH-66 | Built |
+| `believable` | Leaves out pay and graduation dates a model misread, for filters, scores, and pages | CH-228 | Built |
 | `evals` | `run_extraction_eval`: per-field accuracy against hand-checked postings | CH-63 | Built |
 | `greenhouse` | Fetch a company's public board; `hub ingest greenhouse` | CH-60 | Built |
 | `lever` | Same for Lever (`api.lever.co`); `hub ingest lever` | CH-93 | Built |
@@ -122,7 +123,10 @@ visa sponsorship, and deadline and lists every miss. File format and scoring rul
 `assess_filters(session, job, preferences.hard_constraints)` saves an `Assessment` with
 `filter_passed` and `filter_results` (`reasons` for a rejection, `uncertain` for facts it couldn't
 check). A job is rejected only when a known fact breaks a rule; missing information passes, and so does
-pay that can't be yearly dollars or dates that contradict each other (CH-225). See
+pay that can't be yearly dollars or dates that contradict each other (CH-225). `believable` decides
+that in one place, so such values aren't scored, shown, or used in the conversation either; the saved
+answer keeps them (CH-228). Graduation windows are compared by month. If an edited posting can't be
+read again, today's rules still run on the facts it already has. See
 [ADR-0016](../../../../docs/decisions/0016-hard-filters-and-assessment.md).
 
 `prefilter(session, job, constraints)` (CH-216) runs before extraction, with no model: only an
@@ -164,8 +168,9 @@ abbreviations: "intern" also sees "interns" and "internship", "senior" sees "Sr.
 "Mgr". Those looser hits never filter a job out: they are listed as *uncertain* with the words
 involved ("'sr' in the title looks like your excluded word 'senior'"). "Internal" is not "intern".
 An entry of several words ("vice president") matches only as that phrase, never one of its words
-alone (CH-224); if punctuation splits it in the title, the job is only flagged. A comma, semicolon
-or "|" inside an entry separates entries; a "/" does not. "C++" and "C#" are not the letter C, and
+alone (CH-224); if punctuation splits it in the title, the job is only flagged. A comma, semicolon,
+"|", or a "/" with spaces around it separates entries. An entry like "senior/staff" is one phrase; a
+title with only one side is flagged. "&" and "and" are the same word. "C++" and "C#" are not the letter C, and
 accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
 Places match by city substring as before, and also by built-in metro names (NYC, Manhattan, SF, Bay
 Area, DC...) and your own `location_aliases` in `preferences.yaml`, as whole words only.

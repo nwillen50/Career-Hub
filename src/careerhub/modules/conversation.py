@@ -19,6 +19,7 @@ from careerhub.core.models import Assessment, ConversationMessage, Job
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
+from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs, rubric_text
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
@@ -47,7 +48,7 @@ class Answer:
 
 
 def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str:
-    fields = (job.structured_fields or {}).get("fields") or {}
+    fields = believable_facts((job.structured_fields or {}).get("fields") or {})
     shown = {
         k: v
         for k, v in fields.items()

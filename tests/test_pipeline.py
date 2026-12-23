@@ -369,3 +369,30 @@ def test_a_null_field_in_a_model_reply_never_ends_the_run(env: Any, reply: dict[
     client = httpx.Client(transport=httpx.MockTransport(handle))
     report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, NOW)
     assert not any("run failed" in problem for problem in report.problems)
+
+
+def test_new_preferences_apply_even_when_an_edited_posting_cannot_be_read_again(env: Any) -> None:
+    """Bug CH-228: a failed re-read left the old filter result, so an exclusion did nothing."""
+    engine, folder = env
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    (folder / "profile" / "preferences.yaml").write_text(
+        "hard_constraints:\n  excluded_title_words: [ml engineer]\n"
+    )
+    with session_factory(engine)() as session:
+        saved = session.scalars(select(Job).where(Job.title.startswith("ML"))).one()
+        saved.raw_text = "Edited posting."
+        session.commit()
+        job_id = saved.id
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            edited = [{**row, "content": "Edited posting."} for row in BOARD["jobs"]]
+            return httpx.Response(200, json={"jobs": edited})
+        return httpx.Response(500)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, NOW)
+    assert any("could not be understood" in problem for problem in report.problems)
+    with session_factory(engine)() as session:
+        result = session.scalars(select(Assessment).where(Assessment.job_id == job_id)).one()
+        assert not result.filter_passed

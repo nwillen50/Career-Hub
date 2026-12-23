@@ -14,12 +14,14 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
+from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     country_matches,
@@ -44,16 +46,23 @@ class FilterResult:
 #: One word of a title. "C++", "C#" and "F#" are words of their own, not a single letter.
 _WORD = re.compile(r"(?<![a-z0-9])(?:c\+\+|[cf]#)|[a-z0-9]+")
 #: Punctuation that ends a phrase: "Data (Entry Level)" does not say "data entry".
-_PHRASE_BREAK = re.compile(r"[,;:|()\[\]\u2022\u00b7\u3001]|\s[-/\u2013\u2014]\s")
+#: A dash with a space on either side, a long dash, a slash, and letters `_words` can't read count
+#: too (CH-228). A break too many only turns a rejection into a flag, which is the safe direction.
+_PHRASE_BREAK = re.compile(
+    r"[,;:|/()\[\]\u2014\u2022\u00b7\u3001\uff08\uff09\uff0c\uff0f]"
+    r"|\s[-\u2013]|[-\u2013]\s"
+    r"|[^\W\d_a-zA-Z\u00c0-\u024f\u0259\u1e00-\u1eff]+"
+)
 #: Titles are at most 500 characters in the database; anything longer is not a real title.
 _TITLE_LIMIT = 1000
 #: Separators between entries when someone writes a list as one entry ("senior, staff").
-_ENTRY_BREAK = re.compile(r"[,;|\n\u3001]")
+_ENTRY_BREAK = re.compile(r"[,;|\n\u3001]|\s/\s")
 
 
 def _words(text: str) -> list[str]:
     """Return the words of `text` in order, lowercase and without accents (Latin letters only)."""
-    return _WORD.findall(drop_accents(text).replace("\u266f", "#"))  # the sharp sign, as in C#
+    plain = drop_accents(text).replace("\u266f", "#")  # the sharp sign, as in C#
+    return _WORD.findall(plain.replace("&", " and ").replace("\uff06", " and "))
 
 
 def _has_other_script(text: str) -> bool:
@@ -87,10 +96,6 @@ BUILT_IN_PLACES = (
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
 )
-
-
-#: Less than this is not a full-time year in dollars; it is an hourly rate or thousands.
-LOWEST_YEARLY_PAY = 10_000
 
 
 def _loose_forms(word: str) -> set[str]:
@@ -128,11 +133,17 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
         if any(_contains(part, same) for part in where):
             exact.add(name)
         elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
-            loose[name] = " ".join(found)
-    return sorted(exact), [
-        f"'{found}' in the title looks like your excluded word '{name}'"
-        for name, found in sorted(loose.items())
-    ]
+            loose[name] = (
+                f"the title has the words of '{name}', which you excluded, but split by punctuation"
+                if found == wanted
+                else f"'{' '.join(found)}' in the title looks like your excluded word '{name}'"
+            )
+        elif "/" in entry and (sides := _title_matches(entry.split("/"), title)[0]):
+            # "senior/staff" may mean either word; "CI/CD" doesn't. Flag it, don't guess.
+            loose[name] = (
+                f"the title has '{sides[0]}', part of your excluded entry '{entry.strip()}'"
+            )
+    return sorted(exact), [loose[name] for name in sorted(loose)]
 
 
 def _aliases(city: str, extra: list[str]) -> set[str]:
@@ -199,13 +210,27 @@ def _location_ok(
     return False, f"located in {', '.join(job_places)}, outside your locations"
 
 
-def _believable_pay(low: int | None, top: int) -> bool:
-    """Say whether a model's pay range can be yearly dollars (CH-225).
+def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
+    """Return (True/False/None for unknown, why) for the minimum salary."""
+    low = (fields.salary_min_usd or None) if fields else None
+    top = fields.salary_max_usd if fields else None
+    if not believable_pay(low, top):
+        listed = " to ".join(f"${pay:,}" for pay in (low, top) if pay is not None)
+        return None, f"the listed pay ({listed}) doesn't read as a yearly range"
+    if top is None:
+        if low is None:
+            return None, "no salary was listed"
+        return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")
+    if top < minimum:
+        return False, f"pay tops out at ${top:,}, below your ${minimum:,}"
+    return True, ""
 
-    A model sometimes returns hourly pay (45), thousands (120), or a range whose top is below its
-    bottom. Those are misreadings, not facts, so they must not reject a job.
-    """
-    return top >= LOWEST_YEARLY_PAY and (low is None or low <= top)
+
+def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
+    """Say whether `graduation` is in the window, by month: a May date often means "May 2027"."""
+    month = (graduation.year, graduation.month)
+    after = earliest is None or month >= (earliest.year, earliest.month)
+    return after and (latest is None or month <= (latest.year, latest.month))
 
 
 def _eligibility(
@@ -231,9 +256,9 @@ def _eligibility(
     if low or high:
         if me.graduation is None:
             uncertain.append("targets a graduation window; your graduation date isn't known")
-        elif low and high and low > high:
-            uncertain.append("targets a graduation window, but its dates contradict each other")
-        elif (high and me.graduation > high) or (low and me.graduation < low):
+        elif not believable_window(low, high):
+            uncertain.append("targets a graduation window, but its dates don't make sense")
+        elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
             reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
     if fields.work_authorization == "clearance_required":
@@ -283,13 +308,11 @@ def apply_filters(
     ):
         uncertain.append("whether the job is remote, hybrid, or onsite wasn't stated")
     if constraints.min_salary_usd is not None:
-        top = fields.salary_max_usd if fields else None
-        if top is None:
-            uncertain.append("no salary was listed")
-        elif not _believable_pay(fields.salary_min_usd if fields else None, top):
-            uncertain.append(f"the listed pay (${top:,}) doesn't read as a yearly range")
-        elif top < constraints.min_salary_usd:
-            reasons.append(f"pay tops out at ${top:,}, below your ${constraints.min_salary_usd:,}")
+        ok, why = _pay_ok(constraints.min_salary_usd, fields)
+        if ok is False:
+            reasons.append(why)
+        elif ok is None:
+            uncertain.append(why)
     me = eligibility or Eligibility()
     _eligibility(fields, me, reasons, uncertain)
     if constraints.hide_no_visa_abroad and fields is not None:

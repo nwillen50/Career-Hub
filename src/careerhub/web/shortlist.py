@@ -28,6 +28,7 @@ from careerhub.core.models import Assessment, Job, RunLog, Source, utcnow
 from careerhub.core.paths import data_dir
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
 from careerhub.modules.jobs.muse import VIA
@@ -197,8 +198,9 @@ def _stated(job: Job) -> dict[str, Any]:
 
 
 def _salary(job: Job) -> str | None:
-    """Return the pay range the posting states, in words, or None."""
-    low, high = _stated(job).get("salary_min_usd"), _stated(job).get("salary_max_usd")
+    """Return the pay range the posting states, in words, or None (also for misread pay)."""
+    facts = believable_facts(_stated(job))
+    low, high = facts.get("salary_min_usd") or None, facts.get("salary_max_usd")
     if isinstance(low, int) and isinstance(high, int):
         return f"${low:,} to ${high:,}" if low != high else f"${low:,}"
     if isinstance(high, int):
