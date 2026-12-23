@@ -176,16 +176,21 @@ def _find(session: Session, job_id: int) -> Application | None:
     return session.scalars(select(Application).where(Application.job_id == job_id)).first()
 
 
+#: How long ago an application was added or changed decides "over a week" and Ghosted, so an undo
+#: puts these back too.
+_KEPT_TIMES = ("created_at", "updated_at")
+
+
 def snapshot(session: Session, job_id: int) -> dict[str, str | None] | None:
     """Return what a reaction can change about a job in the tracker (None if it is not tracked)."""
     session.flush()
     application = _find(session, job_id)
     if application is None:
         return None
-    applied = application.applied_at
+    times = {name: getattr(application, name) for name in ("applied_at", *_KEPT_TIMES)}
     return {
         "status": application.status,
-        "applied_at": applied.isoformat() if applied else None,
+        **{name: moment.isoformat() if moment else None for name, moment in times.items()},
     }
 
 
@@ -199,7 +204,7 @@ def restore(
 
     An entry the reaction created goes away again, but not once the user added something to it.
     """
-    if snapshot(session, job_id) != after or before == after:
+    if _state(snapshot(session, job_id)) != _state(after) or _state(before) == _state(after):
         return
     application = _find(session, job_id)
     if before is None:
@@ -209,9 +214,15 @@ def restore(
     if application is None:
         application = Application(job_id=job_id)
         session.add(application)
-    applied = before["applied_at"]
     application.status = str(before["status"])
-    application.applied_at = datetime.fromisoformat(applied) if applied else None
+    for name in ("applied_at", *_KEPT_TIMES):
+        moment = before[name]
+        setattr(application, name, datetime.fromisoformat(moment) if moment else None)
+
+
+def _state(entry: dict[str, str | None] | None) -> tuple[str | None, str | None] | None:
+    """Return the part of a snapshot that says whether the entry changed."""
+    return None if entry is None else (entry["status"], entry["applied_at"])
 
 
 def _untouched(application: Application) -> bool:

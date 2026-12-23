@@ -69,6 +69,7 @@ from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
     classify,
+    find_by_link,
     guess_from_link,
     set_manual_job_closed,
     with_scheme,
@@ -665,15 +666,9 @@ def _port_from(options: list[str], default: int) -> int | None:
     return port
 
 
-def _serve(port: int, app_for: Callable[[str], Any]) -> int:
-    """Print the one-time link and serve `app_for(token)` on 127.0.0.1 until Ctrl-C.
-
-    A port already in use is reported before any link is printed, since that link could not work.
-    """
-    import secrets
+def _port_is_free(port: int) -> bool:
+    """Say whether the web app can use `port`; if not, print what to do."""
     import socket
-
-    import uvicorn
 
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -684,7 +679,16 @@ def _serve(port: int, app_for: Callable[[str], Any]) -> int:
             f"Port {port} is already in use, most likely by a Career Hub that is still running. "
             "Use the link in its terminal window, or choose another port with --port."
         )
-        return 1
+        return False
+    return True
+
+
+def _serve(port: int, app_for: Callable[[str], Any]) -> int:
+    """Print the one-time link and serve `app_for(token)` on 127.0.0.1 until Ctrl-C."""
+    import secrets
+
+    import uvicorn
+
     token = secrets.token_urlsafe(32)
     print(f"Career Hub is at http://127.0.0.1:{port}/?t={token}")
     print("Open that link; press Ctrl-C to stop.")
@@ -697,6 +701,8 @@ def _web(options: list[str]) -> int:
     port = _port_from(options, load_settings().web_port)
     if port is None:
         return 2
+    if not _port_is_free(port):
+        return 1
     _start_logging()
     from careerhub.web.app import (
         create_app,
@@ -737,6 +743,8 @@ def _demo(options: list[str]) -> int:
     port = _port_from([o for o in options if o != "--reset"], Settings().web_port)
     if port is None:
         return 2
+    if not _port_is_free(port):  # before --reset, which would empty the running demo
+        return 1
     folder = demo_folder()
     try:
         check_folder(folder)
@@ -787,7 +795,7 @@ def _add_job(
         print(USAGE)
         return 2
     company, title = flags.get("--company"), flags.get("--title")
-    if classify(url) is None:
+    if classify(url) is None and find_by_link(session, url) is None:
         guess = guess_from_link(url)
         if guess and not title:
             title = title or guess[0]
