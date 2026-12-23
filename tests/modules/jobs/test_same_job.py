@@ -114,6 +114,15 @@ def test_two_openings_and_other_companies_are_separate_jobs(boards: Boards) -> N
     assert boards.shown() == (2, 2, 2)
 
 
+def test_two_openings_stay_two_when_a_search_site_lists_one_of_them(boards: Boards) -> None:
+    """The search site's copy matches both, so one reaction hid both."""
+    boards.night([ENGINEER, ("a2", "Engineer")], [("m1", "Engineer")])
+    react(boards.session, 1, "not_interested")
+    assert boards.shown() == (1, 1, 1)
+    react(boards.session, 2, "not_interested")
+    assert boards.shown() == (0, 0, 0)
+
+
 def test_a_status_corrected_in_the_tracker_brings_every_posting_back(boards: Boards) -> None:
     boards.night([ENGINEER], [("m1", "Engineer")])
     track(boards.session, 1, "applied")

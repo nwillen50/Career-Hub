@@ -48,28 +48,41 @@ def with_other_postings(
             seen.add(job_id)
         return job_id
 
+    def reposted(earlier: Any, later: Any) -> bool:
+        """Say whether `later` came after `earlier` had closed."""
+        return bool(earlier.status == "closed" and later.first_seen_at > earlier.last_seen_at)
+
     def same(row: Any, known: Any) -> bool:
-        """Say whether `row` is the job of `known`, a posting already found."""
-        later = known.status == "closed" and row.first_seen_at > known.last_seen_at
-        if later and not reposts:
+        """Say whether `row` is the job of `known`, a posting already in the group."""
+        if reposted(known, row) and not reposts:
             return False
         if original(row.id) == original(known.id):
             return True
         if row.source_id != known.source_id:
             return bool(row.dedupe_key == known.dedupe_key)
-        return later and role(row) == role(known)
+        return reposted(known, row) and role(row) == role(known)
 
-    # A posting can be the same as `known` only in one of these groups, so compare within them.
-    groups = defaultdict(list)
+    # A posting can be the same as `known` only in one of these lists, so compare within them.
+    alike = defaultdict(list)
     for row in rows:
-        for group in (original(row.id), row.dedupe_key, role(row)):
-            groups[group].append(row)
-    waiting = [row for row in rows if row.id in found]
-    while waiting:  # a repost can have copies of its own, so what is added is looked up too
-        known = waiting.pop()
-        for group in (original(known.id), known.dedupe_key, role(known)):
-            for row in groups[group]:
-                if row.id not in found and same(row, known):
-                    found.add(row.id)
-                    waiting.append(row)
+        for shared in (original(row.id), row.dedupe_key, role(row)):
+            alike[shared].append(row)
+    for start in [row for row in rows if row.id in found]:
+        group, waiting = [start], [start]
+        while waiting:  # a repost can have copies of its own, so what is added is looked up too
+            known = waiting.pop()
+            for shared in (original(known.id), known.dedupe_key, role(known)):
+                for row in alike[shared]:
+                    # Reached through another source's copy, a second posting at one source is still
+                    # a second opening, unless one of the two is a repost of the other.
+                    second_opening = any(
+                        other.source_id == row.source_id
+                        and not reposted(other, row)
+                        and not reposted(row, other)
+                        for other in group
+                    )
+                    if not second_opening and same(row, known):  # (a row is never added twice)
+                        group.append(row)
+                        waiting.append(row)
+        found |= {row.id for row in group}
     return found

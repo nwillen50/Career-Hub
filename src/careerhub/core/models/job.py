@@ -37,6 +37,7 @@ class Job(TimestampMixin, Base):
         UniqueConstraint("source_id", "external_id", name="uq_job_source_posting"),
         CheckConstraint("status IN ('new', 'stale', 'closed')", name="status_valid"),
         Index("ix_job_dedupe_key", "dedupe_key"),
+        Index("ix_job_duplicate_of_id", "duplicate_of_id"),
         Index("ix_job_company_id", "company_id"),
     )
 
