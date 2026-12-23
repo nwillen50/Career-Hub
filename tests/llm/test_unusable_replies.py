@@ -184,7 +184,10 @@ def test_the_daily_cap_resets_when_a_run_passes_midnight_pacific(
 
 @pytest.mark.parametrize(
     "reply, code, shown",
-    [(NO_TEXT, 0, "g: OK"), ({"error": {"message": "bad key"}}, 1, "g: FAILED reply had no usable text")],
+    [
+        (NO_TEXT, 0, "g: OK"),
+        ({"error": {"message": "bad key"}}, 1, "g: FAILED reply had no usable text"),
+    ],
 )
 def test_models_check_says_ok_when_a_model_only_had_room_to_think(
     sessions: sessionmaker[Session],
