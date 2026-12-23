@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Job, PlanBlock
+from careerhub.core.models import Job, PlanBlock, utcnow
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -145,9 +145,12 @@ def end_of_day(day: date, zone: tzinfo) -> datetime:
     return datetime.combine(day, time(23, 59), zone).astimezone(UTC)
 
 
-def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None) -> list[PlanTask]:
+def build_tasks(
+    session: Session, zone: tzinfo, plan: PlanSettings | None = None, now: datetime | None = None
+) -> list[PlanTask]:
     """Turn the shortlist into tasks: apply to each job, and reach out first if you know someone."""
     plan = plan or DEFAULTS
+    now = now or utcnow()
     tasks: list[PlanTask] = []
     # A job already reacted to (applied, not interested...) is not planned again (CH-143 review).
     done = settled_job_ids(session)
@@ -159,13 +162,14 @@ def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None
             .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
         )
     )
-    done |= set(
-        session.scalars(
-            select(PlanBlock.job_id).where(
-                PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None)
-            )
-        )
+    # Nor is an application the user marked done, also under another source's posting of the job.
+    # One that only the Tracker finished has `replaced_at` too: there the Tracker decides, so a
+    # correction ("Applied" by mistake) brings the job back.
+    applied = select(PlanBlock.job_id).where(
+        PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None), PlanBlock.replaced_at.is_(None)
     )
+    done_keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(applied))))
+    done |= set(session.scalars(select(Job.id).where(Job.dedupe_key.in_(done_keys))))
     outreach: dict[int, PlanTask] = {}
     ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
     for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:
@@ -181,12 +185,21 @@ def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None
         title = f"Message {contacts[0].name} about {job.company.name}"
         minutes = plan.outreach_minutes
         task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)
-        # One message covers every job at the company: keep the one that is due first.
+        # One message covers every job at the company: keep the one that is due first, among those
+        # that can still be sent in time.
         other = outreach.get(job.company_id)
-        if other is None or (early is not None and (other.due is None or early < other.due)):
+        if other is None or _message_order(task, now) < _message_order(other, now):
             outreach[job.company_id] = task
     tasks += outreach.values()
     return tasks
+
+
+def _message_order(task: PlanTask, now: datetime) -> tuple[int, float]:
+    """Sort key for a company's possible messages: due soonest, then no deadline, then too late."""
+    if task.due is None:
+        return 1, 0.0
+    late = task.due - timedelta(minutes=task.minutes) <= now
+    return (2 if late else 0), task.due.timestamp()
 
 
 def _deadline(structured: dict[str, object], zone: tzinfo) -> datetime | None:
