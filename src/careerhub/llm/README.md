@@ -30,12 +30,15 @@ See [ADR-0003](../../../docs/decisions/0003-router-contract.md).
   request, and a refusal never falls back to another provider.
 - A rate-limited call (HTTP 429) waits 20 seconds and is retried once. A provider that fails 3
   calls in a row is benched for 10 minutes (logged once), then gets one test call, so a big night does not wait
-  out a timeout on every posting before falling back (CH-216, CH-220). Providers with
+  out a timeout on every posting before falling back (CH-216, CH-220).
+  A refusal of one request (HTTP 400, 413, 422) or a reply with no text counts apart: only 10 in a
+  row, with no answer between them, bench the provider (CH-227). Providers with
   `requests_per_minute` / `requests_per_day` (the Gemini free preset has both) are paced to them.
   The daily count includes the calls logged earlier today (the quota day starts at midnight
-  Pacific), so a second run does not spend the quota again; at the cap a provider raises "the
-  rest waits for tomorrow". Failed requests (429, timeout) are logged as zero-cost rows, because
-  they used quota too (CH-222). Hitting the cap never counts as a failure and never benches or
+  Pacific, also in the middle of a run), so a second run does not spend the quota again;
+  at the cap a provider raises "the rest waits for tomorrow". Failed requests (429, timeout) are logged as zero-cost rows, because
+  they used quota too (CH-222); a reply with no text is logged with the tokens it reports, which
+  were billed. Hitting the cap never counts as a failure and never benches or
   un-benches a provider; if the count can't be read, a warning is logged and it is read again.
   A model skipped for the same reason (benched, capped, busy) is logged once per run, not once
   per posting; the run summary still counts every skip (CH-220).

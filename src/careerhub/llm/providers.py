@@ -10,6 +10,7 @@ API keys live in the Keychain under `api_key_name(provider_name)`; use `load_api
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 
 import httpx
@@ -35,6 +36,28 @@ class ProviderError(Exception):
         super().__init__(message)
         self.reason = reason or message
         self.status = status
+
+
+class UnusableReply(ProviderError):
+    """The provider answered, but with no text we can use (blocked, or cut off while thinking).
+
+    It says little about whether the model is healthy, and the tokens it reports were still
+    billed, so they are carried here for the cost log (CH-227).
+    """
+
+    def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        """Keep the message and the tokens the reply says it used."""
+        super().__init__(message)
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+
+
+def _tokens(usage: object, *names: str) -> int:
+    """Add up the named counts in a reply's usage block; anything missing or odd counts as 0."""
+    if not isinstance(usage, dict):
+        return 0
+    counts = [usage.get(name) for name in names]
+    return sum(n for n in counts if isinstance(n, int) and not isinstance(n, bool) and n > 0)
 
 
 #: What the common HTTP failures usually mean, so a failing model can be diagnosed from the log.
@@ -113,10 +136,17 @@ class _HttpProvider:
             data: dict[str, Any] = reply.json()
         except ValueError:
             raise ProviderError(f"{self.name}: reply was not JSON") from None
+        if not isinstance(data, dict):
+            raise UnusableReply(f"{self.name}: reply had an unexpected shape")
         return data
 
-    def _bad_shape(self) -> ProviderError:
-        return ProviderError(f"{self.name}: reply had an unexpected shape")
+    def _answer(self, text: object, input_tokens: int, output_tokens: int) -> LLMResponse:
+        """Return the reply as a response, or raise `UnusableReply` if it holds no text."""
+        if not isinstance(text, str):
+            raise UnusableReply(
+                f"{self.name}: reply had an unexpected shape", input_tokens, output_tokens
+            )
+        return LLMResponse(text, self.name, self.model, input_tokens, output_tokens)
 
 
 class AnthropicProvider(_HttpProvider):
@@ -141,18 +171,11 @@ class AnthropicProvider(_HttpProvider):
             body,
             {"x-api-key": self._api_key or "", "anthropic-version": "2023-06-01"},
         )
-        try:
+        text: object = None
+        with suppress(KeyError, TypeError, AttributeError):
             text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
-            usage = data.get("usage", {})
-            return LLMResponse(
-                text,
-                self.name,
-                self.model,
-                usage.get("input_tokens", 0),
-                usage.get("output_tokens", 0),
-            )
-        except (KeyError, TypeError, AttributeError):
-            raise self._bad_shape() from None
+        usage = data.get("usage")
+        return self._answer(text, _tokens(usage, "input_tokens"), _tokens(usage, "output_tokens"))
 
 
 class OpenAIProvider(_HttpProvider):
@@ -178,17 +201,13 @@ class OpenAIProvider(_HttpProvider):
             },
             headers,
         )
-        try:
-            usage = data.get("usage", {})
-            return LLMResponse(
-                data["choices"][0]["message"]["content"],
-                self.name,
-                self.model,
-                usage.get("prompt_tokens", 0),
-                usage.get("completion_tokens", 0),
-            )
-        except (KeyError, IndexError, TypeError):
-            raise self._bad_shape() from None
+        text: object = None
+        with suppress(KeyError, IndexError, TypeError):
+            text = data["choices"][0]["message"]["content"]
+        usage = data.get("usage")
+        return self._answer(
+            text, _tokens(usage, "prompt_tokens"), _tokens(usage, "completion_tokens")
+        )
 
 
 class LocalProvider(OpenAIProvider):
@@ -235,15 +254,14 @@ class GoogleProvider(_HttpProvider):
         data = self._post(
             f"/models/{self.model}:generateContent", body, {"x-goog-api-key": self._api_key or ""}
         )
-        try:
+        text: object = None
+        with suppress(KeyError, IndexError, TypeError, AttributeError):
             parts = data["candidates"][0]["content"]["parts"]
-            usage = data.get("usageMetadata", {})
-            return LLMResponse(
-                "".join(p.get("text", "") for p in parts),
-                self.name,
-                self.model,
-                usage.get("promptTokenCount", 0),
-                usage.get("candidatesTokenCount", 0),
-            )
-        except (KeyError, IndexError, TypeError):
-            raise self._bad_shape() from None
+            text = "".join(p.get("text", "") for p in parts)
+        usage = data.get("usageMetadata")
+        # Gemini counts its thinking apart from the answer and bills both at the output price.
+        return self._answer(
+            text,
+            _tokens(usage, "promptTokenCount"),
+            _tokens(usage, "candidatesTokenCount", "thoughtsTokenCount"),
+        )

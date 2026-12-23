@@ -348,3 +348,24 @@ def test_an_early_rejection_ends_when_the_preference_changes_even_if_no_model_an
         assert senior.filter_results["reasons"] == []
         assert not senior.filter_results.get("prefiltered")
         assert senior.fit_score is None  # allowed again, but still waiting to be read
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"content": "{}"}}], "usage": None},
+    ],
+)
+def test_a_null_field_in_a_model_reply_never_ends_the_run(env: Any, reply: dict[str, Any]) -> None:
+    """Bug CH-227: one such reply stopped the run with a TypeError or AttributeError."""
+    engine, _ = env
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json=BOARD)
+        return httpx.Response(200, json=reply)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, NOW)
+    assert not any("run failed" in problem for problem in report.problems)

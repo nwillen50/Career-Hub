@@ -523,7 +523,11 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
 
 def _start_logging() -> None:
     """Write the redacted log file (`logs/careerhub.log` in the data folder) for this command."""
-    configure_logging(log_file=log_file_path())
+    try:
+        level = load_settings().log_level
+    except SettingsError:  # the command itself reports the broken file
+        level = "INFO"
+    configure_logging(level, log_file_path())
 
 
 def _nightly(

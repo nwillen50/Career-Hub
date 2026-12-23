@@ -24,15 +24,20 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 
+from careerhub.core.models import utcnow
 from careerhub.llm.cache import ResponseCache
-from careerhub.llm.cost import CostLog
+from careerhub.llm.cost import CostLog, quota_day_start
 from careerhub.llm.provider import Destination, Provider
-from careerhub.llm.providers import ProviderError
+from careerhub.llm.providers import ProviderError, UnusableReply
 from careerhub.llm.types import LLMRequest, LLMResponse, PrivacyTier
 
-#: Consecutive failures after which a provider is skipped for the rest of the run.
+#: Consecutive failures after which a provider is skipped for a while.
 BENCH_AFTER = 3
+#: Refusals in a row, with no answer in between, after which the provider is skipped too: that many
+#: postings can't all be at fault (out of credit is also an HTTP 400) (CH-227).
+BENCH_AFTER_REFUSALS = 10
 #: How long a benched provider is skipped before one call is allowed to test it again.
 BENCH_SECONDS = 600.0
 #: Seconds to wait before retrying a call the provider rate limited (HTTP 429).
@@ -51,8 +56,14 @@ class RateLimit:
     per_day: int | None = None
 
 
-#: HTTP statuses that blame the one request, not the provider, so they never bench it.
-_REQUEST_SPECIFIC = frozenset({400, 404, 413, 422})
+#: HTTP statuses that usually blame the one request, not the provider, so a few never bench it.
+#: 404 isn't here: it means the model id is wrong, which no other posting will fix.
+_REQUEST_SPECIFIC = frozenset({400, 413, 422})
+
+
+def _blames_request(error: ProviderError) -> bool:
+    """Say whether `error` is probably about this one request (too long, blocked, no text)."""
+    return isinstance(error, UnusableReply) or error.status in _REQUEST_SPECIFIC
 
 
 class PrivacyViolation(Exception):
@@ -90,21 +101,26 @@ class Router:
         sleep: Callable[[float], None] = time.sleep,
         limits: dict[str, RateLimit] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], datetime] = utcnow,
     ) -> None:
         """Register providers by name (duplicates are an error).
 
         A `cache` answers repeated calls; a `costs` log records spending and enforces the budget.
+        `clock` measures waits; `now` is the date and time, which says when a daily quota resets.
         """
         self._cache = cache
         self._costs = costs
         self._sleep = sleep
         self._clock = clock
+        self._now = now
         self._limits = limits or {}
         self._sent: dict[str, int] = {}
         self._last_sent: dict[str, float] = {}
         self._failures: dict[str, int] = {}
+        self._refusals: dict[str, int] = {}
         self._benched_at: dict[str, float] = {}
         self._seeded: set[str] = set()
+        self._quota_day: dict[str, datetime] = {}
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
         self.skipped: list[str] = []
         self._providers: dict[str, Provider] = {}
@@ -158,7 +174,7 @@ class Router:
         probing = before >= BENCH_AFTER
         if probing and self._clock() - self._benched_at[name] < BENCH_SECONDS:
             raise ProviderError(
-                f"{name}: benched", f"skipped for a while after {BENCH_AFTER} failures in a row"
+                f"{name}: benched", "skipped for a while after repeated failures in a row"
             )
         # Pace before touching the failure count: if the daily cap stops us here, an expired
         # bench stays in place instead of being lifted without a test call (CH-222).
@@ -179,29 +195,43 @@ class Router:
                 self._failures[name] = before  # the test call never finished; keep the bench
             raise  # running out of quota says nothing about whether the model is healthy
         except ProviderError as error:
-            if error.status in _REQUEST_SPECIFIC:
-                raise  # this posting was refused (too long, ...); the model itself is fine
+            if _blames_request(error):
+                self._refusals[name] = self._refusals.get(name, 0) + 1
+                if self._refusals[name] >= BENCH_AFTER_REFUSALS:
+                    self._bench(name, self._refusals[name])
+                raise  # otherwise only this posting was refused; the model itself is fine
             self._failures[name] = self._failures.get(name, 0) + 1
             if self._failures[name] == BENCH_AFTER:
-                self._benched_at[name] = self._clock()
-                logging.getLogger("careerhub.llm").warning(
-                    "model %s failed %d times in a row; skipped for %d seconds",
-                    name,
-                    BENCH_AFTER,
-                    int(BENCH_SECONDS),
-                )
+                self._bench(name, BENCH_AFTER)
             raise
-        self._failures[name] = 0
+        self._failures[name] = self._refusals[name] = 0
         return response
+
+    def _bench(self, name: str, failures: int) -> None:
+        """Skip `name` for `BENCH_SECONDS`, after `failures` failed calls in a row."""
+        self._failures[name] = BENCH_AFTER
+        self._benched_at[name] = self._clock()
+        logging.getLogger("careerhub.llm").warning(
+            "model %s failed %d times in a row; skipped for %d seconds",
+            name,
+            failures,
+            int(BENCH_SECONDS),
+        )
 
     def _send(self, provider: Provider, request: LLMRequest) -> LLMResponse:
         """Send one real request; a failure is logged, because it still used quota."""
         try:
             return provider.complete(request)
-        except ProviderError:
+        except ProviderError as error:
             if self._costs is not None:
                 try:
-                    self._costs.record_failed_attempt(provider)
+                    if isinstance(error, UnusableReply):  # no answer, but its tokens were billed
+                        used = (error.input_tokens, error.output_tokens)
+                        self._costs.record(
+                            provider, LLMResponse("", provider.name, provider.model, *used)
+                        )
+                    else:
+                        self._costs.record_failed_attempt(provider)
                 except Exception:  # never let bookkeeping hide the real error
                     logging.getLogger("careerhub.llm").warning(
                         "could not log a failed request to %s", provider.name, exc_info=True
@@ -212,15 +242,22 @@ class Router:
         """Keep to the provider's limits: space calls out, and stop at the daily cap.
 
         The daily count starts from the calls already logged today (earlier runs count), so a
-        second run the same day does not spend the quota again.
+        second run the same day does not spend the quota again. A run that passes midnight Pacific,
+        when the quota resets, starts counting the new day (CH-227).
         """
         limit = self._limits.get(name)
         if limit is None:
             return
+        now = self._now()
+        today = quota_day_start(now)
+        if self._quota_day.setdefault(name, today) != today:
+            self._quota_day[name] = today
+            self._sent[name] = 0
+            self._seeded.discard(name)
         if name not in self._seeded:
             if self._costs is not None:
                 try:
-                    self._sent[name] = self._costs.calls_today(name)
+                    self._sent[name] = self._costs.calls_today(name, now)
                 except Exception:  # a locked database must not stop the run, but must be seen
                     logging.getLogger("careerhub.llm").warning(
                         "could not read today's request count for %s; will try again",

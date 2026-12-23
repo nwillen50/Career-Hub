@@ -254,7 +254,7 @@ def test_a_database_error_while_counting_todays_calls_is_retried_and_logged(
         def __init__(self) -> None:
             self.tries = 0
 
-        def calls_today(self, name: str) -> int:
+        def calls_today(self, name: str, now: object = None) -> int:
             self.tries += 1
             if self.tries == 1:
                 raise RuntimeError("database is locked")
