@@ -110,6 +110,7 @@ def test_the_refresh_job_is_off_until_the_setting_turns_it_on(
     assert sorted(p.name for p in agents.iterdir()) == [
         "com.careerhub.catchup.plist",  # CH-181: written while the nightly requires power
         "com.careerhub.nightly.plist",
+        "com.careerhub.notify.plist",  # CH-233: the one morning notification, on by default
     ]
 
 
@@ -122,5 +123,5 @@ def test_turning_it_on_writes_a_second_plist_without_starting_it(
     out = capsys.readouterr().out
     refresh = plistlib.loads((agents / "com.careerhub.refresh.plist").read_bytes())
     assert refresh["StartCalendarInterval"] == {"Hour": 13, "Minute": 15}
-    assert out.count("It is not running yet") == 3  # nightly, refresh, and the catch-up job
+    assert out.count("It is not running yet") == 4  # nightly, refresh, notification, catch-up
     assert "bootout" in out and "com.careerhub.refresh" in out

@@ -29,7 +29,8 @@ want in a job (places, pay, excluded companies) isn't here either: that is `pref
 ## Nightly and midday runs
 
 Run `hub schedule install` again after changing `nightly_run_time`, `nightly_require_power`,
-`midday_refresh_on`, `midday_refresh_time`, or `menubar_on`.
+`midday_refresh_on`, `midday_refresh_time`, `morning_notification_on`,
+`morning_notification_time`, or `menubar_on`.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -38,6 +39,8 @@ Run `hub schedule install` again after changing `nightly_run_time`, `nightly_req
 | `catchup_until` | `"08:00"` | A night skipped on battery isn't caught up after this time |
 | `midday_refresh_on` | `false` | Also schedule the light midday refresh |
 | `midday_refresh_time` | `"12:30"` | When the midday refresh starts |
+| `morning_notification_on` | `true` | Also schedule the one morning notification (nothing shows if nothing is waiting) |
+| `morning_notification_time` | `"08:15"` | When the morning notification shows |
 | `menubar_on` | `false` | Also start the menu-bar icon at login |
 | `source_retries` | `2` | Extra tries for a job source after a network or server problem |
 | `backup_keep` | `7` | Nightly backups kept before the oldest is removed |

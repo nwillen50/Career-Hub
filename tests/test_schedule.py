@@ -77,3 +77,24 @@ def test_the_nightly_job_can_require_power_and_the_refresh_job_cannot(tmp_path: 
     assert refresh["ProgramArguments"][-1] == "refresh"
     with pytest.raises(ValueError):
         render_plist("12:30", python="/p", logs=tmp_path, command="refresh", require_power=True)
+
+
+def test_schedule_install_writes_the_morning_notification_unless_turned_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bug CH-233: `hub attention --notify` worked, but nothing ever ran it."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "data").mkdir()
+    settings = tmp_path / "data" / "settings.json"
+    settings.write_text('{"morning_notification_time": "07:45"}')
+    assert main(["schedule", "install"], InMemoryKeyStore()) == 0
+    path = tmp_path / "Library" / "LaunchAgents" / "com.careerhub.notify.plist"
+    job = plistlib.loads(path.read_bytes())
+    assert job["ProgramArguments"][1:] == ["-m", "careerhub.cli", "attention", "--notify"]
+    assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 45}
+    assert "com.careerhub.notify" in capsys.readouterr().out
+    path.unlink()
+    settings.write_text('{"morning_notification_on": false}')
+    assert main(["schedule", "install"], InMemoryKeyStore()) == 0
+    assert not path.exists()

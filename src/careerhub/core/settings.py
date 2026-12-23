@@ -176,6 +176,11 @@ class Settings(BaseModel):
     ghost_after_days: int = Field(default=30, ge=1)
     #: Whether `hub schedule install` also writes the menu-bar helper's login agent (CH-191).
     menubar_on: bool = False
+    #: Whether `hub schedule install` also writes the job for the one morning notification (CH-233).
+    morning_notification_on: bool = True
+    #: Local time (24-hour ``HH:MM``) of the morning notification; after `catchup_until`, so a night
+    #: that was caught up is counted.
+    morning_notification_time: str = "08:15"
     #: Whether `hub schedule install` also writes the light midday refresh job (off until asked).
     midday_refresh_on: bool = False
     #: Local time (24-hour ``HH:MM``) the midday refresh starts.
@@ -207,7 +212,9 @@ class Settings(BaseModel):
             raise ValueError("must be an IANA timezone name like America/New_York") from None
         return value
 
-    @field_validator("nightly_run_time", "midday_refresh_time", "catchup_until")
+    @field_validator(
+        "nightly_run_time", "midday_refresh_time", "catchup_until", "morning_notification_time"
+    )
     @classmethod
     def _check_clock_time(cls, value: str) -> str:
         """Require a 24-hour ``HH:MM`` time."""

@@ -116,6 +116,7 @@ from careerhub.schedule import (
     CATCHUP_LABEL,
     LABEL,
     MENUBAR_LABEL,
+    NOTIFY_LABEL,
     REFRESH_LABEL,
     install_plist,
     launchctl_commands,
@@ -515,6 +516,8 @@ def _schedule_install() -> int:
     jobs = [("nightly", settings.nightly_run_time, LABEL)]
     if settings.midday_refresh_on:
         jobs.append(("refresh", settings.midday_refresh_time, REFRESH_LABEL))
+    if settings.morning_notification_on:
+        jobs.append(("notify", settings.morning_notification_time, NOTIFY_LABEL))
     if settings.menubar_on:
         jobs.append(("menubar", "00:00", MENUBAR_LABEL))  # starts at login; a time is unused
     if settings.nightly_require_power:

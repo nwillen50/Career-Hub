@@ -24,6 +24,7 @@ LABEL = "com.careerhub.nightly"
 REFRESH_LABEL = "com.careerhub.refresh"
 CATCHUP_LABEL = "com.careerhub.catchup"
 MENUBAR_LABEL = "com.careerhub.menubar"
+NOTIFY_LABEL = "com.careerhub.notify"
 #: How often the catch-up job looks (seconds). It does nothing unless a night was skipped.
 CATCHUP_INTERVAL_SECONDS = 1800
 _JOBS = {
@@ -31,7 +32,15 @@ _JOBS = {
     "refresh": REFRESH_LABEL,
     "catchup": CATCHUP_LABEL,
     "menubar": MENUBAR_LABEL,
+    "notify": NOTIFY_LABEL,
 }
+#: What each job runs, where it isn't just `hub <command>`.
+_ARGUMENTS = {
+    "catchup": ["nightly", "--catch-up"],
+    "notify": ["attention", "--notify"],
+}
+#: The jobs that run once a day at a time the user can set.
+_DAILY = ("nightly", "refresh", "notify")
 _CLOCK = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -59,14 +68,15 @@ def render_plist(
 ) -> bytes:
     """Build the launchd property list that runs `hub <command>` every day at `run_time`.
 
-    `command` is `nightly` (label `com.careerhub.nightly`) or `refresh` (the midday job). With
+    `command` is `nightly` (label `com.careerhub.nightly`) or `refresh` (the midday job), and so
+    on: see `_JOBS`. `notify` shows the morning notification. With
     `require_power` the nightly job passes `--if-plugged-in`, so on battery it skips that night.
     """
     if command not in _JOBS:
-        raise ValueError("command must be 'nightly', 'refresh', 'catchup', or 'menubar'")
+        raise ValueError("command must be 'nightly', 'refresh', 'catchup', 'menubar', or 'notify'")
     if require_power and command != "nightly":
         raise ValueError("only the nightly job can require power")
-    hour, minute = parse_clock(run_time) if command in ("nightly", "refresh") else (0, 0)
+    hour, minute = parse_clock(run_time) if command in _DAILY else (0, 0)
     logs = logs or logs_dir()
     if command == "menubar":  # the login agent: starts at login, restarts only after a crash
         return plistlib.dumps(
@@ -87,7 +97,7 @@ def render_plist(
             python or sys.executable,
             "-m",
             "careerhub.cli",
-            *(["nightly", "--catch-up"] if command == "catchup" else [command]),
+            *_ARGUMENTS.get(command, [command]),
             *(["--if-plugged-in"] if require_power else []),
         ],
         # The catch-up job looks every 30 minutes; the others run once a day.

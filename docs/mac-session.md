@@ -96,6 +96,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   started nothing. Start the refresh with the `launchctl bootstrap` line it prints. Success: at
   12:30 the System status tab shows a `refresh` run, and the shortlist page
   updates without new scores.
+- [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. Start it with the
+  `launchctl bootstrap` line it prints, then `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
+  Success: one banner says what is waiting; a second kickstart the same day shows nothing.
+  `"morning_notification_on": false` in settings.json leaves the job out next time.
 - [ ] CH-171: on the Contacts tab, your real LinkedIn contacts appear; edit "how you know them"
   for one person who also has an `alumni:` tag. Success: the tag stays. Log a contact with a
   follow-up date for today; it shows on Today and clears when you press Done.

@@ -66,7 +66,7 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub people import-linkedin [file]` | Import your LinkedIn connections from the export you downloaded (`inputs/linkedin/Connections.csv`); safe to run again |
 | `hub alumni mappings`, `forget <file>` | The column mappings remembered per alumni file name |
 | `hub plan` | Suggested blocks for the next 7 days from your free time and time budget |
-| `hub schedule install` | Write the nightly launchd job (and the midday one if `midday_refresh_on`) and print the commands that start them |
+| `hub schedule install` | Write the launchd jobs (nightly, catch-up, the morning notification, and the midday one if `midday_refresh_on`) and print the commands that start them |
 
 Every setting and its default is in [`docs/settings.md`](docs/settings.md).
 
