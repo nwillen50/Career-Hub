@@ -41,12 +41,24 @@ A posting that closes and comes back under a new id is a new row, as before. Its
 same job was first seen on ..." when an earlier posting at the same source has the same company, title,
 and place, and was last seen before the new one appeared. Titles are compared as they are now. Two open
 postings with one title are two openings, so they get no note. It is worked out when a card is shown;
-nothing is stored, nothing is hidden, and the order doesn't change. `stale` stays unused: age is handled in the order (ADR-0036).
+nothing is stored, and the order doesn't change. `stale` stays unused: age is handled in the order
+(ADR-0036).
 
 `dedupe_key` and `duplicate_of_id` stay as they were when a posting was first saved, also after its title
 changes. Working links out again on every listing was tried and dropped: when the original changes, the
 user's reactions and tracked status stay on a hidden row, and handled jobs come back as new. So a copy that
 turns into a different job stays hidden; that is the lesser problem.
+
+## Amendment (CH-260, Dec 23): a job the user handled stays handled
+
+Reactions and tracked statuses belong to one row, but the user means the job. `same_job.py` adds the other
+rows when Today, the Plan, Browse and the exploration pick ask what was handled:
+
+- **Another source's posting** of the job counts as handled.
+- **A repost** counts as handled when the user applied or turned the job down. A repost of a job they are
+  only interested in is shown: that is good news.
+
+Browse still lists these postings, unless "Hide jobs I reacted to or track" is on.
 
 ## Evidence
 

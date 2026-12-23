@@ -56,7 +56,7 @@ class IngestReport:
     note: str | None = None
 
 
-def _squash(text: str | None) -> str:
+def squash(text: str | None) -> str:
     """Lowercase and collapse spacing and punctuation so trivial differences don't matter."""
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
@@ -68,7 +68,7 @@ def dedupe_key(
     aliases: Mapping[str, str] | None = None,
 ) -> str:
     """Return the hash that two postings of the same job share, whatever their source."""
-    parts = "|".join((company_key(company_name, aliases), _squash(title), _squash(location)))
+    parts = "|".join((company_key(company_name, aliases), squash(title), squash(location)))
     return hashlib.sha256(parts.encode()).hexdigest()
 
 
@@ -207,15 +207,15 @@ def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
     """
 
     def role(source: int, company: int, title: str, place: str | None) -> tuple[int, int, str, str]:
-        return source, company, _squash(title), _squash(place)
+        return source, company, squash(title), squash(place)
 
     earlier: dict[tuple[int, int, str, str], list[tuple[datetime, datetime]]] = {}
     closed = select(
         Job.source_id, Job.company_id, Job.title, Job.location, Job.first_seen_at, Job.last_seen_at
     ).where(
         Job.status == "closed",
+        # Not by source as well: SQLite would then read every row of a big source.
         Job.company_id.in_({job.company_id for job in jobs}),
-        Job.source_id.in_({job.source_id for job in jobs}),
     )
     for source, company, title, place, first, last in session.execute(closed):
         earlier.setdefault(role(source, company, title, place), []).append((first, last))

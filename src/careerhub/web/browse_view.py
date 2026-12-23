@@ -9,7 +9,7 @@ page, sort, search text, and grouping live in the URL, so a view can be bookmark
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -20,8 +20,9 @@ from sqlalchemy import Select, String, func, or_, select
 from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
+from careerhub.core.models import Assessment, Company, Job, Source, utcnow
 from careerhub.core.settings import load_settings
+from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -175,7 +176,9 @@ def _posted(now: datetime) -> Any:
     return func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at, minutes))
 
 
-def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
+def _filtered(
+    q: BrowseQuery, now: datetime, handled: Collection[int] = ()
+) -> Select[tuple[Any, ...]]:
     """Return the query for open, original jobs matching the search text and the filters."""
     summary = func.json_extract(Job.structured_fields, "$.fields.summary")
     mode = func.json_extract(Job.structured_fields, "$.fields.remote")
@@ -220,15 +223,16 @@ def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
     if q.source is not None:
         query = query.where(Job.source_id == q.source)
     if q.reacted:
-        seen = select(Feedback.job_id).union(select(Application.job_id))  # as on Today
-        query = query.where(Job.id.not_in(seen) if q.reacted == "hide" else Job.id.in_(seen))
+        query = query.where(Job.id.not_in(handled) if q.reacted == "hide" else Job.id.in_(handled))
     return cast("Select[tuple[Any, ...]]", query)
 
 
 def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = None) -> BrowseView:
     """Return the cards for one page of `query`, best first unless another sort is chosen."""
     now = now or utcnow()
-    base = _filtered(query, now)
+    # As on Today: also the other postings of a job the user has dealt with.
+    handled = handled_job_ids(session) if query.reacted else set()
+    base = _filtered(query, now, handled)
     total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, -(-total // PAGE_SIZE))
     page = min(query.page, pages)

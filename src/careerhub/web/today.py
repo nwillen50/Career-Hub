@@ -18,7 +18,7 @@ from careerhub.core.models import Application, Assessment, Interaction, Job, Per
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.applications import CLOSED_STATUSES
 from careerhub.modules.jobs.explore import current_picks
-from careerhub.modules.jobs.reactions import handled_job_ids
+from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.web.shortlist import (
     ShortlistData,
@@ -183,11 +183,14 @@ def _deadlines(session: Session, today: date) -> list[Deadline]:
     """Return deadlines in the next seven days (today included) among all ranked jobs.
 
     Not only the five shown cards: a job already reacted to, or ranked lower, still has a deadline
-    worth seeing.
+    worth seeing, unless the user applied or turned it down.
     """
+    settled = settled_job_ids(session)
     last = today + timedelta(days=6)
     found = []
     for job, _assessment in ranked_jobs(session, MAX_DEADLINE_SCAN):
+        if job.id in settled:
+            continue
         fields = (job.structured_fields or {}).get("fields") or {}
         try:
             when = date.fromisoformat(str(fields.get("deadline"))[:10])

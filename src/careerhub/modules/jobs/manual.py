@@ -31,7 +31,7 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
-from careerhub.modules.jobs.store import NormalizedJob, _squash, store_jobs
+from careerhub.modules.jobs.store import NormalizedJob, squash, store_jobs
 
 MANUAL_URL = "manual://added-by-you"
 #: Sites that are never requested, whatever the user pastes.
@@ -189,7 +189,7 @@ def find_known(
         .where(Company.name_key == company_key(company, aliases), Job.status != "closed")
         .order_by(Job.id)
     )
-    return next((job for job in rows if _squash(job.title) == _squash(title)), None)
+    return next((job for job in rows if squash(job.title) == squash(title)), None)
 
 
 def find_by_link(session: Session, url: str) -> Job | None:

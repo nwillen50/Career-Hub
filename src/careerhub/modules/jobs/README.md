@@ -27,6 +27,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `visa` | Work-visa flags for jobs abroad (advice only) | CH-122 | Built |
 | `age` | How old a posting is and how close its deadline is, for the small ranking nudges (ADR-0036, ADR-0049) | CH-81, CH-243 | Built |
 | `reactions` | Interested, not interested, applied; undo | CH-140 | Built |
+| `same_job` | The other postings of a job (another source, a repost), so a handled job stays handled | CH-260 | Built |
 | `explore` | The daily exploration pick, outside the usual matches (ADR-0051) | CH-242 | Built |
 | `interests` | Interests suggested by reactions, used once confirmed (ADR-0052) | CH-249 | Built |
 | `applications` | Applications you track, saved views, CSV export | CH-142 | Built |

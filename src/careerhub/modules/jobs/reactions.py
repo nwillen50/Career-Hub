@@ -21,6 +21,7 @@ from careerhub.modules.jobs.applications import (
     snapshot,
     sync_with_reaction,
 )
+from careerhub.modules.jobs.same_job import with_other_postings
 
 #: How long after reacting the user may undo it.
 UNDO_SECONDS = 10
@@ -101,13 +102,18 @@ def reacted_job_ids(session: Session) -> set[int]:
 def handled_job_ids(session: Session) -> set[int]:
     """Return jobs the user has reacted to or tracks: they are not news, so Today leaves them out.
 
-    A job can be tracked without a reaction, from the Tracker (CH-235).
+    A job can be tracked without a reaction, from the Tracker (CH-235). Other postings of the job
+    count too (CH-260), except a repost of one the user is still interested in: that is good news.
     """
-    return reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
+    handled = reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
+    return with_other_postings(session, handled) | settled_job_ids(session)
 
 
 def applied_job_ids(session: Session) -> set[int]:
-    """Return jobs applied for (or further along), by the Tracker or, without one, a reaction."""
+    """Return jobs applied for (or further along), by the Tracker or, without one, a reaction.
+
+    Other sources' postings of the job count too.
+    """
     tracked = {
         row.job_id: row.status not in TO_APPLY_STATUSES
         # Withdrawn before ever applying is not an application.
@@ -118,9 +124,9 @@ def applied_job_ids(session: Session) -> set[int]:
     reacted = session.scalars(
         select(Feedback.job_id).where(Feedback.id.in_(newest), Feedback.reaction == "applied")
     )
-    return {job_id for job_id, applied in tracked.items() if applied} | {
-        job_id for job_id in reacted if job_id not in tracked
-    }
+    applied = {job_id for job_id, is_applied in tracked.items() if is_applied}
+    applied |= {job_id for job_id in reacted if job_id not in tracked}
+    return with_other_postings(session, applied)
 
 
 def settled_job_ids(session: Session) -> set[int]:
@@ -128,14 +134,15 @@ def settled_job_ids(session: Session) -> set[int]:
 
     The Tracker's status wins over an "applied" reaction, because the user may have changed it there
     since (CH-235). A job that is only "interested" or "reached out" is not settled: the user may
-    still want to apply.
+    still want to apply. Other postings of a settled job are settled too, reposts included (CH-260).
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
     declined = select(Feedback.job_id).where(
         Feedback.id.in_(newest), Feedback.reaction == "not_interested"
     )
     over = select(Application.job_id).where(Application.status.not_in(TO_APPLY_STATUSES))
-    return applied_job_ids(session) | set(session.scalars(over)) | set(session.scalars(declined))
+    settled = applied_job_ids(session) | set(session.scalars(over)) | set(session.scalars(declined))
+    return with_other_postings(session, settled, reposts=True)
 
 
 def current_reaction(session: Session, job_id: int) -> str | None:
