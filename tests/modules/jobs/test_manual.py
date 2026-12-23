@@ -413,6 +413,8 @@ def test_no_answer_to_a_question_changes_nothing(
     monkeypatch.setattr("builtins.input", no_terminal)
     assert main(["jobs", "close", "1"], InMemoryKeyStore()) == 1
     assert "nothing was changed" in capsys.readouterr().out
+
+
 def test_a_board_posting_already_listed_is_found_without_a_request(session: Session) -> None:
     """The company was guessed from the board's name, so a listed job was added a second time."""
     ref = classify(GH_URL)

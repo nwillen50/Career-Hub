@@ -270,6 +270,8 @@ def test_wide_tables_scroll_in_a_box_a_keyboard_can_reach(session: Session) -> N
     assert '<div class="table-scroll" role="region" aria-label="Applications" tabindex="0">' in html
     css = web(session).get("/static/app.css").text
     assert ".table-scroll { overflow-x: auto; position: relative; }" in css
+
+
 def test_a_refused_edit_keeps_what_was_typed(session: Session) -> None:
     application = tracked(session)[0]
     body = "status=interviewing&follow_up=12026-12-24&next_step=Call+Ada+%3Cb%3E"
