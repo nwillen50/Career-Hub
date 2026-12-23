@@ -103,6 +103,9 @@ fails, it is treated as a glitch and the jobs stay open. Ashby has no such addre
 `empty_listing_backstop_nights` (default 3) empty nights in a row its jobs close anyway.
 See [ADR-0035](../../../../docs/decisions/0035-closed-vs-glitch.md).
 
+When you stop using a source, its jobs leave Today, the Plan and Browse, except the ones in your Tracker.
+Approving it again brings them back (CH-261).
+
 ## Greenhouse
 
 `hub sources add greenhouse Acme https://boards.greenhouse.io/acme`, then

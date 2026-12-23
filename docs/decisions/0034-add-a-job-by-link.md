@@ -34,5 +34,6 @@ is created approved. Nothing is submitted anywhere.
 
 ## Consequences
 
-A job added by hand is not refreshed or closed by Career Hub; the user closes it, or a company feed
-that lists the same job takes over through dedupe.
+A job added by hand is not refreshed or closed by Career Hub; the user closes it, or the company's own full
+listing takes over: its posting becomes the original and the one added by hand a copy (matched by company
+and title when it has no location). When the company's posting closes, the copy closes too (CH-261).
