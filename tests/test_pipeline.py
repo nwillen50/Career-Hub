@@ -409,3 +409,16 @@ def test_the_runs_problems_and_notes_are_kept_with_it(env: Any) -> None:
         assert run.status == "succeeded"
         assert run.problems == report.problems and run.notes == report.notes
         assert any("backup failed" in problem for problem in run.problems)
+
+
+def test_an_empty_shortlist_is_explained(env: Any, tmp_path: Path) -> None:
+    engine, folder = env
+    (folder / "profile" / "preferences.yaml").write_text(
+        "hard_constraints:\n  excluded_title_words: [engineer, director]\n"
+    )
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert any("removed all 2 open jobs" in note for note in report.notes)
+    empty = open_engine(tmp_path / "empty.db", new_database_key())
+    migrate(empty)
+    report = run_nightly(empty, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert "no job source is approved yet; approve one on System status" in report.notes

@@ -118,8 +118,10 @@ from careerhub.schedule import (
     MENUBAR_LABEL,
     NOTIFY_LABEL,
     REFRESH_LABEL,
+    agents_dir,
     install_plist,
     launchctl_commands,
+    remove_other_plists,
 )
 from careerhub.web.shortlist import write_shortlist
 
@@ -529,6 +531,11 @@ def _schedule_install() -> int:
         print(
             f"Wrote {path}. It is not running yet. To start it:\n  {start}\n"
             f"To stop it later:\n  {stop}"
+        )
+    for label in remove_other_plists({label for _, _, label in jobs}):
+        _, stop = launchctl_commands(agents_dir(), label)
+        print(
+            f"Removed the {label} job, which is switched off. If it is running, stop it:\n  {stop}"
         )
     return 0
 

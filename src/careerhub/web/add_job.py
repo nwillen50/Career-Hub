@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
@@ -90,11 +91,15 @@ def add_job_routes(
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
         form = AddJobForm.read(await request.body())
-        with open_session() as session:
-            try:
-                job_id = add_from_form(session, form, client())
-            except ManualJobError as error:
-                return render(request, form, str(error), 200)
-            except ProfileFileError as error:
-                return render(request, form, f"Nothing was added. {error}", 200)
+
+        def work() -> int:
+            with open_session() as session, client() as http:
+                return add_from_form(session, form, http)
+
+        try:  # in a thread: a slow job board must not freeze the app's other pages
+            job_id = await run_in_threadpool(work)
+        except ManualJobError as error:
+            return render(request, form, str(error), 200)
+        except ProfileFileError as error:
+            return render(request, form, f"Nothing was added. {error}", 200)
         return RedirectResponse(f"/jobs/{job_id}", status_code=303)
