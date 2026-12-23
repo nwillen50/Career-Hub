@@ -94,7 +94,12 @@ def test_schedule_install_writes_the_morning_notification_unless_turned_off(
     assert job["ProgramArguments"][1:] == ["-m", "careerhub.cli", "attention", "--notify"]
     assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 45}
     assert "com.careerhub.notify" in capsys.readouterr().out
-    path.unlink()
+    other = path.with_name("com.example.other.plist")
+    other.write_text("not ours")
     settings.write_text('{"morning_notification_on": false}')
     assert main(["schedule", "install"], InMemoryKeyStore()) == 0
-    assert not path.exists()
+    out = capsys.readouterr().out
+    assert not path.exists() and other.exists()  # only our own file, and only the one turned off
+    assert "Removed the com.careerhub.notify job" in out
+    assert "launchctl bootout" in out.split("Removed the com.careerhub.notify")[1]
+    assert (path.parent / "com.careerhub.nightly.plist").exists()
