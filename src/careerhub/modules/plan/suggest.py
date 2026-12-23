@@ -60,7 +60,7 @@ def suggest_week(
         except CalendarUnavailable as error:
             problems.append(str(error))  # fall back to the other sources, and say so
     free = free_windows(busy, windows, plan.min_gap_minutes)
-    tasks = build_tasks(session, zone, plan)
+    tasks = build_tasks(session, zone, plan, now)
     result = plan_week(tasks, free, int(budget_hours * 60), zone, plan.daily_share)
     result.problems.extend(problems)
     return result
