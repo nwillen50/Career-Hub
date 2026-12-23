@@ -9,7 +9,7 @@
 {% if note %}<section class="card error" role="alert"><p>{{ note }}</p></section>{% endif %}
 {% if contacts %}
 <table class="tracker">
-  <caption class="muted">{{ contacts|length }} {{ "person" if contacts|length == 1 else "people" }}.</caption>
+  <caption class="muted">{% if total > contacts|length %}The first {{ contacts|length }} of {{ total }} people. Filter to find the others.{% else %}{{ total }} {{ "person" if total == 1 else "people" }}.{% endif %}</caption>
   <thead><tr><th scope="col">Name</th><th scope="col">Company</th><th scope="col">How you know them</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Last contact</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   {% for c in contacts %}

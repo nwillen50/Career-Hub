@@ -110,7 +110,12 @@ from careerhub.web.browse_view import (
 from careerhub.web.grouping import group_by_place
 from careerhub.web.job_detail import gather_job
 from careerhub.web.localtime import local_stamp
-from careerhub.web.people_view import gather_contacts, gather_interactions, people_choices
+from careerhub.web.people_view import (
+    count_contacts,
+    gather_contacts,
+    gather_interactions,
+    people_choices,
+)
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
 from careerhub.web.profile_view import gather_profile
@@ -878,7 +883,8 @@ def create_app(
     ) -> Response:
         return people_page(
             request, "/contacts", "contacts.html", session,
-            contacts=gather_contacts(session, text), text=text, note=note,
+            contacts=gather_contacts(session, text), total=count_contacts(session, text), text=text,
+            note=note,
         )  # fmt: skip
 
     def interactions_page(

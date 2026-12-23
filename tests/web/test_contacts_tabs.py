@@ -19,6 +19,7 @@ from careerhub.core.models import Company, Interaction, Person, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.web.app import create_app
+from careerhub.web.people_view import MAX_CONTACTS
 
 
 @pytest.fixture
@@ -283,3 +284,22 @@ def test_the_hidden_attribute_is_not_defeated_by_the_copy_button_style(session: 
     css = web(session).get("/static/app.css").text
     assert ".copy-btn[hidden] { display: none; }" in css
     assert "Could not copy" in web(session).get("/static/copy.js").text
+
+
+def test_with_many_contacts_the_chosen_one_is_selected_and_the_count_is_true(
+    session: Session,
+) -> None:
+    """Past 300 people, a contact was saved under the first person in the menu instead."""
+    session.add_all(Person(full_name=f"Ada {n:03}") for n in range(MAX_CONTACTS + 5))
+    zoe = Person(full_name="Zoe Last")
+    session.add(zoe)
+    session.commit()
+    c = web(session)
+    page = c.get(f"/interactions?person={zoe.id}").text
+    assert re.findall(r'<option value="(\d*)" selected', page) == [str(zoe.id)]
+    # Without a person, nobody is chosen for you.
+    page = c.get("/interactions").text
+    assert '<option value="">Choose a person</option>' in page and " selected" not in page
+    total = session.query(Person).count()
+    assert f"The first {MAX_CONTACTS} of {total} people. Filter" in c.get("/contacts").text
+    assert "1 person." in c.get("/contacts?q=zoe").text

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Interaction, Person
@@ -64,20 +64,31 @@ def split_how_known(how_known: str | None) -> tuple[str, str]:
     return "; ".join(own), "; ".join(imported)
 
 
-def gather_contacts(session: Session, text: str = "") -> list[ContactView]:
-    """Return people (by name), optionally narrowed by a name or company fragment."""
-    zone = ZoneInfo(load_settings().timezone)
+def _matching(text: str) -> Select[tuple[Person]]:
+    """Return the query for people whose name or company contains `text` (everyone if empty)."""
     query = select(Person).outerjoin(Company, Person.company_id == Company.id)
-    if text.strip():
-        # escape LIKE wildcards so a typed % or _ matches itself, not everyone
-        typed = text.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        like = f"%{typed}%"
-        query = query.where(
-            or_(
-                func.lower(Person.full_name).like(like, escape="\\"),
-                func.lower(Company.name).like(like, escape="\\"),
-            )
+    if not text.strip():
+        return query
+    # escape LIKE wildcards so a typed % or _ matches itself, not everyone
+    typed = text.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    like = f"%{typed}%"
+    return query.where(
+        or_(
+            func.lower(Person.full_name).like(like, escape="\\"),
+            func.lower(Company.name).like(like, escape="\\"),
         )
+    )
+
+
+def count_contacts(session: Session, text: str = "") -> int:
+    """Return how many people match, however many the table shows."""
+    return session.scalar(select(func.count()).select_from(_matching(text).subquery())) or 0
+
+
+def gather_contacts(session: Session, text: str = "") -> list[ContactView]:
+    """Return people by name, narrowed by a name or company fragment (`MAX_CONTACTS` at most)."""
+    zone = ZoneInfo(load_settings().timezone)
+    query = _matching(text)
     people = session.scalars(query.order_by(Person.full_name, Person.id).limit(MAX_CONTACTS)).all()
     latest = {
         person_id: moment
@@ -134,11 +145,13 @@ def gather_interactions(session: Session, now: datetime) -> list[InteractionView
 
 
 def people_choices(session: Session) -> list[tuple[int, str]]:
-    """Return (id, "Name, Company") for the "who" menu, by name."""
+    """Return (id, "Name, Company") for the "who" menu, by name.
+
+    Everyone is in it: someone left out could not be logged, or would be mistaken for another.
+    """
     rows = session.execute(
         select(Person.id, Person.full_name, Company.name)
         .outerjoin(Company, Person.company_id == Company.id)
         .order_by(Person.full_name, Person.id)
-        .limit(MAX_CONTACTS)
     ).all()
     return [(pid, f"{name}, {firm}" if firm else name) for pid, name, firm in rows]
