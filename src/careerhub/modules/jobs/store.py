@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -103,6 +103,7 @@ def store_jobs(
     partial: bool = False,
     close_missing: bool = True,
     aliases: Mapping[str, str] | None = None,
+    still_listed: Collection[str] = (),
 ) -> IngestReport:
     """Save a listing from `source`. Safe to repeat: a rerun adds no duplicates.
 
@@ -110,6 +111,8 @@ def store_jobs(
     search API that never lists everything, ADR-0011), nothing is closed because it is missing;
     a job closes only after `PARTIAL_CLOSE_DAYS` days without being seen again. With
     `close_missing=False` (jobs the user added by hand) nothing is ever closed by a listing.
+    `still_listed` are ids the source lists but whose postings could not be read: those jobs keep
+    what was saved and count as seen.
     """
     now = now or utcnow()
     existing = {
@@ -159,6 +162,9 @@ def store_jobs(
     closed = 0
     cutoff = now - timedelta(days=PARTIAL_CLOSE_DAYS)
     for external_id, job in existing.items():
+        if external_id in still_listed and job.status != "closed":
+            job.last_seen_at = now
+            continue
         if not close_missing or external_id in listed or job.status == "closed":
             continue
         if not partial or job.last_seen_at <= cutoff:
