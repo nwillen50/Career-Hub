@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.companies import merge_companies
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Person
 from careerhub.core.names import company_key
@@ -230,3 +231,14 @@ def test_old_mac_line_endings_are_read(session: Session, tmp_path: Path) -> None
 def test_a_folder_instead_of_a_file_is_a_clear_error(session: Session, tmp_path: Path) -> None:
     with pytest.raises(ProfileFileError, match="can't be opened"):
         import_connections(session, tmp_path)
+
+
+def test_a_merged_company_does_not_duplicate_people(session: Session, tmp_path: Path) -> None:
+    path = csv_file(tmp_path, ROW_A.replace("https://example.com/in/ada", ""), ROW_B)
+    import_connections(session, path)
+    acme, globex = session.scalars(select(Company).order_by(Company.name)).all()
+    merge_companies(session, globex, acme)
+    session.commit()
+    for _ in range(2):
+        assert import_connections(session, path).created == 0
+    assert len(session.scalars(select(Person)).all()) == 2
