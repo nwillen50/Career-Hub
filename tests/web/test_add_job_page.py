@@ -149,3 +149,14 @@ def test_the_demo_never_uses_the_network() -> None:
     with pytest.raises(httpx.ConnectError):
         offline_client().get("https://boards-api.greenhouse.io")
     assert "track_client=offline_client" in inspect.getsource(cli._demo)
+
+
+def test_a_repeat_says_the_job_was_already_there(session: Session) -> None:
+    web = Web(session)
+    fields = {"company": "Acme", "title": "Engineer", "text": "Build robots"}
+    assert "listed" not in web.add(url=LINKEDIN, **fields).headers["location"]
+    again = web.add(url="https://other.example/9", **fields)
+    page = web.client.get(again.headers["location"]).text
+    assert "already in your list, so nothing was added" in page and check_page(page) == []
+    assert session.query(Job).count() == 1
+    assert "not a web address" in web.add(url="not a link", **fields).text

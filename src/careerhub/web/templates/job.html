@@ -2,6 +2,7 @@
 {% from "macros.html" import reactions, shortcuts with context %}
 {% block content %}
 <p><a href="/today">&larr; Today</a></p>
+{% if listed %}<p class="card" role="status">This job was already in your list, so nothing was added. Its saved link and description stay as they were.</p>{% endif %}
 <article class="card job">
   <p class="where">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}{% if job.salary %} · {{ job.salary }}{% endif %}{% if job.source_credit %} · {{ job.source_credit }}{% endif %}</p>
   <p>{% if job.score is not none %}Fit score <strong>{{ job.score|round|int }}</strong> out of 100{% else %}Not scored yet{% endif %}

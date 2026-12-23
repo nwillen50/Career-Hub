@@ -283,6 +283,8 @@ def track_company(
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")
     if report.missed:
         lines.append("No board found. You can still paste single jobs with hub add-job.")
+    if report.unanswered:
+        lines.append("Some job boards didn't answer, so its board may be missed. Try again later.")
     if report.stopped:
         lines.append(report.stopped)
     return lines

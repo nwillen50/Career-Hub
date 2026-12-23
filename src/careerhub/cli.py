@@ -791,6 +791,9 @@ def _add_job(
     except (ManualJobError, OSError) as error:
         print(f"Couldn't add the job. {error}")
         return 1
+    if result.listed:
+        print(f"Nothing added: #{result.job.id} {result.job.title} is {result.how}.")
+        return 0
     print(f"Added #{result.job.id} {result.job.title}: {result.how}. Run `hub nightly` to rank it.")
     return 0
 
@@ -819,6 +822,8 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
         )
     if report.missed:
         print("No board found for: " + ", ".join(report.missed))
+    if report.unanswered:
+        print("Some job boards didn't answer for: " + ", ".join(report.unanswered) + ". Try later.")
     if report.stopped:
         print(report.stopped)
     return 0

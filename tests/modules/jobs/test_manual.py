@@ -25,6 +25,7 @@ from careerhub.modules.jobs.manual import (
     classify,
     guess_from_link,
     is_never_requested,
+    with_scheme,
 )
 
 LINKEDIN = (
@@ -374,3 +375,26 @@ def test_hub_jobs_close_asks_first(session: Session, capsys: pytest.CaptureFixtu
     assert _jobs_close(session, False, job.id, ask=lambda prompt: "yes") == 0
     assert _jobs_close(session, True, 999, ask=lambda prompt: "y") == 1
     assert "No job numbered 999" in capsys.readouterr().out
+
+
+def test_one_link_is_one_job(session: Session) -> None:
+    """The same link under another title made a second job."""
+    first = add_job(session, LINKEDIN, "Acme", "Engineer", "Text").job
+    alone = add_job(session, LINKEDIN)
+    assert alone.job.id == first.id and alone.listed
+    with pytest.raises(ManualJobError, match='already in your list, as "Engineer" at Acme'):
+        add_job(session, LINKEDIN, "Acme", "Engineer v2", "Other text")
+    assert first.raw_text == "Text" and session.scalars(select(Job)).all() == [first]
+
+
+@pytest.mark.parametrize("text", ["not a link", "acme", "https://", "ftp://a.b", "https://a b.com"])
+def test_text_that_is_not_a_link_is_refused(text: str) -> None:
+    with pytest.raises(ManualJobError, match="not a web address"):
+        with_scheme(text)
+
+
+@pytest.mark.parametrize(
+    "link", ["example.com/jobs/1", "https://jobs.exämple.de/1", "http://a.b:80/"]
+)
+def test_real_links_are_accepted(link: str) -> None:
+    assert with_scheme(link).endswith(link)

@@ -648,7 +648,7 @@ def create_app(
     add_job_routes(app, open_session, track_client, add_job_page)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
-    def job_page(request: Request, job_id: JobId) -> Response:
+    def job_page(request: Request, job_id: JobId, listed: str = "") -> Response:
         if open_session is None:
             return tab("/today")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -673,6 +673,7 @@ def create_app(
                 "csrf": sessions.get(request.cookies.get(SESSION_COOKIE, ""), ""),
                 "title": detail.title,
                 "heading": detail.title,
+                "listed": listed == "1",  # Add job found this one instead of adding another
                 "job": detail,
                 "reasons": REASON_LABELS,
             },

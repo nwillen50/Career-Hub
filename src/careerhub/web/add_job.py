@@ -58,8 +58,11 @@ class AddJobForm:
         )
 
 
-def add_from_form(session: Session, form: AddJobForm, client: httpx.Client) -> int:
-    """Add the job and return its id. Raises `ManualJobError` saying what is missing."""
+def add_from_form(session: Session, form: AddJobForm, client: httpx.Client) -> tuple[int, bool]:
+    """Add the job; return its id and whether it was listed already.
+
+    Raises `ManualJobError` saying what is missing.
+    """
     if not form.url:
         raise ManualJobError("Paste the job's link first.")
     if len(form.url) > MAX_LINK:
@@ -71,7 +74,7 @@ def add_from_form(session: Session, form: AddJobForm, client: httpx.Client) -> i
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
     result = add_job(session, url, company or None, title or None, form.text, client, aliases)
-    return result.job.id
+    return result.job.id, result.listed
 
 
 def add_job_routes(
@@ -92,14 +95,14 @@ def add_job_routes(
             return HTMLResponse("Not found.", status_code=404)
         form = AddJobForm.read(await request.body())
 
-        def work() -> int:
+        def work() -> tuple[int, bool]:
             with open_session() as session, client() as http:
                 return add_from_form(session, form, http)
 
         try:  # in a thread: a slow job board must not freeze the app's other pages
-            job_id = await run_in_threadpool(work)
+            job_id, listed = await run_in_threadpool(work)
         except ManualJobError as error:
             return render(request, form, str(error), 200)
         except ProfileFileError as error:
             return render(request, form, f"Nothing was added. {error}", 200)
-        return RedirectResponse(f"/jobs/{job_id}", status_code=303)
+        return RedirectResponse(f"/jobs/{job_id}{'?listed=1' if listed else ''}", status_code=303)

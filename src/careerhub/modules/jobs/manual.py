@@ -38,6 +38,8 @@ MANUAL_URL = "manual://added-by-you"
 NEVER_REQUEST = ("linkedin.com", "joinhandshake.com")
 TIMEOUT_SECONDS = 30.0
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
+#: A site name has at least one dot, like "example.com" (any alphabet).
+_HOST = re.compile(r"^[\w-]+(\.[\w-]+)+\.?$")
 _SLUG = re.compile(r"/([a-z0-9-]+?)-at-([a-z0-9-]+?)-\d{4,}(?:/|\?|$)", re.IGNORECASE)
 
 
@@ -60,19 +62,24 @@ class AddResult:
 
     job: Job
     how: str
+    #: True when the job was in the list before, so nothing new was saved.
+    listed: bool = False
 
 
 def with_scheme(url: str) -> str:
     """Return `url` with https:// added if it has no scheme ("linkedin.com/jobs/view/1").
 
-    Raises `ManualJobError` for text that can't be a web address, such as "https://[abc".
+    Raises `ManualJobError` for text that can't be a web address, such as "not a link".
     """
     url = url.strip()
     url = url if re.match(r"[a-z][a-z0-9+.-]*://", url, re.I) else "https://" + url
     try:
-        urlparse(url)
+        parsed = urlparse(url)
+        good = parsed.scheme in ("http", "https") and _HOST.match(parsed.hostname or "")
     except ValueError:
-        raise ManualJobError("That is not a web address. Copy it from your browser.") from None
+        good = None
+    if not good or re.search(r"\s", url):
+        raise ManualJobError("That is not a web address. Copy it from your browser.")
     return url
 
 
@@ -185,6 +192,13 @@ def find_known(
     return next((job for job in rows if _squash(job.title) == _squash(title)), None)
 
 
+def find_by_link(session: Session, url: str) -> Job | None:
+    """Return a stored, open job with exactly this link."""
+    return session.scalars(
+        select(Job).where(Job.url == url, Job.status != "closed").order_by(Job.id).limit(1)
+    ).first()
+
+
 def _from_company_board(
     session: Session,
     company: str,
@@ -243,12 +257,22 @@ def add_job(
         except ManualJobError:
             if not (text and text.strip() and company and title):
                 raise  # a closed posting can still be added from pasted text
+    linked = find_by_link(session, url)
+    if linked is not None and not (company and title):
+        return AddResult(linked, "already in your list", listed=True)
     if company and title:
         known = find_known(session, company, title, aliases) or _from_company_board(
             session, company, title, client, aliases
         )
         if known is not None:
-            return AddResult(known, "already in your list from the company's own board")
+            manual = known.source_id == manual_source(session).id
+            origin = "" if manual else " from the company's own board"
+            return AddResult(known, "already in your list" + origin, listed=True)
+        if linked is not None:  # adding it would list one job twice; replacing it could lose one
+            raise ManualJobError(
+                f'That link is already in your list, as "{linked.title}" at {linked.company.name}. '
+                "If this is a different job, use its own link."
+            )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
         item = NormalizedJob(company, digest, title, url, None, text.strip(), {"added": "manual"})

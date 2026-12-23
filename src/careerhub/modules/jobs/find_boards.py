@@ -25,6 +25,7 @@ from careerhub.modules.jobs.targets import Target
 TIMEOUT_SECONDS = 15.0
 REQUEST_DELAY_SECONDS = 1.0
 MAX_TOKENS = 8
+OFFLINE = "The job boards could not be reached. Check your internet connection and try again later."
 _TOKEN = re.compile(r"^[a-z0-9-]{2,60}$")
 #: Words companies often add that their board name drops ("Acme Labs" -> "acme").
 _GENERIC = frozenset(
@@ -55,6 +56,10 @@ class RateLimited(Exception):
     """A site asked us to slow down; the search stops (nothing is retried)."""
 
 
+class Unreachable(Exception):
+    """A site did not answer, so nothing is known about its boards."""
+
+
 @dataclass(frozen=True)
 class BoardHit:
     """A board that answered, and whether it could be tied to the company by name."""
@@ -71,6 +76,8 @@ class FindReport:
     found: list[tuple[str, BoardHit]] = field(default_factory=list)
     uncertain: list[tuple[str, BoardHit]] = field(default_factory=list)
     missed: list[str] = field(default_factory=list)
+    #: Nothing was found, but some sites did not answer, so there may be a board.
+    unanswered: list[str] = field(default_factory=list)
     stopped: str | None = None  # why the search ended early, if it did
 
 
@@ -108,11 +115,14 @@ def _mentions(body: object, name: str) -> bool:
 
 
 def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | None:
-    """Ask one system whether it has a board called `token`. None means no board (or no jobs)."""
+    """Ask one system whether it has a board called `token`. None means no board (or no jobs).
+
+    Raises `Unreachable` when it does not answer, and `RateLimited` when it asks for a pause.
+    """
     try:
         reply = client.get(_API[kind].format(token=token))
     except httpx.HTTPError:
-        return None
+        raise Unreachable(kind) from None
     if reply.status_code == 429:
         raise RateLimited(kind)
     if reply.status_code != 200:
@@ -160,6 +170,7 @@ def find_boards(
         )
     position = 0
     first = True
+    answers = 0
     # One board, one company.
     claimed: set[tuple[str | None, str | None]] = {
         (t.board_kind, t.board) for t in targets if t.board
@@ -171,13 +182,22 @@ def find_boards(
         say(f"Checking {target.name} ({position} of {len(todo)})...")
         hit: BoardHit | None = None
         weak: BoardHit | None = None
+        silent = 0  # requests about this company that got no answer
         try:
             for token in candidate_tokens(target.name):
                 for kind in BOARD_URLS:
                     if not first:
                         sleep(REQUEST_DELAY_SECONDS)
                     first = False
-                    found = probe(kind, token, target.name, http)
+                    try:
+                        found = probe(kind, token, target.name, http)
+                        answers += 1
+                    except Unreachable:
+                        silent += 1
+                        if not answers and silent == len(BOARD_URLS):  # all three sites: offline
+                            report.stopped = OFFLINE
+                            return report
+                        continue
                     if found and found.verified:
                         hit = found
                         break
@@ -202,6 +222,9 @@ def find_boards(
         elif weak:
             report.uncertain.append((target.name, weak))
             say(f"  unsure: a {weak.kind} board answered but doesn't name the company")
+        elif silent:
+            report.unanswered.append(target.name)
+            say("  not sure: some job boards didn't answer")
         else:
             report.missed.append(target.name)
             say("  no board found")
