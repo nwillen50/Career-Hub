@@ -27,7 +27,8 @@ parts fail. PRD: a failed nightly run shows on the page; spending stays within t
    calls alone would never limit them. Essential cloud calls now also stop, at **2x the monthly
    budget** (`ESSENTIAL_CEILING`), so spending has an upper limit that matches the PRD's "stays
    within the user's budget" more closely. When it is hit the run pauses model work, writes the
-   page, and says so. This amends ADR-0006.
+   page, and says so. This amends ADR-0006. Reading and scoring pause separately, so a free or local
+   model keeps reading new postings after a paid one has stopped scoring (CH-263).
 6. Problems are short lines with type names and counts: no posting, profile, or response text.
 
 ## Evidence

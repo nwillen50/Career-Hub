@@ -60,6 +60,16 @@ def test_local_models_are_free(sessions: sessionmaker[Session]) -> None:
     assert costs.spent_this_month() == 0.0
 
 
+def test_a_free_cloud_model_goes_on_over_budget_but_one_without_a_price_stops(
+    sessions: sessionmaker[Session],
+) -> None:
+    costs = CostLog(sessions, 0.0, {"cloud": Price(0.0, 0.0)})
+    assert Router([cloud()], costs=costs).complete(ask(), "cloud").text
+    unknown = CostLog(sessions, 0.0)
+    with pytest.raises(BudgetExceeded):
+        Router([cloud()], costs=unknown).complete(ask(), "cloud")
+
+
 def test_budget_pauses_non_essential_cloud_calls(sessions: sessionmaker[Session]) -> None:
     provider = cloud()
     router = Router([provider], costs=CostLog(sessions, 2.0, PRICES))

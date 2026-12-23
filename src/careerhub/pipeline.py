@@ -363,10 +363,13 @@ def _understand_and_rank(
             "scoring starts when your profile is ready (hub profile ready); missing: "
             + "; ".join(readiness.missing)
         )
-    budget_hit = False
+    # Reading and scoring can use different models, and only a model that costs money is paused.
+    paused: set[str] = set()
+    step = "reading"
     failures = 0
     epoch = profile_epoch(session, settings, doc, preferences) if readiness.on else None
     for job in jobs:
+        step = "reading"
         try:
             if (
                 extract_routes
@@ -378,7 +381,7 @@ def _understand_and_rank(
             try:
                 if (
                     extract_routes
-                    and not budget_hit
+                    and "reading" not in paused
                     and extract_and_save(session, setup.router, job, extract_routes)
                 ):
                     report.extracted += 1
@@ -396,19 +399,23 @@ def _understand_and_rank(
             assessment = assess_filters(session, job, constraints, eligibility, aliases)
             if not assessment.filter_passed:
                 report.filtered_out += 1
-            elif (
+                continue
+            if "reading" in paused and not job.structured_fields.get("fields"):
+                continue  # it is scored once it has been read
+            step = "scoring"
+            if (
                 doc
                 and rubric
                 and score_routes
-                and not budget_hit
+                and "scoring" not in paused
                 and score_job(
                     session, setup.router, job, doc, rubric, score_routes, preferences, epoch
                 )
             ):
                 report.scored += 1
         except BudgetExceeded:
-            budget_hit = True
-            report.problems.append("monthly budget reached: model work paused")
+            paused.add(step)
+            report.problems.append(f"monthly budget reached: {step} paused")
         except PrivacyViolation:
             report.problems.append("a provider is not allowed to see this data; check model_routes")
             return
@@ -428,7 +435,7 @@ def _understand_and_rank(
         return
     if doc is not None:
         _extract_profile_facts(session, setup, settings, doc, report)
-    if doc is not None and not budget_hit and readiness.on:
+    if doc is not None and "scoring" not in paused and readiness.on:
         _tailor_top_jobs(session, setup, settings, doc, report)
     pick_for(
         session,

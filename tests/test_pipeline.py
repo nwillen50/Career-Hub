@@ -206,6 +206,31 @@ def test_the_budget_pauses_model_work_but_not_the_run(env: Any) -> None:
     assert report.new_jobs == 2 and "index.html" in (report.shortlist_path or "")
 
 
+def test_the_budget_stops_paid_scoring_but_not_free_reading(env: Any) -> None:
+    """One stop paused both, so nothing new was read for the rest of the month."""
+    engine, _ = env
+    mixed = Settings.model_validate(
+        {
+            "monthly_budget_usd": 0,
+            "providers": [
+                {"name": "free", "kind": "local", "model": "m"},
+                {"name": "paid", "kind": "openai", "model": "m", "trains_on_data": False,
+                 "input_per_mtok": 1, "output_per_mtok": 1},
+            ],
+            "model_routes": {"extract": ["free"], "score": ["paid"]},
+        }
+    )  # fmt: skip
+    store = InMemoryKeyStore()
+    store.set("api-key-paid", "K")
+    board = {"jobs": [{**BOARD["jobs"][0], "id": n, "title": f"ML Engineer {n}"} for n in range(4)]}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(BOARD, "jobs", board["jobs"])
+        report = run_nightly(engine, store, mixed, handler(), NOW)
+    assert (report.extracted, report.scored) == (4, 0)
+    assert report.problems.count("monthly budget reached: scoring paused") == 1
+    assert not any("reading paused" in line for line in report.problems[:1])
+
+
 def test_hub_nightly_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

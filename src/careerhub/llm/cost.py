@@ -2,7 +2,8 @@
 
 Every call that reaches a provider is logged with its tokens and an estimated price. Cache hits
 cost nothing and are not logged. Local models are free. When this month's cloud spend reaches the
-budget, the router refuses calls that aren't marked `essential` (raises `BudgetExceeded`).
+budget, the router refuses calls that aren't marked `essential` (raises `BudgetExceeded`);
+a model priced at $0 goes on.
 Prices are estimates from a table the caller supplies; they change, so they aren't hard-coded.
 """
 
@@ -147,9 +148,13 @@ class CostLog:
         """Raise `BudgetExceeded` if a cloud call would run past the budget.
 
         Non-essential calls stop at the budget. Essential calls get some headroom, but stop at
-        `ESSENTIAL_CEILING` times the budget, so spending always has an upper limit.
+        `ESSENTIAL_CEILING` times the budget, so spending always has an upper limit. A model that
+        costs nothing (local, or a free one with prices of 0) is never stopped: refusing it saves
+        nothing. One with no price is stopped, because what it costs is unknown.
         """
-        if provider.destination is Destination.LOCAL:
+        price = self._prices.get(provider.name)
+        free = price is not None and price.input_per_mtok == 0 and price.output_per_mtok == 0
+        if free or provider.destination is Destination.LOCAL:
             return
         limit = self.monthly_budget_usd * (ESSENTIAL_CEILING if essential else 1.0)
         if self.spent_this_month() >= limit:

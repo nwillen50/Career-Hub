@@ -20,6 +20,7 @@ reached", and model spending for a month must stay within the user's budget sett
 3. **Budget is a setting**, `monthly_budget_usd`, default **$20**. "Month" is the UTC calendar month.
 4. **`LLMRequest.essential`** (default `False`). Over budget, the router raises `BudgetExceeded`
    for non-essential *cloud* calls. Essential calls, local calls, and cache hits always proceed.
+   So do calls to a cloud model priced at $0 (CH-263).
 5. **Order in the router:** privacy check, cache, budget, provider call, log.
 6. A `CostLog` with a `run_id` also adds each call's cost to `run_log.cost_usd`.
 
