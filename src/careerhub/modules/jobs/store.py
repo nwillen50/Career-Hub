@@ -21,7 +21,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session, aliased, joinedload
+from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.companies import get_or_create_company, suggest_merges
 from careerhub.core.models import Company, Job, Source, utcnow
@@ -129,9 +129,7 @@ def store_jobs(
     zone = _user_zone()
     existing = {
         job.external_id: job
-        for job in session.scalars(
-            select(Job).where(Job.source_id == source.id).options(joinedload(Job.company))
-        )
+        for job in session.scalars(select(Job).where(Job.source_id == source.id))
     }
     new = seen_again = reopened = duplicates = 0
     listed: set[str] = set()
@@ -145,23 +143,20 @@ def store_jobs(
             seen_again += job.status != "closed"
             job.title, job.url, job.location = item.title, item.url, item.location
             job.raw_text, job.raw_payload = item.raw_text, item.raw_payload
-            # A retitled posting is compared by its new title from now on (CH-244). The company's
-            # name is ours, not the source's: the user may have merged the two.
-            key = dedupe_key(job.company.name, item.title, item.location, aliases)
-            if key != job.dedupe_key:
-                job.dedupe_key = key
-                _relink(session, job)
             job.posted_on = stated_date(item.raw_payload, zone)
             job.last_seen_at = now
             if job.status == "closed":
                 job.status = "new"
             continue
-        company = _company(session, item.company_name, aliases)
-        key = dedupe_key(company.name, item.title, item.location, aliases)
-        original = _original(session, key, source.id)
+        key = dedupe_key(item.company_name, item.title, item.location, aliases)
+        original = session.scalars(
+            select(Job)
+            .where(Job.dedupe_key == key, Job.source_id != source.id, Job.duplicate_of_id.is_(None))
+            .order_by(Job.first_seen_at, Job.id)
+        ).first()
         session.add(
             Job(
-                company=company,
+                company=_company(session, item.company_name, aliases),
                 source_id=source.id,
                 external_id=item.external_id,
                 title=item.title,
@@ -194,35 +189,6 @@ def store_jobs(
     return IngestReport(new, seen_again, reopened, closed, duplicates)
 
 
-def _original(session: Session, key: str, source_id: int) -> Job | None:
-    """Return the earliest posting with this key at another source, which copies link to."""
-    return session.scalars(
-        select(Job)
-        .where(Job.dedupe_key == key, Job.source_id != source_id, Job.duplicate_of_id.is_(None))
-        .order_by(Job.first_seen_at, Job.id)
-    ).first()
-
-
-def _relink(session: Session, job: Job) -> None:
-    """After a posting's key changed, unlink the ones it no longer matches and link it again.
-
-    Otherwise a posting whose title changed stays hidden behind the job it used to be a copy of.
-    """
-    session.flush()
-    copies = list(session.scalars(select(Job).where(Job.duplicate_of_id == job.id)))
-    for copy in copies:
-        if copy.dedupe_key != job.dedupe_key:
-            copy.duplicate_of_id = None
-    linked = session.get(Job, job.duplicate_of_id) if job.duplicate_of_id else None
-    if linked is not None and linked.dedupe_key == job.dedupe_key:
-        return
-    # A posting that others still link to stays the original, so links never form a chain.
-    keeps_copies = any(copy.duplicate_of_id == job.id for copy in copies)
-    original = None if keeps_copies else _original(session, job.dedupe_key, job.source_id)
-    job.duplicate_of_id = original.id if original else None
-    session.flush()
-
-
 def _company(session: Session, name: str, aliases: Mapping[str, str] | None = None) -> Company:
     """Return the company called `name`, creating it if needed (matched by company key)."""
     company = get_or_create_company(session, name, aliases)
@@ -237,21 +203,26 @@ def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
 
     A repost is the same company, title, and place under a new id at the same source, after the
     earlier posting closed. Two open postings with the same title are two openings, not a repost.
+    Titles are compared as they are now; `dedupe_key` keeps the title a posting first had.
     """
-    earlier: dict[tuple[int, str], list[Job]] = {}
-    for old in session.scalars(
-        select(Job).where(
-            Job.dedupe_key.in_({job.dedupe_key for job in jobs}), Job.status == "closed"
-        )
-    ):
-        earlier.setdefault((old.source_id, old.dedupe_key), []).append(old)
+
+    def role(source: int, company: int, title: str, place: str | None) -> tuple[int, int, str, str]:
+        return source, company, _squash(title), _squash(place)
+
+    earlier: dict[tuple[int, int, str, str], list[tuple[datetime, datetime]]] = {}
+    closed = select(
+        Job.source_id, Job.company_id, Job.title, Job.location, Job.first_seen_at, Job.last_seen_at
+    ).where(
+        Job.status == "closed",
+        Job.company_id.in_({job.company_id for job in jobs}),
+        Job.source_id.in_({job.source_id for job in jobs}),
+    )
+    for source, company, title, place, first, last in session.execute(closed):
+        earlier.setdefault(role(source, company, title, place), []).append((first, last))
     found = {}
     for job in jobs:
-        before = [
-            old.first_seen_at
-            for old in earlier.get((job.source_id, job.dedupe_key), [])
-            if old.id != job.id and old.last_seen_at < job.first_seen_at
-        ]
+        same = earlier.get(role(job.source_id, job.company_id, job.title, job.location), [])
+        before = [first for first, last in same if last < job.first_seen_at]
         if before:
             found[job.id] = min(before)
     return found
