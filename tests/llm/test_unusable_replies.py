@@ -182,14 +182,22 @@ def test_the_daily_cap_resets_when_a_run_passes_midnight_pacific(
     assert router.complete(ASK, "m").text == "ok"
 
 
+@pytest.mark.parametrize(
+    "reply, code, shown",
+    [(NO_TEXT, 0, "g: OK"), ({"error": {"message": "bad key"}}, 1, "g: FAILED reply had no usable text")],
+)
 def test_models_check_says_ok_when_a_model_only_had_room_to_think(
-    sessions: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+    sessions: sessionmaker[Session],
+    capsys: pytest.CaptureFixture[str],
+    reply: Any,
+    code: int,
+    shown: str,
 ) -> None:
     store = InMemoryKeyStore()
     store.set("api-key-g", "key")
     provider = {"name": "g", "kind": "google", "model": "m"}
     prices = {"input_per_mtok": 0, "output_per_mtok": 0}
     settings = Settings.model_validate({"providers": [{**provider, **prices}]})
-    client = httpx.Client(transport=httpx.MockTransport(Server((200, NO_TEXT))._reply))
-    assert models_check(settings, store, sessions, client, lambda: False) == 0
-    assert "g: OK" in capsys.readouterr().out
+    client = httpx.Client(transport=httpx.MockTransport(Server((200, reply))._reply))
+    assert models_check(settings, store, sessions, client, lambda: False) == code
+    assert shown in capsys.readouterr().out
