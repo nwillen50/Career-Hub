@@ -16,8 +16,9 @@ import hashlib
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, aliased
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session, aliased
 from careerhub.core.companies import get_or_create_company, suggest_merges
 from careerhub.core.models import Company, Job, Source, utcnow
 from careerhub.core.names import company_key
+from careerhub.core.settings import SettingsError, load_settings
 from careerhub.modules.jobs.age import stated_date
 
 
@@ -96,6 +98,14 @@ def link_duplicates(session: Session, keys: Sequence[str]) -> None:
 PARTIAL_CLOSE_DAYS = 14
 
 
+def _user_zone() -> tzinfo:
+    """Return the user's timezone, or UTC if the settings file can't be read."""
+    try:
+        return ZoneInfo(load_settings().timezone)
+    except SettingsError:
+        return UTC
+
+
 def store_jobs(
     session: Session,
     source: Source,
@@ -116,6 +126,7 @@ def store_jobs(
     what was saved and count as seen.
     """
     now = now or utcnow()
+    zone = _user_zone()
     existing = {
         job.external_id: job
         for job in session.scalars(select(Job).where(Job.source_id == source.id))
@@ -132,7 +143,7 @@ def store_jobs(
             seen_again += job.status != "closed"
             job.title, job.url, job.location = item.title, item.url, item.location
             job.raw_text, job.raw_payload = item.raw_text, item.raw_payload
-            job.posted_on = stated_date(item.raw_payload)
+            job.posted_on = stated_date(item.raw_payload, zone)
             job.last_seen_at = now
             if job.status == "closed":
                 job.status = "new"
@@ -153,7 +164,7 @@ def store_jobs(
                 location=item.location,
                 raw_text=item.raw_text,
                 raw_payload=item.raw_payload,
-                posted_on=stated_date(item.raw_payload),
+                posted_on=stated_date(item.raw_payload, zone),
                 first_seen_at=now,
                 last_seen_at=now,
                 dedupe_key=key,
