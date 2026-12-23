@@ -16,7 +16,9 @@ one approved source). `ingest_source` runs it, stores the result, and keeps the 
   with at least `MIN_JOBS_FOR_DROP` of them may be cut off or paged (CH-132). Up to 3 of the missing
   jobs are checked one by one; unless all answer "not found", nothing is closed for being missing
   on this run (it is stored like a partial listing: a job closes only after it stays unseen for
-  `PARTIAL_CLOSE_DAYS`) and the summary says so.
+  `PARTIAL_CLOSE_DAYS`) and the summary says so;
+- a posting that can't be read (no title, say) is skipped and counted in the summary; the rest are
+  stored, and nothing is closed for being missing on that run (CH-229).
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+from typing import Any
 
 import httpx
 from sqlalchemy import select
@@ -56,6 +59,59 @@ class FetchError(Exception):
         """Create the error; `retryable` says whether trying again can help."""
         super().__init__(message)
         self.retryable = retryable
+
+
+class Listing(list[NormalizedJob]):
+    """The jobs of one fetch, and how many records were `skipped` because they were unreadable."""
+
+    skipped: int = 0
+
+
+def _clean(job: NormalizedJob) -> NormalizedJob:
+    """Return `job` ready to store, or raise `TypeError` if it lacks what every job needs.
+
+    Sources sometimes send null or a number where text belongs, or half an emoji (a lone
+    surrogate), which the database can't store and which used to end the whole run (CH-229).
+    """
+
+    def text(value: object) -> str:
+        if not isinstance(value, str) or not value.strip():
+            raise TypeError("a posting is missing its title, address, company, or id")
+        return value.encode("utf-8", "replace").decode("utf-8")
+
+    def optional(value: object) -> str | None:
+        return text(value) if isinstance(value, str) and value.strip() else None
+
+    if job.external_id == "None":  # str(None): the record's id was null
+        raise TypeError("a posting has no id")
+    return replace(
+        job,
+        company_name=text(job.company_name),
+        external_id=text(job.external_id),
+        title=text(job.title),
+        url=text(job.url),
+        location=optional(job.location),
+        raw_text=optional(job.raw_text),
+    )
+
+
+def read_listing(records: object, normalize: Callable[[Any], NormalizedJob]) -> Listing:
+    """Turn a source's records into jobs, leaving out (and counting) the ones that can't be read.
+
+    One bad posting must not cost the company's others. Raises `TypeError` when `records` isn't a
+    list, or when none of its records can be read: then the format itself has changed.
+    """
+    if not isinstance(records, list):
+        raise TypeError("the listing is not a list")
+    jobs = Listing()
+    for record in records:
+        try:
+            jobs.append(_clean(normalize(record)))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            jobs.skipped += 1
+    if jobs.skipped and not jobs:
+        raise TypeError("no posting in the listing could be read")
+    return jobs
 
 
 def retryable_status(code: int) -> bool:
@@ -101,6 +157,11 @@ def ingest_source(
     if not partial and jobs:
         note = _check_sharp_drop(session, source, jobs, client, check_gone)
         partial = note is not None  # unconfirmed: close nothing just for being missing
+    skipped = jobs.skipped if isinstance(jobs, Listing) else 0
+    if skipped:
+        partial = True  # a posting we already have may be one of them, so it isn't "missing"
+        unread = f"{source.name}: {skipped} posting(s) could not be read and were skipped"
+        note = f"{note}; {unread}" if note else unread
     report = store_jobs(session, source, jobs, partial=partial, aliases=aliases)
     source.health = "ok"
     source.last_fetched_at = utcnow()

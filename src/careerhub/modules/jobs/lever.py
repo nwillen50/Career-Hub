@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Job, Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -82,10 +82,7 @@ def fetch_lever(source: Source, client: httpx.Client | None = None) -> list[Norm
             retryable=retryable_status(reply.status_code),
         )
     try:
-        records = reply.json()
-        if not isinstance(records, list):
-            raise TypeError
-        return [normalize(record, source.name) for record in records]
+        return read_listing(reply.json(), lambda record: normalize(record, source.name))
     except (ValueError, KeyError, TypeError):
         raise FetchError("Lever's reply had an unexpected shape.") from None
 

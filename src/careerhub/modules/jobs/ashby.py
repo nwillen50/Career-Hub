@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -83,10 +83,12 @@ def fetch_ashby(source: Source, client: httpx.Client | None = None) -> list[Norm
             retryable=retryable_status(reply.status_code),
         )
     try:
-        records = reply.json()["jobs"]
-        return [
-            normalize(record, source.name) for record in records if record.get("isListed", True)
+        listed = [
+            record
+            for record in reply.json()["jobs"]
+            if not isinstance(record, dict) or record.get("isListed", True)
         ]
+        return read_listing(listed, lambda record: normalize(record, source.name))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise FetchError("Ashby's reply had an unexpected shape.") from None
 

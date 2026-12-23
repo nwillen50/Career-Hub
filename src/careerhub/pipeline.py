@@ -20,9 +20,12 @@ sends or submits anything.
 
 from __future__ import annotations
 
+import logging
+import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 
 import httpx
 from sqlalchemy import Engine, select
@@ -72,6 +75,8 @@ from careerhub.profile.readiness import current_readiness
 from careerhub.profile.rubric import load_rubric
 from careerhub.web.shortlist import MAX_JOBS, write_shortlist
 
+_LOG = logging.getLogger("careerhub.nightly")
+
 
 @dataclass
 class NightlyReport:
@@ -110,6 +115,13 @@ class NightlyReport:
         lines += [f"Note: {note}" for note in self.notes]
         lines += [f"Problem: {problem}" for problem in self.problems]
         return "\n".join(lines)
+
+
+def _describe(error: Exception) -> str:
+    """Name an error and the line that raised it. Never its message, which may quote a posting."""
+    last = traceback.extract_tb(error.__traceback__)[-1:]
+    where = f" at {Path(last[0].filename).name}:{last[0].lineno}" if last else ""
+    return f"{type(error).__name__}{where}"
 
 
 def run_nightly(
@@ -166,6 +178,8 @@ def _execute(
                 raise FetchError("every approved source failed")
         except Exception as caught:
             error = caught
+            session.rollback()  # a failed write leaves the session unusable until this
+            _LOG.warning("the run failed: %s", _describe(caught))
             report.problems.append(f"run failed: {type(caught).__name__}")
         finish_run(session, run, items_processed=report.scored, error=error)
         # The page and backup come after the run is recorded, so the page shows this run's
@@ -175,6 +189,11 @@ def _execute(
         except OSError as caught:
             report.problems.append(
                 f"run failed: the shortlist page could not be written ({caught.errno})"
+            )
+        except Exception as caught:  # a typo in preferences.yaml, say; the backup must still run
+            session.rollback()
+            report.problems.append(
+                f"run failed: the shortlist page could not be written ({type(caught).__name__})"
             )
         if not light:
             _backup(engine, settings, report)
@@ -209,6 +228,13 @@ def _run(
             if result.note:
                 report.notes.append(result.note)
         except (FetchError, SourceNotApproved) as caught:
+            report.sources_failed += 1
+            report.problems.append(f"source {source.id} failed: {type(caught).__name__}")
+        except Exception as caught:  # a surprise in one source must not cost the others (CH-229)
+            session.rollback()
+            _LOG.warning("source %d failed unexpectedly: %s", source.id, _describe(caught))
+            source.health = "failing"
+            session.commit()
             report.sources_failed += 1
             report.problems.append(f"source {source.id} failed: {type(caught).__name__}")
     ghosted = mark_ghosted(session, settings.ghost_after_days)
@@ -361,6 +387,10 @@ def _understand_and_rank(
             report.problems.append("a provider is not allowed to see this data; check model_routes")
             return
         except (ValidationFailed, ScoringError, ProviderError):
+            failures += 1
+        except Exception as caught:  # one job's surprise must not cost the rest (CH-229)
+            session.rollback()
+            _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")

@@ -17,7 +17,10 @@
 | `modules/source_proposals` | The same for job sources, saved as proposed | CH-161 |
 | `modules/rubric_effect` | "Check the effect": the ranking eval before and after a rubric change | CH-172 |
 
-`hub nightly` is what the scheduler runs. Problems in one source or job don't stop the others; the
+`hub nightly` is what the scheduler runs. Problems in one source or job don't stop the others: a
+posting that can't be read is skipped and counted, and the backup runs even if the page can't be
+written (CH-229). The log names an unexpected error and its line, never its message, which may quote a
+posting. The
 run is marked failed only when nothing useful happened (every source failed, or the page couldn't
 be written). See [ADR-0020](../../docs/decisions/0020-nightly-run.md).
 

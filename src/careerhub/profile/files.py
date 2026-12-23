@@ -84,6 +84,10 @@ def parse_yaml(text: str, filename: str) -> dict[str, Any]:
         line = getattr(getattr(error, "problem_mark", None), "line", None)
         where = f" (line {line + 1})" if isinstance(line, int) else ""
         raise ProfileFileError(f"{filename} is not valid YAML{where}.") from None
+    except ValueError:  # PyYAML builds dates itself, and 2027-06-31 isn't one
+        raise ProfileFileError(
+            f"{filename} has a value that can't be read, such as a date that doesn't exist."
+        ) from None
     if data is None:
         return {}
     if not isinstance(data, dict):

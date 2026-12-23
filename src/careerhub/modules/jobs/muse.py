@@ -22,7 +22,13 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import (
+    FetchError,
+    Listing,
+    ingest_source,
+    read_listing,
+    retryable_status,
+)
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -68,7 +74,7 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
         param: source.config[key] for key, param in FILTERS.items() if source.config.get(key)
     }
     http = client or httpx.Client(timeout=TIMEOUT_SECONDS)
-    jobs: list[NormalizedJob] = []
+    jobs = Listing()
     for page in range(_pages(source)):
         try:
             reply = http.get(API_URL, params={"page": page, **filters})
@@ -83,7 +89,9 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
             )
         try:
             body = reply.json()
-            jobs += [normalize(record) for record in body["results"]]
+            found = read_listing(body["results"], normalize)
+            jobs += found
+            jobs.skipped += found.skipped
             if page + 1 >= int(body.get("page_count", 0)):
                 break  # that was the last page
         except (ValueError, KeyError, TypeError, AttributeError):
