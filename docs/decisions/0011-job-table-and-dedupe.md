@@ -22,8 +22,7 @@ Step 4 is done when one company's postings are in the database and a rerun adds 
    must only pass a *complete* listing, or open jobs would be closed by mistake.
 4. **Cross-source duplicates** share a `dedupe_key`: SHA-256 of the company, title, and location
    with case, spacing, and punctuation removed. The later posting points to the earliest with
-   `duplicate_of_id`; ranking will show originals only. The company is Career Hub's name for it, so a
-   merge holds. When a listing changes a posting's title or place, its links are worked out again (CH-244).
+   `duplicate_of_id`; ranking will show originals only.
 5. `stale` is defined in the schema but set by a later ticket (reposted or open unusually long).
 6. The shared `company_key` helper moved to `careerhub.core.names`.
 
@@ -39,11 +38,15 @@ job as gone is not used yet.
 ## Amendment (CH-244, Dec 23): reposts
 
 A posting that closes and comes back under a new id is a new row, as before. Its card says "Reposted: the
-same job was first seen on ..." when an earlier posting at the same source has the same `dedupe_key`
-and was last seen before the new one
-appeared. A retitled posting gets a new `dedupe_key`, so it is compared by its current title. Two open postings with one title are two openings, so they get
-no note. It is worked out when a card is shown; nothing is stored, nothing is hidden, and the order
-doesn't change. `stale` stays unused: age is handled in the order (ADR-0036).
+same job was first seen on ..." when an earlier posting at the same source has the same company, title,
+and place, and was last seen before the new one appeared. Titles are compared as they are now. Two open
+postings with one title are two openings, so they get no note. It is worked out when a card is shown;
+nothing is stored, nothing is hidden, and the order doesn't change. `stale` stays unused: age is handled in the order (ADR-0036).
+
+`dedupe_key` and `duplicate_of_id` stay as they were when a posting was first saved, also after its title
+changes. Working links out again on every listing was tried and dropped: when the original changes, the
+user's reactions and tracked status stay on a hidden row, and handled jobs come back as new. So a copy that
+turns into a different job stays hidden; that is the lesser problem.
 
 ## Evidence
 
