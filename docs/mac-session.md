@@ -175,6 +175,15 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After `uv run hub nightly`, look in the summary for "could not be read and were skipped". A few are
   normal; if one company skips most of its postings, its format has changed, so file a bug.
 
+## After a run that was cut off, and two apps at once (CH-258, CH-262)
+
+- [ ] Start `uv run hub nightly`, close the terminal window partway, and wait an hour. Success: the menu-bar
+  text starts with "!", Today says the run was cut off, and System status lists it as "cut off". The next
+  full run clears it.
+- [ ] Open `hub web`, then `hub demo --port 8766` in the same browser. Success: both stay signed in.
+- [ ] With a Tracker page open, stop `hub web` (Ctrl-C) and press Save. Success: a bar says "Not saved" and
+  VoiceOver reads it out.
+
 ## Buttons that send a plain form (CH-248)
 
 - [ ] In Safari (and Chrome, if you use it), press **Follow** on a job, **Keep this plan** on Plan, and
