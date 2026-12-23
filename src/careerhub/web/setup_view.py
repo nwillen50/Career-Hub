@@ -159,7 +159,7 @@ def gather_setup(
             f"{followed} companies followed; {approved} approved sources.",
             "`hub targets import docs/seeds/engine-resident-companies.yaml`, "
             "`hub targets enable-matching`, `hub targets find-boards`, then "
-            "`hub sources approve <id>`.",
+            "approve what it found on System status.",
             ("/status", "System status"),
         )
     )  # fmt: skip

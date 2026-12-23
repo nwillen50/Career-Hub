@@ -1,7 +1,8 @@
 """What the System status tab shows (CH-144): runs, sources, spending, models, readiness, waiting.
 
-Read-only. Nothing here shows a key, a prompt, a profile detail, or a posting: only names, counts,
-times, dollars, and error type names that the run log already keeps.
+It only reads; the decision buttons go to `source_actions`. Nothing here shows a key, a prompt, a
+profile detail, or a posting: only names, counts, times, dollars, and error type names that the run
+log already keeps.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from careerhub.llm.catalog import PERSONAL_TASKS, PUBLIC_TASKS, ollama_is_runnin
 from careerhub.llm.cost import month_start
 from careerhub.profile.readiness import current_readiness
 from careerhub.web.localtime import local_stamp
+from careerhub.web.source_actions import choices
 
 MAX_RUNS = 8
 
@@ -48,6 +50,9 @@ class SourceView:
     status: str
     health: str
     last_fetch: str | None
+    source_id: int
+    #: The decisions offered as buttons, as (decision, label).
+    choices: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -103,7 +108,15 @@ def gather_status(
         )
     ]
     sources = [
-        SourceView(s.name, s.kind, s.status, s.health, local_stamp(s.last_fetched_at, zone))
+        SourceView(
+            s.name,
+            s.kind,
+            s.status,
+            s.health,
+            local_stamp(s.last_fetched_at, zone),
+            s.id,
+            choices(s),
+        )
         for s in session.scalars(select(Source).order_by(Source.id))
         if s.kind != "manual"
     ]

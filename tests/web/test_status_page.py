@@ -141,7 +141,8 @@ def test_hostile_names_are_escaped_and_reading_changes_nothing(session: Session)
     c = web(session)
     html = c.get("/status").text
     assert "<script>alert" not in html and "&lt;script&gt;" in html
-    assert session.query(Source).count() == 1 and html.count("<form") == 1
+    # two forms: "End this session", and "Stop using" for the one source (CH-240)
+    assert session.query(Source).count() == 1 and html.count("<form") == 2
 
 
 def test_run_and_fetch_times_are_local_not_utc(session: Session) -> None:

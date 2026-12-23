@@ -112,6 +112,7 @@ from careerhub.web.people_view import gather_contacts, gather_interactions, peop
 from careerhub.web.plan_view import gather_plan
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
+from careerhub.web.source_actions import add_source_routes
 from careerhub.web.status_view import gather_status
 from careerhub.web.today import SECTIONS, clean_section, gather_today, job_cards
 from careerhub.web.tracker_view import (
@@ -596,6 +597,8 @@ def create_app(
                 "status": view,
             },
         )
+
+    add_source_routes(app, open_session)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId) -> Response:
