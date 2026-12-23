@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,12 @@ from careerhub.profile.redact import personal_text
         ("locations", ["Boston, MA", None, 7, " "], ["Boston, MA"]),
         ("required_skills", [f"skill {n}" for n in range(12)], [f"skill {n}" for n in range(10)]),
         ("level", None, "unknown"),
+        ("locations", "unknown", []),
+        ("locations", ["Not stated", "N/A"], []),
+        ("graduation_latest", "2026-12-01 to 2027-06-30", None),
+        ("years_experience_min", "1,5", None),
+        ("salary_max_usd", "1,250,000", 1_250_000),
+        ("salary_max_usd", 10**400, None),
     ],
 )
 def test_an_odd_optional_value_does_not_lose_the_job(field: str, value: Any, expected: Any) -> None:
@@ -82,6 +89,27 @@ def test_an_accented_name_is_removed_whatever_the_resume_encoding(
     assert "Núñez" not in personal_text(text, "José Núñez", [])
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        "José Núñez\n".encode() + b"\x95 Led team\n",  # one Windows bullet in a UTF-8 file
+        "José Núñez ".encode() + "é".encode()[:1],  # cut off in the middle of a letter
+        "José Núñez".encode("utf-16") + b"\n",  # one byte too many
+        "Łukasz\nJosé Núñez".encode("utf-16-le"),
+    ],
+)
+def test_a_damaged_file_still_has_the_name_removed(tmp_path: Path, data: bytes) -> None:
+    path = tmp_path / "resume.txt"
+    path.write_bytes(data)
+    safe = personal_text(read_document(path).text, "José Núñez", [])
+    assert "Jos" not in safe and "ez" not in safe
+
+
+def test_windows_text_with_many_accents_is_not_read_as_utf8() -> None:
+    text = "Café à Zürich, naïve résumé – “ça va”"
+    assert decode_text(text.encode("cp1252")) == text
+
+
 def test_decoding_never_fails() -> None:
     for data in (b"", b"\xff\xfe\x00", b"\x81\x8d", b"\x00\x00\xfe\xff\x01", bytes(range(256))):
         assert isinstance(decode_text(data), str)
@@ -110,6 +138,28 @@ def test_part_of_a_board_name_is_never_reported_as_the_board(page: str) -> None:
 def test_a_board_is_found_however_the_page_writes_its_address(page: str) -> None:
     board = find_board_in_page(page).board
     assert board is not None and (board.kind, board.token) == ("greenhouse", "acme")
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "fetch(`https://boards.greenhouse.io/acme`)",
+        "Apply at https://boards.greenhouse.io/acme.",
+        "(https://boards.greenhouse.io/acme)",
+        "https://boards.greenhouse.io/acme; https://boards.greenhouse.io/acme,",
+        "{u:https://boards.greenhouse.io/acme}",
+    ],
+)
+def test_a_board_is_found_before_punctuation(page: str) -> None:
+    board = find_board_in_page(page).board
+    assert board is not None and board.token == "acme"
+
+
+def test_a_hostile_page_is_searched_quickly() -> None:
+    page = "boards.greenhouse.io/embed/job_board?" * 27_000 + "&" * 1000
+    started = time.perf_counter()
+    assert find_board_in_page(page).board is None
+    assert time.perf_counter() - started < 5  # it took 47 seconds before the search was bounded
 
 
 def test_the_end_of_a_description_is_kept_and_lines_stay_apart() -> None:
@@ -150,3 +200,4 @@ def test_a_pasted_link_without_https_and_an_old_text_file_work(
     assert "Added #1 T" in capsys.readouterr().out
     assert with_scheme(" linkedin.com/jobs/view/1 ") == "https://linkedin.com/jobs/view/1"
     assert with_scheme("http://example.com") == "http://example.com"
+    assert with_scheme("a.example/x?ref=https://b.example").startswith("https://a.example")
