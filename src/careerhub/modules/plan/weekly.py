@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.models import Job, PlanBlock, utcnow
 from careerhub.modules.jobs.reactions import settled_job_ids
@@ -168,8 +168,14 @@ def build_tasks(
     applied = select(PlanBlock.job_id).where(
         PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None), PlanBlock.replaced_at.is_(None)
     )
-    done_keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(applied))))
-    done |= set(session.scalars(select(Job.id).where(Job.dedupe_key.in_(done_keys))))
+    finished = aliased(Job)
+    copies = (  # two postings with one title at the same source are two openings (ADR-0011)
+        select(Job.id)
+        .join(finished, finished.dedupe_key == Job.dedupe_key)
+        .where(finished.id.in_(applied), finished.source_id != Job.source_id)
+    )
+    done |= {job_id for job_id in session.scalars(applied) if job_id is not None}
+    done |= set(session.scalars(copies))
     outreach: dict[int, PlanTask] = {}
     ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
     for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:
