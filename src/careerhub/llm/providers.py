@@ -47,7 +47,7 @@ class UnusableReply(ProviderError):
 
     def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
         """Keep the message and the tokens the reply says it used."""
-        super().__init__(message)
+        super().__init__(message, "reply had no usable text")
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
 

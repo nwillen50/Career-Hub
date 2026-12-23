@@ -241,10 +241,12 @@ def models_check(
         )  # fmt: skip
         try:
             router.complete(request, name)
-        except UnusableReply:
-            # It answered, so the key and model id work. A model that thinks first can spend this
-            # tiny call's few tokens before it writes anything (CH-227).
-            print(f"{name}: OK")
+        except UnusableReply as error:
+            # It used tokens, so the key and model id work: a model that thinks first can spend this
+            # tiny call before it writes anything (CH-227). No tokens means it is an error reply.
+            worked = error.input_tokens + error.output_tokens > 0
+            failed = failed or not worked
+            print(f"{name}: OK" if worked else f"{name}: FAILED {error.reason}")
         except ProviderError as error:
             failed = True
             print(f"{name}: FAILED {error.reason}")
