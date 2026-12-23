@@ -25,7 +25,11 @@ main { max-width: 56rem; margin: 0 auto; padding: var(--space-5); }
   padding: var(--space-4); box-shadow: var(--shadow-card); }
 .card.error { border-color: var(--overdue); }
 .muted { color: var(--muted); }
-.loading:empty { display: none; }
+/* Fixed, because the button pressed may be far from the top of the page. */
+.problem-bar { position: fixed; left: var(--space-4); right: var(--space-4); bottom: var(--space-4); z-index: 10;
+  max-width: 40rem; margin: 0 auto; padding: var(--space-4); background: var(--surface); color: var(--text);
+  border: 2px solid var(--overdue); border-radius: var(--radius-md); }
+.problem-bar:empty { display: none; }
 footer { max-width: 56rem; margin: 0 auto; padding: 0 var(--space-5) var(--space-5); }
 button { font: inherit; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }

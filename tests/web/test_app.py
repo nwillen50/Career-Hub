@@ -151,6 +151,7 @@ def test_pages_make_no_outside_requests_and_use_only_bundled_files() -> None:
         "/static/tokens.css",
         "/static/app.css",
         "/static/htmx.min.js",
+        "/static/problems.js",
     ]
     assert "htmx-config" in html and '"allowEval": false' in html
 
@@ -196,6 +197,7 @@ def test_text_colours_meet_contrast_in_light_and_dark() -> None:
             ("--text", "--page"),
             ("--text", "--surface"),
             ("--muted", "--surface"),
+            ("--overdue", "--surface"),  # error borders and "due" notes
             ("--header-text", "--header"),
         ):
             ratio = contrast_ratio(block[foreground], block[background])
@@ -253,3 +255,12 @@ def test_a_broken_settings_or_profile_file_is_a_designed_error_page(
     assert page.status_code == 503 and "A settings file has a problem" in page.text
     assert "detail" not in page.text and "Traceback" not in page.text
     assert check_page(page.text) == []
+
+
+def test_every_page_can_say_that_a_change_was_not_saved() -> None:
+    """After the session ended, a Tracker edit looked saved and was lost (CH-254)."""
+    client = signed_in()
+    html = client.get("/today").text
+    assert '<div id="problem" class="problem-bar" role="alert"></div>' in html  # read out at once
+    script = client.get("/static/problems.js").text
+    assert "htmx:responseError" in script and "htmx:sendError" in script and "http" not in script

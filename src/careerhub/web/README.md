@@ -64,6 +64,9 @@ Job cards have keyboard shortcuts (CH-239): bundled `static/shortcuts.js`. `j` a
 react to the card in focus. They are off while typing, and a button on the page turns them off (kept in
 the browser). The page tests check the markup; the script itself was checked in Chromium by hand.
 
+When a card's or the Tracker's button is refused (the session ended) or the server doesn't answer, the bundled
+`static/problems.js` shows "Not saved" and what to do in the `#problem` bar (CH-254). Typed text stays.
+
 Contacts has a copy button beside each email and phone (CH-204): bundled `static/copy.js`, shown per value on hover or keyboard focus, hidden without JavaScript.
 
 The Get started page (CH-203, `/get-started`, reachable from the Profile tab) lists setup steps 1 to 7 with a live done / not done check and the command or file that fixes each. The link `hub web` prints lands there until steps 1 to 7 are done; Today is never blocked, and the page changes nothing. Data: `setup_view.py`, built on the System status data.

@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
+<script src="/static/problems.js" defer></script>
 </head>
 <body hx-headers='{"X-CSRF-Token": "{{ csrf }}"}'>
 <a class="skip" href="#main">Skip to content</a>
@@ -28,8 +29,8 @@
 <main id="main" tabindex="-1">
   <h1>{{ heading }}</h1>
   {% block content %}{% endblock %}
-  <div id="status" class="loading htmx-request-note" role="status" aria-live="polite"></div>
 </main>
+<div id="problem" class="problem-bar" role="alert"></div>
 <footer>
   {% if csrf %}
   <form method="post" action="/session/end">
