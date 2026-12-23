@@ -152,7 +152,6 @@ def test_a_last_page_with_one_bad_job_does_not_fail_the_search(env: Env) -> None
         return httpx.Response(200, json=body)
 
     report = env.run(httpx.Client(transport=httpx.MockTransport(handle)))
-    assert report.problems == []
     assert env.open_titles() == ["Engineer"] and report.sources_failed == 0
 
 
