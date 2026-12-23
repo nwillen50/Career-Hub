@@ -94,6 +94,13 @@ def test_a_minimum_alone_is_not_called_no_salary(low: int, notes: int) -> None:
     assert "no salary was listed" not in result.uncertain
 
 
+def test_a_top_of_zero_keeps_the_stated_minimum() -> None:
+    fields = JobFields(salary_min_usd=95_000, salary_max_usd=0)
+    result = apply_filters(job(), fields, PAY)
+    assert result.passed and not any("pay" in note for note in result.uncertain)
+    assert _salary(job(fields=fields)) == "from $95,000"
+
+
 def test_a_range_from_zero_is_judged_by_its_top() -> None:
     fields = JobFields(salary_min_usd=0, salary_max_usd=40_000)
     assert not apply_filters(job(), fields, PAY).passed
