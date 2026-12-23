@@ -66,6 +66,8 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub plan` | Suggested blocks for the next 7 days from your free time and time budget |
 | `hub schedule install` | Write the nightly launchd job (and the midday one if `midday_refresh_on`) and print the commands that start them |
 
+Every setting and its default is in [`docs/settings.md`](docs/settings.md).
+
 Checks that need your real Mac (Keychain, launchd, calendar) are listed in
 [`docs/mac-session.md`](docs/mac-session.md).
 

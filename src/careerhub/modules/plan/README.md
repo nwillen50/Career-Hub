@@ -8,6 +8,7 @@ Free time and the weekly time budget become suggested work blocks (build step 8,
 | `ics` | `IcsCalendar`: busy time from an exported calendar file | CH-76 | Built |
 | `weekly` | `plan_week`, `build_tasks`: suggested blocks inside the time budget | CH-77 | Built |
 | `suggest` | `suggest_week`: settings, calendar files, and the shortlist into a plan | CH-77 | Built |
+| `apple` | Busy times from the Mac's Calendar app (times only) | CH-83 | Built |
 
 Only *when* you are busy is read from a calendar: event titles, places, and attendees are never read
 or kept. Put the path of an exported `.ics` file in the `calendar_files` setting and your

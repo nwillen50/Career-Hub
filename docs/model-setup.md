@@ -42,7 +42,7 @@ send anything personal to it, and the settings below never route it there.
   429 once, paces itself to the free tier (8 requests a minute, 250 a day; change them with
   `requests_per_minute` and `requests_per_day`), stops at the daily cap ("daily limit of 250
   requests reached; the rest waits for tomorrow"), and a model that fails 3 calls in a row is
-  skipped for the rest of the run. Extraction falls through to the next model in the list (Haiku
+  skipped for 10 minutes, then tried again. Extraction falls through to the next model in the list (Haiku
   if you added its key, a few cents per hundred postings read, then the local model), and the nightly report lists "fell back past a model (gemini-free: ProviderError, Nx)".
 - Haiku is paused by the monthly budget: tailoring and profile extraction use the local model;
   scoring is essential and keeps running up to the budget ceiling in ADR-0020.

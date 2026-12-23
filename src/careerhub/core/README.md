@@ -13,6 +13,10 @@ The bottom layer. Every other package depends on it; it depends on nothing else 
 | `logging` | Logs with personal details redacted | CH-44 | Built |
 | `runlog` | Records each pipeline run; closes runs a crash or power loss cut off (CH-164) | CH-45 | Built |
 | `backup` | Nightly encrypted backup with `VACUUM INTO`; `hub backup restore` into a new folder (CH-166) | CH-45 | Built |
+| `companies` | Finds, creates, merges, and splits companies; every importer uses it | CH-86 | Built |
+| `names` | `company_key`: spellings of one company name compare equal | CH-86 | Built |
+| `files` | `write_private`: writes files only you can read | CH-78 | Built |
+| `yamlfile` | Edits your YAML files without losing comments or layout (ADR-0047) | CH-180 | Built |
 
 Design decisions: [ADR-0001, encrypted storage](../../../docs/decisions/0001-encrypted-storage.md).
 
@@ -43,7 +47,8 @@ Design decisions: [ADR-0001, encrypted storage](../../../docs/decisions/0001-enc
 
 - `load_settings()` reads `settings.json` from the data folder; no file means defaults. A bad
   file raises `SettingsError` naming the setting, never echoing its value. Unknown names are
-  rejected so typos don't silently do nothing.
+  rejected so typos don't silently do nothing. [`docs/settings.md`](../../../docs/settings.md) lists
+  every setting; add a new one there too.
 - `configure_logging(level, log_file)` sets up the `careerhub` logger. Every message and
   traceback is passed through `redact()`, which hides emails, phone numbers, keys, and
   credentials. It's a safety net: still don't log personal data.

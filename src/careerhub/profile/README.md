@@ -10,6 +10,14 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions | CH-57 | Built |
 | `inputs` | Finds the LaTeX resume and the transcript PDF | CH-57 | Built |
 | `profile` | `load_profile()` assembles everything; `format_profile()` prints it | CH-57 | Built |
+| `documents` | Reads the text of a resume or transcript: PDF, Word, LaTeX, text | CH-90 | Built |
+| `extract` | Resume and transcript into facts for you to review | CH-91 | Built |
+| `facts` | Accept or reject those facts; scoring uses only accepted ones | CH-110 | Built |
+| `eligibility` | Your highest degree, graduation date, and work authorization | CH-113 | Built |
+| `readiness` | Whether the profile is complete enough to switch scoring on | CH-102 | Built |
+| `changes` | Whether a profile edit is big enough to score jobs again | CH-115 | Built |
+| `redact` | Removes your name and contact details from text before a model sees it | CH-107 | Built |
+| `evals` | `run_profile_eval`: how well made-up resumes and transcripts are read | CH-110 | Built |
 
 ## Files (in the data folder, `profile/`)
 

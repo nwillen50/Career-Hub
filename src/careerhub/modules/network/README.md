@@ -7,6 +7,11 @@ Who the user knows, and where (build step 7, epic CH-28).
 | `alumni` | Imports a user-provided alumni CSV into `Person` rows | CH-72 | Built |
 | `people` | Find and tag people (`how_known`) | CH-72 | Built |
 | `paths` | `warm_paths`: who you know at a company, strongest first, with reasons | CH-73 | Built |
+| `layouts` | Reads an alumni or contact list in any common layout (CSV, TSV, Excel) | CH-100 | Built |
+| `mappings` | Remembers the column mapping for each alumni file name | CH-116 | Built |
+| `schools` | Which contacts share your school | CH-101 | Built |
+| `schools_table` | School names, aliases, and related schools (`schools.yaml`) | CH-179 | Built |
+| `interactions` | Logs contacts and follow-ups; edits how you know someone | CH-169 | Built |
 
 LinkedIn connections are imported by `careerhub.profile.linkedin` (CH-56). Alumni come only from a
 list you provide; nothing is scraped.

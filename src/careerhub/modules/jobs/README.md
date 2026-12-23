@@ -21,6 +21,13 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `manual` | `hub add-job <url>`: a link from an ATS, or any site with pasted text | CH-96 | Built |
 | `find_boards` | `hub targets find-boards`: guess each followed company's board, verify by name, propose a source (on demand only) | CH-112 | Built |
 | `ingest`, `adapters` | The shared fetch-and-store routine and the adapter registry | CH-93 | Built |
+| `targets` | The list of companies you follow (`hub targets`) | CH-97 | Built |
+| `places` | Location text into city, region, and country; no model call | CH-120 | Built |
+| `visa` | Work-visa flags for jobs abroad (advice only) | CH-122 | Built |
+| `age` | How old a posting is, and the small ranking penalty for old ones | CH-81 | Built |
+| `reactions` | Interested, not interested, applied; undo | CH-140 | Built |
+| `applications` | Applications you track, saved views, CSV export | CH-142 | Built |
+| `labeling` | Label postings great, okay, or no for the ranking eval | CH-201 | Built |
 
 An adapter turns its feed into `NormalizedJob`s and calls `store_jobs(session, source, jobs)` with
 the source's **complete** listing. A rerun adds no duplicates; postings that disappear are marked

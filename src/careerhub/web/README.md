@@ -16,9 +16,11 @@ ADR-0043).
 | `status_view` | System status: runs, sources, spending, models, readiness, what waits on you | CH-144 | Built |
 | `browse_view` | Browse tab: every open job, search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
+| `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
+| `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
+| `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
 | `grouping` | Group by place (country, then city) on Today and the Tracker | CH-121, CH-170 | Built |
 | Conversation panel | Questions, and proposals for preferences, rubric, and sources (Accept or Reject) | CH-158 to CH-161 | Built |
-| Browse | Search and filter every open job | CH-187 | Planned |
 
 `hub shortlist build` writes `shortlist/index.html` in the data folder; bookmark it. The page is
 static (no scripts, no external requests), escapes everything from postings, and links only to
