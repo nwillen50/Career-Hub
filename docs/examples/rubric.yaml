@@ -1,0 +1,22 @@
+# What makes a job a good fit, and how much each part counts. Change the weights and words freely.
+# Raise the version by one after a change, so jobs are scored again.
+version: 1
+criteria:
+  - name: field
+    weight: 3
+    description: The work matches the fields I want.
+  - name: level
+    weight: 3
+    description: The role suits an early-career hire.
+  - name: location
+    weight: 2
+    description: Based where I can work.
+  - name: company stage
+    weight: 1
+    description: Stage and size I'd thrive in.
+  - name: learning potential
+    weight: 2
+    description: I'd grow quickly there.
+  - name: pay
+    weight: 2
+    description: Stated pay meets what my preferences ask for. Neutral (5) when the posting does not state pay.

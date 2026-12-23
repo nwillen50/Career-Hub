@@ -61,6 +61,10 @@ def set_scoring(on: bool, today: date) -> None:
         path.unlink(missing_ok=True)
 
 
+#: The name in the starter `docs/examples/profile.md`.
+STARTER_NAME = "YOUR NAME"
+
+
 def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS) -> list[str]:
     """List what the profile still lacks (empty when it is ready). Never reads document text out."""
     missing: list[str] = []
@@ -70,7 +74,14 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
         return ["profile.md or preferences.yaml has a problem (run hub profile show)"]
     facts = accepted_facts(session) if session is not None else None
     if doc is None:
-        return ["profile.md is missing: create it so Career Hub knows who you are (see the README)"]
+        return [
+            "profile.md is missing: create it so Career Hub knows who you are (see docs/setup.md)"
+        ]
+    if doc.name.strip().upper() == STARTER_NAME:
+        missing.append(
+            "Name: replace YOUR NAME in profile.md with your own, so it can be removed from your "
+            "resume before a model sees it"
+        )
     skills = {s.strip().lower() for s in doc.skills if s.strip()}
     if facts:
         skills |= {s.strip().lower() for s in facts.skills if s.strip()}
@@ -110,7 +121,7 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
     if load_rubric() is None:
         missing.append(
             "Rubric: rubric.yaml is missing. It lists what makes a job a good fit, and scoring "
-            "needs it"
+            "needs it. Copy docs/examples/rubric.yaml to start"
         )
     return missing
 

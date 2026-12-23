@@ -1,0 +1,16 @@
+# Change these to your own rules, then delete the lines you don't need.
+hard_constraints:
+  # A job that breaks one of these is filtered out. Leave locations empty for anywhere.
+  locations: ["Boston, MA", "New York, NY"]
+  remote_ok: true
+  hybrid_ok: true
+  onsite_ok: true
+  # min_salary_usd: 90000
+  excluded_companies: []
+  # A phrase counts only as that phrase. Plurals and short forms are flagged, not filtered.
+  excluded_title_words: [senior, staff, principal, intern]
+# Two-letter codes of the countries where you can already work. Others get a work-visa note.
+work_rights: [US]
+# us_citizen, work_authorized, or needs_sponsorship
+# work_authorization: us_citizen
+weekly_time_budget_hours: 5

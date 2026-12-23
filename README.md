@@ -32,6 +32,11 @@ piece of work is a ticket (`CH-1`, `CH-2`, ...) on the project board.
 | 9 | Interface: local web app, menu-bar icon, morning notification | B | Built; the menu-bar icon and the notification still to check on a Mac |
 | 10 | Schedule: hardened nightly runs | **B: full MVP** | Built (plugged-in only, retries, midday refresh, catch-up, restore, failure alert); five real nights to go |
 
+## Set it up
+
+[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, with starter files to copy.
+To look around first, `uv run hub demo` opens the app on invented data.
+
 ## What it does today
 
 `hub web` opens the local web app (Today, Browse, Job detail, Tracker, Contacts, Interactions, Plan, Profile, System

@@ -132,7 +132,8 @@ def gather_setup(
             has_files and waiting == 0,
             problem or (f"{waiting} facts are waiting for your review." if waiting else
                         "Both files are present and valid."),
-            "Create `profile/profile.md` and `profile/preferences.yaml` (see the README), then "
+            "Copy the starter files from `docs/examples` to `profile/` and edit them (steps in "
+            "`docs/setup.md`), then "
             "accept or reject the facts on the Profile tab.",
             ("/profile", "Profile"),
         )
