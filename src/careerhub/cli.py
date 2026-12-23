@@ -27,6 +27,7 @@ from careerhub.core.companies import (
     split_company,
     suggest_merges,
 )
+from careerhub.core.localtime import user_day
 from careerhub.core.logging import configure_logging, log_file_path
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, utcnow
@@ -633,7 +634,7 @@ def _attention(session: Session, options: list[str]) -> int:
     state = attention_state(session)
     if options == ["--notify"]:
         try:
-            today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date()  # the user's day
+            today = user_day(utcnow())
             shown = notify_once_a_day(state, today, MacNotifier())
         except (RuntimeError, OSError) as error:
             print(f"Could not show the notification: {error}")
@@ -898,7 +899,7 @@ def _targets(args: list[str]) -> int:
                 print("Add interests to profile.md first.")
                 return 1
             preview = args[1:] == ["--preview"]
-            today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date().isoformat()
+            today = user_day(utcnow()).isoformat()
             hits = []
             for target in targets:
                 reason = match_reason(target, doc.interests)
@@ -1076,7 +1077,7 @@ def _readiness_summary(store: KeyStore) -> str:
 def _profile_ready(session: Session, off: bool) -> int:
     """Switch scoring on once the profile checklist passes, or off with `--off`."""
     if off:
-        set_scoring(False, utcnow().date())
+        set_scoring(False, user_day(utcnow()))
         print("Scoring is off. Nightly runs still ingest, read, and filter jobs.")
         return 0
     missing = missing_items(session, load_settings().profile_min_skills)
@@ -1084,7 +1085,7 @@ def _profile_ready(session: Session, off: bool) -> int:
         print("The profile isn't ready yet. Still needed:")
         print("\n".join(f"  - {item}" for item in missing))
         return 1
-    set_scoring(True, utcnow().date())
+    set_scoring(True, user_day(utcnow()))
     print("Scoring is on. The next nightly run will score and write tailoring notes.")
     return 0
 

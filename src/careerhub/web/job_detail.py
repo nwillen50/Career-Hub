@@ -14,6 +14,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.muse import VIA
@@ -95,7 +96,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         salary=salary_text(job),
         link=safe_link(job.url),
         status=job.status,
-        first_seen=job.first_seen_at.date(),
+        first_seen=user_day(job.first_seen_at),
         score=fit,
         reason=first_sentence(assessment.explanation)
         if assessment and assessment.explanation

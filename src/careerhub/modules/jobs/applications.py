@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import (
     APPLICATION_STATUSES,
     Application,
@@ -331,7 +332,8 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
             due = date.fromisoformat((_deadline(job) or "")[:10])  # "...T17:00" is that day
         except ValueError:
             return False
-        return now.date() <= due <= (now + timedelta(days=7)).date()
+        today = user_day(now)
+        return today <= due <= today + timedelta(days=7)
     if view == "interested_stale":
         return a.status == "interested" and a.created_at <= now - timedelta(
             days=STALE_INTEREST_DAYS

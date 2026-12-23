@@ -19,6 +19,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
+from careerhub.core.localtime import user_day
 from careerhub.core.migrate import migrate
 from careerhub.core.models import (
     Assessment,
@@ -392,13 +393,13 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
         calendar = folder / "demo-calendar.ics"
         write_private(calendar, _calendar(now))
         save_settings(Settings(calendar_files=(str(calendar),)))
-        set_scoring(True, now.date())
+        set_scoring(True, user_day(now))
         engine = open_database(FileKeyStore(folder))
         migrate(engine)
         with session_factory(engine)() as session:
             jobs = _seed_jobs(session, now)
             _seed_network_and_tracker(session, jobs, now)
-            pick_for(session, now.date(), ["robotics", "machine learning"], 1, 55)
+            pick_for(session, user_day(now), ["robotics", "machine learning"], 1, 55)
         engine.dispose()
         write_private(folder / MARKER, "Made by `hub demo`. Safe to delete.\n")  # last: built
     except BaseException:

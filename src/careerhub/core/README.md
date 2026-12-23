@@ -10,6 +10,7 @@ The bottom layer. Every other package depends on it; it depends on nothing else 
 | `models` | `Base`, UTC time handling, timestamps (CH-38); the shared core tables (CH-40) | CH-38, CH-40 | Built |
 | `migrate` | Brings the database to the latest schema; writes new migration files | CH-38 | Built |
 | `settings` | Loads user settings from the data folder | CH-44 | Built |
+| `localtime` | `user_day`: the day a time falls on where the user is, not in UTC | CH-257 | Built |
 | `logging` | Logs with personal details redacted | CH-44 | Built |
 | `runlog` | Records each pipeline run; closes runs a crash or power loss cut off (CH-164) | CH-45 | Built |
 | `backup` | Nightly encrypted backup with `VACUUM INTO`; `hub backup restore` into a new folder (CH-166) | CH-45 | Built |

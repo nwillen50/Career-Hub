@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Company, Interaction, Job, Person, Source, utcnow
 from careerhub.core.secrets import new_database_key
@@ -230,6 +231,6 @@ def test_closed_applications_do_not_show_in_the_follow_up_or_deadline_views(
 
 def test_a_deadline_with_a_time_counts_on_its_day(session: Session) -> None:
     """Review: '2026-10-30T17:00:00' was compared as text and dropped on its last day."""
-    last_day = (NOW + timedelta(days=7)).date().isoformat() + "T17:00:00"
+    last_day = (user_day(NOW) + timedelta(days=7)).isoformat() + "T17:00:00"
     track(session, job(session, 1, deadline=last_day).id, "interested", NOW)
     assert keys(tracker_rows(session, "deadlines_week", now=NOW)) == ["Role 1"]
