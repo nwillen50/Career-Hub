@@ -39,6 +39,7 @@ from careerhub.core.secrets import (
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import StorageError, WrongKeyError, open_database, session_factory
+from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.commands import (
     models_add,
@@ -68,6 +69,7 @@ from careerhub.modules.jobs.manual import (
     classify,
     guess_from_link,
     set_manual_job_closed,
+    with_scheme,
 )
 from careerhub.modules.jobs.scoring import profile_snapshot
 from careerhub.modules.jobs.targets import (
@@ -708,6 +710,11 @@ def _add_job(
 ) -> int:
     """Add a job from its link (see `modules/jobs/manual.py`); asks only for what is missing."""
     stdin = stdin or sys.stdin
+    try:
+        url = with_scheme(url)
+    except ManualJobError as error:
+        print(f"Couldn't add the job. {error}")
+        return 1
     flags = dict(zip(options[::2], options[1::2], strict=True))
     if not set(flags) <= {"--company", "--title", "--text-file"}:
         print(USAGE)
@@ -728,7 +735,7 @@ def _add_job(
             result = add_job(session, url, company, title, None, client, aliases=_aliases())
         except ManualJobError:
             if "--text-file" in flags:
-                text = Path(flags["--text-file"]).read_text(encoding="utf-8")
+                text = decode_text(Path(flags["--text-file"]).read_bytes())
             elif not stdin.isatty():
                 text = stdin.read()
             result = add_job(session, url, company, title, text, client, aliases=_aliases())

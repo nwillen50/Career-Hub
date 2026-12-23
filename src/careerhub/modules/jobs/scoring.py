@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -55,6 +55,12 @@ class CriterionScore(BaseModel):
     score: int = Field(ge=0, le=10)
     reason: str = ""
 
+    @field_validator("score", mode="before")
+    @classmethod
+    def _round_half_points(cls, value: object) -> object:
+        """Round 7.5 to 8: a half point is no reason to lose the job's score (CH-230)."""
+        return int(value + 0.5) if isinstance(value, float) and 0 <= value <= 10 else value
+
 
 class ScoreAnswer(BaseModel):
     """What the model must return."""
@@ -63,6 +69,12 @@ class ScoreAnswer(BaseModel):
 
     criteria: list[CriterionScore]
     explanation: str = Field(min_length=1, max_length=1500)
+
+    @field_validator("explanation", mode="before")
+    @classmethod
+    def _shorten(cls, value: object) -> object:
+        """Cut a long explanation instead of losing the score (CH-230)."""
+        return value[:1499] + "\u2026" if isinstance(value, str) and len(value) > 1500 else value
 
 
 def profile_text(doc: ProfileDoc, facts: ProfileFacts | None = None) -> str:

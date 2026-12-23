@@ -10,11 +10,13 @@ with the prompt version, and a posting already extracted with this version is sk
 from __future__ import annotations
 
 import hashlib
+import math
+import re
 from collections.abc import Sequence
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Job, utcnow
@@ -40,10 +42,69 @@ WorkAuth = Literal[
 ]
 
 
+_DATES = ("deadline", "graduation_earliest", "graduation_latest", "start_date")
+#: Whole-number fields and the largest value that makes sense.
+_NUMBERS = {"years_experience_min": 40, "salary_min_usd": None, "salary_max_usd": None}
+_LISTS = {"locations": None, "required_skills": 10, "degree_fields": 10, "preferred_skills": 10}
+_AMOUNT = re.compile(r"\$?\s*(\d[\d,]*(?:\.\d+)?)")
+
+
+def _whole(value: object, most: int | None) -> int | None:
+    """Return a stated number as a whole one ("$85,000", 85000.5), or None if it can't be."""
+    if isinstance(value, str) and (match := _AMOUNT.fullmatch(value.strip())):
+        value = float(match[1].replace(",", ""))
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        return None
+    return int(value) if value >= 0 and (most is None or value <= most) else None
+
+
+def _date(name: str, value: object) -> str | None:
+    """Return a stated date as ISO text, or None if there is no such day.
+
+    A month alone ("2027-05") is enough for a graduation or start date, never for a deadline.
+    """
+    text = str(value).strip()[:10]
+    if name != "deadline" and re.fullmatch(r"\d{4}-\d{2}", text):
+        text += "-01"
+    try:
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def _repaired(answer: dict[Any, Any]) -> dict[Any, Any]:
+    """Return a model's answer with its odd optional values fixed, or dropped to "unknown"."""
+    fixed = dict(answer)
+    for name in _DATES:
+        if fixed.get(name) is not None:
+            fixed[name] = _date(name, fixed[name])
+    for name, most in _NUMBERS.items():
+        if fixed.get(name) is not None:
+            fixed[name] = _whole(fixed[name], most)
+    for name, length in _LISTS.items():
+        items = fixed.get(name, [])
+        if isinstance(items, str):
+            items = [items]
+        if items is None or isinstance(items, list):
+            fixed[name] = [i for i in items or [] if isinstance(i, str) and i.strip()][:length]
+    # A null choice ("level": null) means the posting didn't say: leave it to the default.
+    return {k: v for k, v in fixed.items() if v is not None}
+
+
 class JobFields(BaseModel):
     """What the model must say about a posting. Unknown facts are `unknown`, null, or empty."""
 
     model_config = ConfigDict(extra="ignore")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _repair_small_flaws(cls, answer: object) -> object:
+        """Fix or drop an odd optional value, so one of them never loses the whole job (CH-230).
+
+        Only small flaws: a choice that is not on the list or an endless summary is still an error,
+        so the model is asked again.
+        """
+        return _repaired(answer) if isinstance(answer, dict) else answer
 
     level: Level = "unknown"
     locations: list[str] = Field(default_factory=list)

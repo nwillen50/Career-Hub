@@ -31,6 +31,10 @@ KIND = "greenhouse"
 TIMEOUT_SECONDS = 30.0
 
 
+#: Tags whose start and end each begin a new line of text.
+_NEW_LINE = frozenset("br p li ul ol div tr td th h1 h2 h3 h4 h5 h6".split())
+
+
 class _TextOnly(HTMLParser):
     """Collects the visible text of an HTML fragment."""
 
@@ -42,7 +46,11 @@ class _TextOnly(HTMLParser):
         self.parts.append(data)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("br", "p", "li", "div", "h1", "h2", "h3", "h4"):
+        if tag in _NEW_LINE:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _NEW_LINE:
             self.parts.append("\n")
 
 
@@ -50,6 +58,7 @@ def html_to_text(content: str) -> str:
     """Turn Greenhouse's HTML-escaped job description into plain text."""
     parser = _TextOnly()
     parser.feed(html.unescape(content))
+    parser.close()  # hands over any text held back at the very end, such as "R&D"
     lines = (line.strip() for line in "".join(parser.parts).splitlines())
     return "\n".join(line for line in lines if line)
 

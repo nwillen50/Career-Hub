@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
 
 #: Field -> the column names that mean it (already normalized: lowercase letters and digits only).
@@ -75,30 +76,8 @@ class Table:
         return full or " ".join(f"{self.get(row, 'first')} {self.get(row, 'last')}".split())
 
 
-def _decode(data: bytes) -> str:
-    """Decode a text export: UTF-32 or UTF-16 (Excel's "Unicode Text"), UTF-8, then Windows-1252."""
-    if data[:4] in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"):
-        try:
-            return data.decode("utf-32")
-        except UnicodeDecodeError:
-            pass
-    if data[:2] in (b"\xff\xfe", b"\xfe\xff") or (
-        len(data) > 3 and data[1:2] == b"\x00" != data[:1]
-    ):
-        try:
-            return data.decode("utf-16")
-        except UnicodeDecodeError:
-            pass
-    for encoding in ("utf-8-sig", "cp1252"):
-        try:
-            return data.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
-
-
 def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
-    text = _decode(path.read_bytes())
+    text = decode_text(path.read_bytes())
     sample = text[:8192]
     if path.suffix.lower() == ".tsv":
         delimiter = "\t"

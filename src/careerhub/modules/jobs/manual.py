@@ -62,6 +62,20 @@ class AddResult:
     how: str
 
 
+def with_scheme(url: str) -> str:
+    """Return `url` with https:// added if it has no scheme ("linkedin.com/jobs/view/1").
+
+    Raises `ManualJobError` for text that can't be a web address, such as "https://[abc".
+    """
+    url = url.strip()
+    url = url if "://" in url else "https://" + url
+    try:
+        urlparse(url)
+    except ValueError:
+        raise ManualJobError("That is not a web address. Copy it from your browser.") from None
+    return url
+
+
 def is_never_requested(url: str) -> bool:
     """Say whether `url` is on a site this program must not request."""
     text = url.strip()
@@ -103,7 +117,11 @@ def guess_from_link(url: str) -> tuple[str, str] | None:
 
     Only the text of the address is read; the page is not requested. Returns None if it doesn't fit.
     """
-    match = _SLUG.search(unquote(urlparse(url.strip()).path))
+    try:
+        path = unquote(urlparse(url.strip()).path)
+    except ValueError:  # such as "https://[abc"
+        return None
+    match = _SLUG.search(path)
     if not match:
         return None
     return match.group(1).replace("-", " ").title(), match.group(2).replace("-", " ").title()

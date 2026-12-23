@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib import robotparser
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
@@ -37,9 +37,15 @@ MAX_REDIRECTS = 3
 #: Sites Career Hub never requests (PRD: no LinkedIn or Handshake access).
 NEVER_HOSTS = ("linkedin.com", "handshake.com", "joinhandshake.com")
 
-_TOKEN = r"([A-Za-z0-9][A-Za-z0-9_-]{1,59})"
+#: A board's name as the page writes it, up to the end of that part of the address. The whole name
+#: must be one we can read: "fireworks.ai" is not the board "fireworks" (CH-230).
+_TOKEN = r"([^\s\"'<>/?#&\\]{1,200})"
+_BOARD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,59}")
 #: Where an embedded board shows up in a page: a link, an iframe, or a script.
-_GREENHOUSE_EMBED = rf"(?:job-)?boards\.greenhouse\.io/embed/job_board(?:/js)?\?for={_TOKEN}"
+_GREENHOUSE_EMBED = (
+    r"(?:job-)?boards\.greenhouse\.io/embed/job_(?:board(?:/js)?|app)"
+    rf"\?(?:[^\s\"'<>]*&)?for={_TOKEN}"
+)
 _BOARD_PATTERNS = (
     ("greenhouse", re.compile(_GREENHOUSE_EMBED)),
     ("greenhouse", re.compile(rf"(?:job-)?boards\.greenhouse\.io/{_TOKEN}")),
@@ -71,10 +77,11 @@ class PageResult:
 
 def find_board_in_page(html: str) -> PageResult:
     """Look in `html` for an embedded board of a supported system, then for an unsupported one."""
+    page = html.replace("\\/", "/").replace("&amp;", "&")  # as written inside scripts and links
     for kind, pattern in _BOARD_PATTERNS:
-        for match in pattern.finditer(html):
-            token = match.group(1)
-            if token.lower() not in _NOT_A_BOARD:
+        for match in pattern.finditer(page):
+            token = unquote(match.group(1))
+            if _BOARD_NAME.fullmatch(token) and token.lower() not in _NOT_A_BOARD:
                 return PageResult(board=BoardHit(kind, token, True))
     lowered = html.lower()
     for mark, name in _UNSUPPORTED:
@@ -99,7 +106,10 @@ def allowed_address(url: str) -> str | None:
     cannot be used to reach this Mac or the local network). A trailing dot or odd spelling of an
     address does not get around it, because the name is resolved and its addresses are checked.
     """
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # such as "https://[abc"
+        return "That is not a web address."
     host = (parts.hostname or "").lower().rstrip(".")
     if parts.scheme != "https" or not host:
         return "A careers page address must start with https://"

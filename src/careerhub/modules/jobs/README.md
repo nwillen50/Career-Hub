@@ -114,6 +114,9 @@ extracted with this version is skipped. See
 
 ## Extraction evals
 
+An odd optional value in the model's answer ("$85,000", a deadline of "2027-05", 12 skills) is fixed, or
+dropped to unknown, so it doesn't lose the job; a wrong choice still makes the model try again (CH-230).
+
 `run_extraction_eval(router, load_cases(path), routes)` measures accuracy for level, locations,
 visa sponsorship, and deadline and lists every miss. File format and scoring rules:
 [`evals/README.md`](../../../../evals/README.md). The real hand-checked set is CH-65 (Nicholas).

@@ -203,7 +203,7 @@ class Settings(BaseModel):
         """Require a timezone name the system knows."""
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # "America" is a folder
             raise ValueError("must be an IANA timezone name like America/New_York") from None
         return value
 
@@ -229,6 +229,8 @@ def load_settings(path: Path | None = None) -> Settings:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return Settings.model_validate(raw)
+    except UnicodeDecodeError:
+        raise SettingsError(f"{path.name} is not valid UTF-8 text.") from None
     except json.JSONDecodeError as error:
         raise SettingsError(
             f"{path.name} is not valid JSON: {error.msg} (line {error.lineno})"

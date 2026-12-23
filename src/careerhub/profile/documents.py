@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from careerhub.core.textfile import decode_text
+
 #: Files bigger than this are refused, so a huge file can't use all memory.
 MAX_FILE_BYTES = 20 * 1024 * 1024
 #: Fewer characters per page than this means the PDF has no real text layer (a scan).
@@ -106,7 +108,7 @@ def read_document(path: Path) -> DocumentText:
             return _read_docx(path)
         if suffix in TEXTUTIL_FORMATS:
             return _read_with_textutil(path, kind)
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = decode_text(path.read_bytes())
         if suffix == ".tex":
             raw = latex_to_text(raw)
         return DocumentText(raw.replace("\x00", ""), kind, None)
