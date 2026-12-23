@@ -89,19 +89,26 @@ def test_applying_in_the_tracker_finishes_the_apply_block(session: Session) -> N
     keep_plan(session, plan(), NOW)
     track(session, 1, "applied")
     blocks = kept_blocks(session, NOW)
-    # The message was meant to come before applying, so it no longer counts either way.
+    # The message also covers job 2, at the same company, which is still to do.
     assert [(b.state, b.from_tracker) for b in blocks] == [
-        ("dropped", False),
+        ("open", False),
         ("done", True),
         ("open", False),
     ]
-    assert progress(blocks) == Progress(1, 2, 60, 120)
+    assert progress(blocks) == Progress(1, 3, 60, 180)
+    track(session, 2, "applied")
+    # The message was meant to come before applying, so it no longer counts either way.
+    blocks = kept_blocks(session, NOW)
+    assert [b.state for b in blocks] == ["dropped", "done", "done"]
+    assert progress(blocks) == Progress(2, 2, 120, 120)
 
 
 def test_a_job_turned_down_drops_out_of_the_plan(session: Session) -> None:
     keep_plan(session, plan(), NOW)
     react(session, 1, "not_interested")
-    assert states(session) == ["dropped", "dropped", "open"]
+    assert states(session) == ["open", "dropped", "open"]
+    react(session, 2, "not_interested")
+    assert states(session) == ["dropped", "dropped", "dropped"]
 
 
 def test_a_kept_plan_lasts_seven_days(session: Session) -> None:
@@ -123,7 +130,7 @@ def test_starting_over_keeps_what_was_done_and_deletes_nothing(session: Session)
     assert [(r.done_at is not None, r.replaced_at is not None) for r in rows] == [
         (True, False),
         (False, True),
-        (True, False),
+        (True, True),  # both: the Tracker finished it
     ]
     assert minutes_done_this_week(session, NOW) == 120
 
