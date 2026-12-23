@@ -273,3 +273,27 @@ def test_storing_a_listing_saves_and_updates_the_posting_date(session: Session) 
         store_jobs(session, row, [item], close_missing=False)
         saved = session.query(Job).filter_by(external_id="x").one()
         assert saved.posted_on == date.fromisoformat(day)
+
+
+@pytest.mark.parametrize("path", ["/today", "/browse", "/jobs/1"])
+def test_the_visa_flag_shows_wherever_the_job_does(session: Session, path: str) -> None:
+    """Bug CH-234: only the nightly shortlist page showed it."""
+    abroad = add_job(session, 1, 90)
+    abroad.location = "Berlin, Germany"
+    fields = {"locations": ["Berlin, Germany"], "visa_sponsorship": "no"}
+    abroad.structured_fields = {"fields": fields}
+    session.commit()
+    html = web(session).get(path).text
+    assert "Needs a work visa for Germany" in html and "won&#39;t sponsor" in html
+    assert check_page(html) == []
+
+
+@pytest.mark.parametrize("path", ["/today", "/browse", "/jobs/1"])
+def test_a_job_where_you_can_already_work_has_no_visa_flag(
+    session: Session, path: str, tmp_path: Path
+) -> None:
+    preferences = tmp_path / "data" / "profile" / "preferences.yaml"
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text("work_rights: [US]\n")
+    add_job(session, 1, 90)
+    assert "Visa:" not in web(session).get(path).text

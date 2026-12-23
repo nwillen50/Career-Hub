@@ -21,6 +21,7 @@ from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
+from careerhub.profile.files import load_preferences
 from careerhub.web.shortlist import (
     deadline_of,
     first_sentence,
@@ -30,6 +31,7 @@ from careerhub.web.shortlist import (
     salary_text,
     stated_fields,
     tailoring_notes,
+    visa_note,
 )
 
 MAX_CONTACTS = 5
@@ -64,6 +66,8 @@ class JobDetail:
     source_credit: str | None
     reaction: str | None
     posting: str
+    #: A work-visa note for a job abroad, as on the cards (CH-234).
+    visa_flag: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -81,6 +85,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
     schools = my_schools(session) if slug else []
     fields = stated_fields(job)
     source = session.get(Source, job.source_id)
+    preferences = load_preferences()
     return JobDetail(
         job_id=job.id,
         title=job.title,
@@ -111,6 +116,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         source_credit=VIA if from_muse(session, job) else (source.name if source else None),
         reaction=current_reaction(session, job.id),
         posting=job.raw_text or "",
+        visa_flag=visa_note(job, preferences.work_rights if preferences else []),
     )
 
 

@@ -9,7 +9,7 @@ ADR-0043).
 | `shortlist` | The nightly shortlist page: top 5 jobs with explanations | CH-69 | Built |
 | `app` | The web app: routes, session link, Origin and CSRF checks, the tabs | CH-138 | Built |
 | `today` | Today: top jobs, follow-ups due, deadlines this week, last run | CH-139 | Built |
-| `job_detail` | One job: summary, score breakdown, people you know there | CH-141 | Built |
+| `job_detail` | One job: summary, visa flag, score breakdown, people you know there | CH-141 | Built |
 | `tracker_view` | Tracker: applications, saved views, inline edits, CSV export | CH-142, CH-157 | Built |
 | `people_view` | Contacts and Interactions tabs | CH-171 | Built |
 | `plan_view` | Plan: the weekly plan's suggested blocks | CH-143 | Built |

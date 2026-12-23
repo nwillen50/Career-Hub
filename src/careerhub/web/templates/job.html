@@ -8,6 +8,7 @@
      · status: {{ job.status }} · first seen {{ job.first_seen.strftime("%b %d") }}</p>
   <p>{% if job.link %}<a href="{{ job.link }}" rel="noopener noreferrer">Open the posting</a>{% else %}<span class="muted">No safe link to the posting.</span>{% endif %}</p>
   {% if job.deadline %}<p>Application deadline: <strong>{{ job.deadline.strftime("%a %b %d") }}</strong></p>{% endif %}
+  {% if job.visa_flag %}<p><strong>Visa:</strong> {{ job.visa_flag }}</p>{% endif %}
   <ul class="footnotes">{% for note in job.footnotes %}<li class="muted">{{ note }}</li>{% endfor %}</ul>
   {% if job.reaction %}<p>Your reaction: <strong>{{ job.reaction|replace("_", " ") }}</strong></p>{% endif %}
   {{ reactions(job.job_id, csrf, reasons) }}

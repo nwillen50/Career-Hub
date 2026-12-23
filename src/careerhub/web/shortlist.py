@@ -261,6 +261,7 @@ stated_fields = _stated
 posting_footnotes = _footnotes
 from_muse = _from_muse
 salary_text = _salary
+visa_note = _visa_note
 deadline_of = _deadline
 
 
