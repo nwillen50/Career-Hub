@@ -54,6 +54,7 @@ that supersedes the old one.
 | [0046](0046-school-table-and-related-schools.md) | A reviewed school table; branch-campus and same-system ties; ambiguous abbreviations | Accepted |
 | [0047](0047-keep-yaml-comments.md) | Editing the user's YAML keeps comments and layout (ruamel.yaml, writing only) | Accepted |
 | [0048](0048-menubar-helper-with-rumps.md) | The menu-bar helper is a small Python program using rumps, reading `hub attention --json` | Accepted |
+| [0049](0049-close-deadlines-rank-higher.md) | A close deadline adds a few points to a job's place in the order, never to its score | Accepted |
 
 ## Template
 

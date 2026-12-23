@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
@@ -23,7 +24,7 @@ from careerhub.core.models import Assessment, Job, utcnow
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated_detailed
-from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.age import age_days, days_left
 from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.profile.changes import build_snapshot
@@ -330,6 +331,9 @@ def current_rank_adjustments() -> dict[str, Any]:
         "internship_penalty": current_internship_penalty(),
         "stale_after_days": settings.stale_after_days,
         "stale_penalty": settings.stale_penalty_points,
+        "urgent_within_days": settings.urgent_within_days,
+        "urgency_bonus": settings.urgency_bonus_points,
+        "zone": ZoneInfo(settings.timezone),
     }
 
 
@@ -339,13 +343,17 @@ def ranked_jobs(
     internship_penalty: float = 0.0,
     stale_after_days: int = 21,
     stale_penalty: float = 0.0,
+    urgent_within_days: int = 7,
+    urgency_bonus: float = 0.0,
+    zone: tzinfo = UTC,
     now: datetime | None = None,
 ) -> list[tuple[Job, Assessment]]:
     """Return open, original (not duplicate) jobs that passed the filters, best score first.
 
     `internship_penalty` (0 to 10) ranks internships a little lower, and a posting older than
-    `stale_after_days` loses `stale_penalty` points of 100. These only change the order: the stored
-    fit score is never touched, and no job is hidden for its age.
+    `stale_after_days` loses `stale_penalty` points of 100. A posting whose deadline is within
+    `urgent_within_days` days (in the user's `zone`) gains `urgency_bonus` points (CH-243). These
+    only change the order: the stored fit score is never touched, and no job is hidden for its age.
     """
     query = (
         select(Job, Assessment)
@@ -357,7 +365,7 @@ def ranked_jobs(
         )
     )
     query = only_visible_copies(query).order_by(Assessment.fit_score.desc(), Job.id)
-    if internship_penalty <= 0 and stale_penalty <= 0:
+    if internship_penalty <= 0 and stale_penalty <= 0 and urgency_bonus <= 0:
         return [(job, assessment) for job, assessment in session.execute(query.limit(limit))]
     today = now or utcnow()
     rows = [(job, assessment) for job, assessment in session.execute(query)]
@@ -367,6 +375,8 @@ def ranked_jobs(
         score = assessment.fit_score or 0.0
         score -= internship_penalty * PENALTY_SCALE * is_internship(job)
         score -= stale_penalty * (age_days(job, today) > stale_after_days)
+        left = days_left(job, today, zone)
+        score += urgency_bonus * (left is not None and left <= urgent_within_days)
         return (-score, job.id)
 
     return sorted(rows, key=adjusted)[:limit]

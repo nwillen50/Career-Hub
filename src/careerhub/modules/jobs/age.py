@@ -2,12 +2,13 @@
 
 Every source names its date differently, so `posting_date` looks in the saved record for the field
 each system uses. The age only ever shows as a footnote and gently lowers the ranking after
-`stale_after_days`; a job is never hidden for its age (closed postings are handled by ingest).
+`stale_after_days`. `days_left` counts down to a posting's deadline (CH-243). A job is never hidden
+for its age (closed postings are handled by ingest).
 """
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, tzinfo
 
 from careerhub.core.models import Job
 
@@ -31,6 +32,19 @@ def _parse(value: object) -> date | None:
     except (ValueError, OverflowError, OSError):
         return None
     return None
+
+
+def days_left(job: Job, now: datetime, zone: tzinfo) -> int | None:
+    """Return the days until the posting's application deadline, counted in the user's days.
+
+    0 means today; None when no deadline was read from the posting or it has passed.
+    """
+    fields = (job.structured_fields or {}).get("fields") or {}
+    deadline = _parse(fields.get("deadline"))
+    if deadline is None:
+        return None
+    left = (deadline - now.astimezone(zone).date()).days
+    return left if left >= 0 else None
 
 
 def stated_date(payload: object) -> date | None:

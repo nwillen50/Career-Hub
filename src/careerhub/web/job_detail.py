@@ -110,9 +110,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         alumni_link=alumni_search_link(slug, job.company.name),
         alumni_school=schools[0] if schools else None,
         deadline=deadline_of(job),
-        footnotes=posting_footnotes(
-            job, now, adjustments["internship_penalty"], adjustments["stale_after_days"]
-        ),
+        footnotes=posting_footnotes(job, now, adjustments),
         source_credit=VIA if from_muse(session, job) else (source.name if source else None),
         reaction=current_reaction(session, job.id),
         posting=job.raw_text or "",

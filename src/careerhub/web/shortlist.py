@@ -11,7 +11,7 @@ empty and error states.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
@@ -27,7 +27,7 @@ from careerhub.core.files import write_private
 from careerhub.core.models import Assessment, Job, RunLog, Source, utcnow
 from careerhub.core.paths import data_dir
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.age import age_days, days_left
 from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
@@ -150,8 +150,6 @@ def build_entries(
     Only Browse passes jobs with no score yet, or no assessment at all (CH-236).
     """
     adjustments = current_rank_adjustments()
-    penalty = adjustments["internship_penalty"]
-    stale_days = adjustments["stale_after_days"]
     slug = load_settings().linkedin_school_slug
     schools = my_schools(session) if slug else []
     preferences = load_preferences()
@@ -168,7 +166,7 @@ def build_entries(
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
             tailoring=_notes(assessment) if assessment else None,
             scored=assessment is not None and assessment.fit_score is not None,
-            footnotes=_footnotes(job, now, penalty, stale_days),
+            footnotes=_footnotes(job, now, adjustments),
             alumni_link=alumni_search_link(slug, job.company.name),
             alumni_school=schools[0] if schools else None,
             via=VIA if _from_muse(session, job) else None,
@@ -183,8 +181,12 @@ def build_entries(
     return entries
 
 
-def _footnotes(job: Job, now: datetime, penalty: float, stale_days: int) -> tuple[str, ...]:
-    """Return the muted lines for a card: how old the posting is, and the internship note."""
+def _footnotes(job: Job, now: datetime, adjustments: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the muted lines for a card: the posting's age, and what moved it in the order.
+
+    `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`).
+    """
+    penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
     days = age_days(job, now)
     age = "Posted today" if days == 0 else f"Posted {days} day{'s' if days != 1 else ''} ago"
     if days > stale_days:
@@ -198,6 +200,11 @@ def _footnotes(job: Job, now: datetime, penalty: float, stale_days: int) -> tupl
     notes = [age]
     if penalty > 0 and is_internship(job):
         notes.append(INTERNSHIP_NOTE)
+    left = days_left(job, now, adjustments["zone"])
+    if left is not None and left <= adjustments["urgent_within_days"]:
+        when = {0: "today", 1: "tomorrow"}.get(left, f"in {left} days")
+        moved = ", so it ranks a little higher" if adjustments["urgency_bonus"] > 0 else ""
+        notes.append(f"The application deadline is {when}{moved}")
     return tuple(notes)
 
 

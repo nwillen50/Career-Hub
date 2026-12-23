@@ -56,6 +56,8 @@ Run `hub schedule install` again after changing `nightly_run_time`, `nightly_req
 | `score_tier_mid` | `55` | Scores at or above this get the brass bubble |
 | `stale_after_days` | `21` | A posting older than this ranks slightly lower (never hidden) |
 | `stale_penalty_points` | `5.0` | Points out of 100 an old posting loses; `0` turns this off |
+| `urgent_within_days` | `7` | A job whose deadline is this close ranks slightly higher |
+| `urgency_bonus_points` | `5.0` | Points out of 100 a close deadline adds; `0` turns this off |
 | `linkedin_school_slug` | `null` | The last part of `linkedin.com/school/<name>`, for a link to alumni at each company |
 | `ghost_after_days` | `30` | Days without news before an Applied application becomes Ghosted |
 
