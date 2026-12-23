@@ -194,7 +194,7 @@ def test_openings_listed_together_and_retitled_postings_are_not_mistaken_for_rep
 
 
 def test_a_merged_company_still_matches_after_the_next_listing(session: Session) -> None:
-    """The nightly run put the source's own company name back into the key a merge had changed."""
+    """The next listing must not put the source's own company name back into the key."""
     first, second = make_source(session), make_source(session, "https://example.com/b")
     store_jobs(session, first, [posting(company="Acme Robotics")], T0)
     acme = Company(name="Acme", name_key="acme")
@@ -207,15 +207,13 @@ def test_a_merged_company_still_matches_after_the_next_listing(session: Session)
 
 
 @pytest.mark.parametrize("retitled", ["the copy", "the original"])
-def test_a_retitled_posting_is_no_longer_a_copy(session: Session, retitled: str) -> None:
-    """It stayed hidden behind a job it no longer matched."""
+def test_a_new_title_never_changes_which_posting_is_shown(session: Session, retitled: str) -> None:
+    """The user's reactions belong to the original; unlinking it brought handled jobs back."""
     first, second = make_source(session), make_source(session, "https://example.com/b")
     store_jobs(session, first, [posting()], T0)
     store_jobs(session, second, [posting()], T0)
-    changed, other = (second, first) if retitled == "the copy" else (first, second)
-    store_jobs(session, changed, [posting(title="Chemist")], T0 + timedelta(days=1))
-    assert [job.duplicate_of_id for job in session.scalars(select(Job))] == [None, None]
-    # The other source follows, so the two are one job again, and only one of them is a copy.
-    store_jobs(session, other, [posting(title="Chemist")], T0 + timedelta(days=2))
-    links = [job.duplicate_of_id for job in session.scalars(select(Job))]
-    assert sum(link is None for link in links) == 1
+    links = [job.duplicate_of_id for job in session.scalars(select(Job).order_by(Job.id))]
+    source = second if retitled == "the copy" else first
+    store_jobs(session, source, [posting(title="Engineer II")], T0 + timedelta(days=1))
+    after = session.scalars(select(Job).order_by(Job.id)).all()
+    assert [job.duplicate_of_id for job in after] == links == [None, after[0].id]
