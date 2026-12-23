@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Job, Source
@@ -31,7 +31,7 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
-from careerhub.modules.jobs.store import NormalizedJob, squash, store_jobs
+from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
 
 MANUAL_URL = "manual://added-by-you"
 #: Sites that are never requested, whatever the user pastes.
@@ -179,6 +179,14 @@ def manual_source(session: Session) -> Source:
     return source
 
 
+def _listed() -> ColumnElement[bool]:
+    """Return the condition for a job the user can still see.
+
+    One from a source they stopped using is hidden (CH-261), so its link can be added again.
+    """
+    return and_(Job.status != "closed", Job.source_id.not_in(stopped_sources()))
+
+
 def find_known(
     session: Session, company: str, title: str, aliases: Mapping[str, str] | None = None
 ) -> Job | None:
@@ -186,7 +194,7 @@ def find_known(
     rows = session.scalars(
         select(Job)
         .join(Company, Job.company_id == Company.id)
-        .where(Company.name_key == company_key(company, aliases), Job.status != "closed")
+        .where(Company.name_key == company_key(company, aliases), _listed())
         .order_by(Job.id)
     )
     return next((job for job in rows if squash(job.title) == squash(title)), None)
@@ -195,7 +203,7 @@ def find_known(
 def find_by_link(session: Session, url: str) -> Job | None:
     """Return a stored, open job with exactly this link."""
     return session.scalars(
-        select(Job).where(Job.url == url, Job.status != "closed").order_by(Job.id).limit(1)
+        select(Job).where(Job.url == url, _listed()).order_by(Job.id).limit(1)
     ).first()
 
 
@@ -204,7 +212,7 @@ def find_posting(session: Session, ref: PostingRef) -> Job | None:
     rows = session.execute(
         select(Job, Source)
         .join(Source, Source.id == Job.source_id)
-        .where(Job.external_id == ref.posting_id, Job.status != "closed")
+        .where(Job.external_id == ref.posting_id, _listed())
         .order_by(Job.id)
     )
     for job, source in rows:

@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.companies import get_or_create_company, suggest_merges
@@ -94,6 +95,8 @@ def link_duplicates(session: Session, keys: Sequence[str]) -> None:
     session.flush()
 
 
+#: Sources that search many companies. A job missing there says nothing about the company's board.
+SEARCH_KINDS = ("themuse",)
 #: A job from a search (partial) source closes after this many days without being seen.
 PARTIAL_CLOSE_DAYS = 14
 
@@ -133,10 +136,10 @@ def store_jobs(
     }
     new = seen_again = reopened = duplicates = 0
     listed: set[str] = set()
-    # A company's own full listing takes over from a job the user added by link (ADR-0034).
-    complete = not partial and close_missing
-    added_by_hand = _open_jobs_added_by_hand(session) if complete else []
-    takeovers: list[tuple[Job, Job]] = []
+    # Only a company's own board can speak for a job the user added by link (ADR-0034).
+    own_board = close_missing and source.kind not in SEARCH_KINDS
+    here = {item.external_id for item in jobs} | set(still_listed)
+    by_role = _added_without_a_place(session, jobs) if own_board else {}
     for item in jobs:
         if item.external_id in listed:
             continue  # a source (a search spanning pages) listed the same posting twice
@@ -154,8 +157,9 @@ def store_jobs(
             continue
         key = dedupe_key(item.company_name, item.title, item.location, aliases)
         company = _company(session, item.company_name, aliases)
-        by_hand = _pop_match(added_by_hand, key, company.id, item.title)
-        original = None if by_hand else _original(session, key, source.id)
+        original = _original(session, key, source, here) or by_role.get(
+            (company.id, squash(item.title))
+        )
         job = Job(
             company=company,
             source_id=source.id,
@@ -172,11 +176,8 @@ def store_jobs(
             duplicate_of_id=original.id if original else None,
         )
         session.add(job)
-        if by_hand:
-            takeovers.append((by_hand, job))
         new += 1
-        duplicates += original is not None or by_hand is not None
-    _take_over(session, takeovers)
+        duplicates += original is not None
     gone: list[int] = []
     cutoff = now - timedelta(days=PARTIAL_CLOSE_DAYS)
     for external_id, job in existing.items():
@@ -189,64 +190,90 @@ def store_jobs(
             job.status = "closed"
             gone.append(job.id)
     closed = len(gone)
-    if not partial:
+    if own_board:
         closed += _close_added_by_hand(session, gone)
     session.commit()
     suggest_merges(session)
     return IngestReport(new, seen_again, reopened, closed, duplicates)
 
 
-def _original(session: Session, key: str, source_id: int) -> Job | None:
-    """Return the posting at another source that a new one is a copy of, if there is one.
+def _original(session: Session, key: str, source: Source, here: Collection[str]) -> Job | None:
+    """Return the posting that a new one at `source` is a copy of, if there is one.
 
-    That is the earliest original. Failing that, it is an open copy: one that stands in for this
-    source's own earlier posting, which has closed (a repost that a search site also lists).
+    It is found through any other source's posting with the same key. `here` are the ids `source`
+    lists now: while its own earlier posting of the job is among them, the new one is a second
+    opening and no copy (a search site repeats itself, so there it is a copy). When that earlier
+    posting is gone but another source's copy still stands in for it, the new one joins those
+    copies, so that one of them is shown. Links always lead to the original, never to a copy.
     """
-    same_job = select(Job).where(Job.dedupe_key == key, Job.source_id != source_id)
-    earliest = same_job.order_by(Job.first_seen_at, Job.id)
-    return (
-        session.scalars(earliest.where(Job.duplicate_of_id.is_(None))).first()
-        or session.scalars(earliest.where(Job.status != "closed")).first()
-    )
+    match = session.scalars(
+        select(Job)
+        .where(Job.dedupe_key == key, Job.source_id != source.id)
+        .order_by(Job.duplicate_of_id.is_not(None), Job.first_seen_at, Job.id)
+        .limit(1)
+    ).first()
+    if match is None:
+        return None
+    original = session.get(Job, match.duplicate_of_id) if match.duplicate_of_id else match
+    assert original is not None  # rows are never deleted
+    if original.source_id == source.id:
+        ended = original.status == "closed" or original.external_id not in here
+        return original if ended and match.status != "closed" else None
+    if source.kind in SEARCH_KINDS:
+        return original
+    copies = select(Job).where(Job.duplicate_of_id == original.id, Job.source_id == source.id)
+    twins = [copy for copy in session.scalars(copies) if copy.dedupe_key == key]
+    if any(copy.status != "closed" and copy.external_id in here for copy in twins):
+        return None
+    return original
 
 
-def _open_jobs_added_by_hand(session: Session) -> list[Job]:
-    """Return the open jobs the user added by link that are not a copy of another posting."""
-    return list(
-        session.scalars(
-            select(Job)
-            .join(Source, Source.id == Job.source_id)
-            .where(Source.kind == "manual", Job.status != "closed", Job.duplicate_of_id.is_(None))
-            .order_by(Job.id)
+def _added_without_a_place(
+    session: Session, listing: Sequence[NormalizedJob]
+) -> dict[tuple[int, str], Job]:
+    """Return the open jobs added from pasted text, by company and title.
+
+    Pasted text has no location, so its `dedupe_key` never matches the board's posting. Company and
+    title are enough when the listing has one posting with that title; with several, there is no
+    telling which one the user meant, so they are left apart.
+    """
+    titles = Counter(squash(item.title) for item in listing)
+    rows = session.scalars(
+        select(Job)
+        .join(Source, Source.id == Job.source_id)
+        .where(
+            Source.kind == "manual",
+            Job.status != "closed",
+            Job.duplicate_of_id.is_(None),
+            Job.location.is_(None),
         )
+        .order_by(Job.id.desc())  # so the earliest is the one kept
     )
+    return {
+        (job.company_id, squash(job.title)): job for job in rows if titles[squash(job.title)] == 1
+    }
 
 
-def _pop_match(jobs: list[Job], key: str, company_id: int, title: str) -> Job | None:
-    """Take the job that is the same as a new posting out of `jobs`, or return None.
+def _close_added_by_hand(session: Session, gone: Sequence[int]) -> int:
+    """Close the jobs added by link when the company's own posting of them has closed.
 
-    A job added from pasted text has no location, so company and title are enough then.
+    `gone` are the board's postings that just closed. A job whose other posting on the board is
+    still open stays open.
     """
-    for job in jobs:
-        no_place = not job.location and job.company_id == company_id
-        if job.dedupe_key == key or (no_place and squash(job.title) == squash(title)):
-            jobs.remove(job)
-            return job
-    return None
-
-
-def _take_over(session: Session, pairs: list[tuple[Job, Job]]) -> None:
-    """Make each job added by hand a copy of the company's own posting, which can close."""
-    session.flush()  # so the new postings have their ids
-    for by_hand, posting in pairs:
-        by_hand.duplicate_of_id = posting.id
-
-
-def _close_added_by_hand(session: Session, gone: list[int]) -> int:
-    """Close the jobs added by hand whose posting on the company's own board just closed."""
     session.flush()
     originals = select(Job.duplicate_of_id).where(
         Job.id.in_(gone), Job.duplicate_of_id.is_not(None)
+    )
+    copy, board = aliased(Job), aliased(Source)
+    still_listed = (
+        select(copy.id)
+        .join(board, board.id == copy.source_id)
+        .where(
+            copy.duplicate_of_id == Job.id,
+            copy.status != "closed",
+            board.kind.not_in(SEARCH_KINDS),
+        )
+        .exists()
     )
     found = session.scalars(
         select(Job)
@@ -254,7 +281,7 @@ def _close_added_by_hand(session: Session, gone: list[int]) -> int:
         .where(
             Source.kind == "manual",
             Job.status != "closed",
-            or_(Job.duplicate_of_id.in_(gone), Job.id.in_(originals)),
+            or_(Job.duplicate_of_id.in_(gone), Job.id.in_(originals) & ~still_listed),
         )
     ).all()
     for job in found:
@@ -301,6 +328,11 @@ def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
     return found
 
 
+def stopped_sources() -> Select[int]:
+    """Return a query for the ids of sources the user stopped using or rejected."""
+    return select(Source.id).where(Source.status.in_(("disabled", "rejected")))
+
+
 def only_visible_copies[Q](query: Q) -> Q:
     """Limit a query on `Job` to one copy of each job.
 
@@ -310,7 +342,7 @@ def only_visible_copies[Q](query: Q) -> Q:
     A posting from a source the user stopped using counts as closed, because nothing checks it any
     more; it is back when the source is approved again. One in the Tracker stays (CH-261).
     """
-    stopped = select(Source.id).where(Source.status.in_(("disabled", "rejected")))
+    stopped = stopped_sources()
     tracked = select(Application.job_id)
 
     def is_open(posting: Any) -> Any:
