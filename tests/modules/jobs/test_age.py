@@ -121,11 +121,11 @@ def test_the_threshold_boundary_is_strictly_older_than(session: Session) -> None
 def test_the_page_shows_age_as_a_small_footnote_and_says_when_it_is_old(session: Session) -> None:
     seed(session, {"old": 24, "new": 0, "one": 1}, {"old": 90.0, "new": 80.0, "one": 70.0})
     entries = {e.title: e for e in gather_shortlist(session, now=NOW).entries}
-    assert entries["Job old"].footnotes[0] == "Posted 24 days ago, older than 3 weeks"
-    assert entries["Job new"].footnotes[0] == "Posted today"
-    assert entries["Job one"].footnotes[0] == "Posted 1 day ago"
+    assert entries["Job old"].footnotes[0] == "First seen 24 days ago, older than 3 weeks"
+    assert entries["Job new"].footnotes[0] == "First seen today"
+    assert entries["Job one"].footnotes[0] == "First seen 1 day ago"
     html = render_shortlist(ShortlistData([entries["Job old"]], NOW), NOW)
-    assert '<p class="footnote">Posted 24 days ago, older than 3 weeks</p>' in html
+    assert '<p class="footnote">First seen 24 days ago, older than 3 weeks</p>' in html
     assert "badge" not in html
 
 
@@ -133,7 +133,7 @@ def test_the_footnote_names_odd_thresholds_in_days(session: Session, tmp_path: P
     (tmp_path / "settings.json").write_text(Settings(stale_after_days=10).model_dump_json())
     seed(session, {"old": 12}, {"old": 90.0})
     entry = gather_shortlist(session, now=NOW).entries[0]
-    assert entry.footnotes[0] == "Posted 12 days ago, older than 10 days"
+    assert entry.footnotes[0] == "First seen 12 days ago, older than 10 days"
 
 
 def test_the_new_settings_are_validated() -> None:

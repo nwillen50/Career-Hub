@@ -23,6 +23,7 @@
 </section>
 <section aria-labelledby="hist-h"><h2 id="hist-h">History</h2>
 {% if interactions %}
+<div class="table-scroll" role="region" aria-label="Contact history" tabindex="0">
 <table class="tracker">
   <caption class="muted">Newest first.</caption>
   <thead><tr><th scope="col">Date</th><th scope="col">Person</th><th scope="col">How</th><th scope="col">What happened</th><th scope="col">Follow-up</th></tr></thead>
@@ -48,6 +49,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}<p class="card">Nothing logged yet.</p>{% endif %}
 </section>
 {% endblock %}

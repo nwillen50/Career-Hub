@@ -32,11 +32,13 @@
   {% if job.explanation %}
   <p>{{ job.explanation }}</p>
   {% if job.criteria %}
+  <div class="table-scroll" role="region" aria-label="How it scored on each criterion" tabindex="0">
   <table>
     <caption class="muted">How it scored on each criterion</caption>
     <thead><tr><th scope="col">Criterion</th><th scope="col">Score</th><th scope="col">Why</th></tr></thead>
     <tbody>{% for c in job.criteria %}<tr><td>{{ c.get("name", "") }}</td><td>{{ c.get("score", "") }}/10</td><td>{{ c.get("reason", "") }}</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   {% endif %}
   {% else %}<p class="muted">This job has not been scored yet.</p>{% endif %}
 </section>

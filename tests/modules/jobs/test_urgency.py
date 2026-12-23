@@ -88,7 +88,9 @@ def test_a_job_posted_today_says_so_all_evening(session: Session) -> None:
         job.raw_payload = {"publishedAt": "2026-12-22"} if job.external_id == "dated" else {}
     session.commit()
     for entry in gather_shortlist(session, now=NOW).entries:
-        assert entry.footnotes[0] == "Posted today"
+        # Only the source can say when a job was posted; otherwise the card says when it was found.
+        expected = "Posted today" if entry.title == "Job dated" else "First seen today"
+        assert entry.footnotes[0] == expected
 
 
 @pytest.mark.parametrize(

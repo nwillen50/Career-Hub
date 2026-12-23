@@ -12,10 +12,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.cli import _add_job
+from careerhub.cli import _add_job, main
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Job, Source
-from careerhub.core.secrets import new_database_key
+from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, approve_source, propose_source, store_jobs
 from careerhub.modules.jobs.manual import (
@@ -398,3 +398,17 @@ def test_text_that_is_not_a_link_is_refused(text: str) -> None:
 )
 def test_real_links_are_accepted(link: str) -> None:
     assert with_scheme(link).endswith(link)
+
+
+def test_no_answer_to_a_question_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ctrl-D at the question printed a traceback."""
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+
+    def no_terminal(prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_terminal)
+    assert main(["jobs", "close", "1"], InMemoryKeyStore()) == 1
+    assert "nothing was changed" in capsys.readouterr().out

@@ -30,11 +30,13 @@
     <summary>{{ "Why it scored" if entry.scored else "Details" }}</summary>
     {% if entry.scored %}<p>{{ entry.explanation }}</p>{% endif %}
     {% if entry.criteria %}
+    <div class="table-scroll" role="region" aria-label="How it scored on each criterion" tabindex="0">
     <table>
       <caption class="muted">How it scored on each criterion</caption>
       <thead><tr><th scope="col">Criterion</th><th scope="col">Score</th><th scope="col">Why</th></tr></thead>
       <tbody>{% for c in entry.criteria %}<tr><td>{{ c.get("name", "") }}</td><td>{{ c.get("score", "") }}</td><td>{{ c.get("reason", "") }}</td></tr>{% endfor %}</tbody>
     </table>
+    </div>
     {% endif %}
     {% if entry.summary %}
     <h{{ level + 1 }}>What the job is</h{{ level + 1 }}>

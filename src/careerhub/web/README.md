@@ -36,7 +36,7 @@ table folded away), the people you know there, tailoring notes when there are an
 lines at the bottom:
 
 - **Posting age** ("Posted 3 days ago", with "older than 3 weeks" past the `stale_after_days`
-  setting; older postings rank slightly lower, never hidden), ADR-0036.
+  setting; older postings rank slightly lower, never hidden), ADR-0036. "First seen" when the source gives no date.
 - **"via The Muse"** when the posting came from The Muse, which asks for credit.
 - **"Same school"** on a contact who went to your school, and, when you set `linkedin_school_slug`,
   an **alumni search link** (built only; Career Hub never requests LinkedIn), ADR-0039.

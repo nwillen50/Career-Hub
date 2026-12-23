@@ -761,7 +761,7 @@ def create_app(
         elif tracked:
             message = "Reaction undone. The job is still in your Tracker, so it stays off Today."
         else:
-            message = "Reaction undone. The job is back on Today after a reload."
+            message = "Reaction undone. The job can appear on Today again after a reload."
         return reaction_page(request, "note.html", message=message)
 
     def tracker_context(request: Request, **extra: Any) -> dict[str, Any]:

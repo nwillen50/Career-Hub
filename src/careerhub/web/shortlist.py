@@ -27,7 +27,7 @@ from careerhub.core.files import write_private
 from careerhub.core.models import Assessment, Job, RunLog, Source, utcnow
 from careerhub.core.paths import data_dir
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.age import age_days, days_left
+from careerhub.modules.jobs.age import age_days, days_left, posting_date
 from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
@@ -193,7 +193,10 @@ def _footnotes(
     """
     penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
     days = age_days(job, now, adjustments["zone"])
-    age = "Posted today" if days == 0 else f"Posted {days} day{'s' if days != 1 else ''} ago"
+    # Without a date from the source, all we know is when Career Hub first saw the job.
+    known = posting_date(job, adjustments["zone"])[1] == "source"
+    age = "Posted" if known else "First seen"
+    age += " today" if days == 0 else f" {days} day{'s' if days != 1 else ''} ago"
     if days > stale_days:
         weeks = stale_days // 7
         limit = (

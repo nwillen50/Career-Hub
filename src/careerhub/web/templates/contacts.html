@@ -8,6 +8,7 @@
 </form>
 {% if note %}<section class="card error" role="alert"><p>{{ note }}</p></section>{% endif %}
 {% if contacts %}
+<div class="table-scroll" role="region" aria-label="Contacts" tabindex="0">
 <table class="tracker">
   <caption class="muted">{% if total > contacts|length %}The first {{ contacts|length }} of {{ total }} people. Filter to find the others.{% else %}{{ total }} {{ "person" if total == 1 else "people" }}.{% endif %}</caption>
   <thead><tr><th scope="col">Name</th><th scope="col">Company</th><th scope="col">How you know them</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Last contact</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
@@ -42,6 +43,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}
 <p class="card">{% if text %}Nobody matches that.{% else %}No contacts yet. Import your LinkedIn export or an alumni list from the terminal (`hub people import-alumni`).{% endif %}</p>
 {% endif %}

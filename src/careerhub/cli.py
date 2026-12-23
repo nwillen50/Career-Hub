@@ -293,6 +293,9 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
     except (StorageError, SecretsError) as error:
         print(f"Can't open the database ({type(error).__name__}).")
         return 1
+    except EOFError:  # Ctrl-D at a question, or no terminal to answer from
+        print("\nNo answer, so nothing was changed.")
+        return 1
     print(USAGE)
     return 2
 

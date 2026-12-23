@@ -58,11 +58,13 @@
 <section aria-labelledby="rubric-h"><h2 id="rubric-h">How jobs are scored</h2>
   <p class="muted">From <code>profile/rubric.yaml</code>{% if profile.rubric_version %} (version {{ profile.rubric_version }}){% endif %}. A bigger weight counts for more.</p>
   {% if profile.rubric %}
+  <div class="table-scroll" role="region" aria-label="Scoring criteria" tabindex="0">
   <table>
     <caption class="muted">Scoring criteria</caption>
     <thead><tr><th scope="col">Criterion</th><th scope="col">Weight</th><th scope="col">What a good match looks like</th></tr></thead>
     <tbody>{% for name, weight, description in profile.rubric %}<tr><td>{{ name }}</td><td>{{ weight }}</td><td>{{ description }}</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   {% else %}<p class="card muted">There is no <code>rubric.yaml</code> yet.</p>{% endif %}
 </section>
 

@@ -79,7 +79,7 @@ def test_every_part_of_a_scored_job_is_shown(session: Session) -> None:
     assert "Ada Sample, Engineer" in html and "mentor" in html
     assert "Your vision project" in html and "No ROS" in html
     assert "Application deadline" in html and "Jan 15" in html
-    assert "Posted today" in html and "Your reaction: <strong>interested</strong>" in html
+    assert "First seen today" in html and "Your reaction: <strong>interested</strong>" in html
     assert 'href="https://example.com/1"' in html and "Open the posting" in html
     assert '<button type="submit" name="reaction" value="applied">Applied</button>' in html
 
