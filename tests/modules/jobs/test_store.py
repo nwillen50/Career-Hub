@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from careerhub.core.companies import merge_companies
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Job, Source
 from careerhub.core.secrets import new_database_key
@@ -190,3 +191,31 @@ def test_openings_listed_together_and_retitled_postings_are_not_mistaken_for_rep
         jobs = {job.external_id: job for job in session.scalars(select(Job))}
         found = first_listed(session, list(jobs.values()))
         assert found == {jobs["4"].id: nights[0]}
+
+
+def test_a_merged_company_still_matches_after_the_next_listing(session: Session) -> None:
+    """The nightly run put the source's own company name back into the key a merge had changed."""
+    first, second = make_source(session), make_source(session, "https://example.com/b")
+    store_jobs(session, first, [posting(company="Acme Robotics")], T0)
+    acme = Company(name="Acme", name_key="acme")
+    session.add(acme)
+    session.commit()
+    merge_companies(session, acme, session.query(Company).filter_by(name="Acme Robotics").one())
+    session.commit()
+    store_jobs(session, first, [posting(company="Acme Robotics")], T0 + timedelta(days=1))
+    assert store_jobs(session, second, [posting()], T0 + timedelta(days=1)).duplicates == 1
+
+
+@pytest.mark.parametrize("retitled", ["the copy", "the original"])
+def test_a_retitled_posting_is_no_longer_a_copy(session: Session, retitled: str) -> None:
+    """It stayed hidden behind a job it no longer matched."""
+    first, second = make_source(session), make_source(session, "https://example.com/b")
+    store_jobs(session, first, [posting()], T0)
+    store_jobs(session, second, [posting()], T0)
+    changed, other = (second, first) if retitled == "the copy" else (first, second)
+    store_jobs(session, changed, [posting(title="Chemist")], T0 + timedelta(days=1))
+    assert [job.duplicate_of_id for job in session.scalars(select(Job))] == [None, None]
+    # The other source follows, so the two are one job again, and only one of them is a copy.
+    store_jobs(session, other, [posting(title="Chemist")], T0 + timedelta(days=2))
+    links = [job.duplicate_of_id for job in session.scalars(select(Job))]
+    assert sum(link is None for link in links) == 1

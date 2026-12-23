@@ -22,7 +22,8 @@ Step 4 is done when one company's postings are in the database and a rerun adds 
    must only pass a *complete* listing, or open jobs would be closed by mistake.
 4. **Cross-source duplicates** share a `dedupe_key`: SHA-256 of the company, title, and location
    with case, spacing, and punctuation removed. The later posting points to the earliest with
-   `duplicate_of_id`; ranking will show originals only.
+   `duplicate_of_id`; ranking will show originals only. The company is Career Hub's name for it, so a
+   merge holds. When a listing changes a posting's title or place, its links are worked out again (CH-244).
 5. `stale` is defined in the schema but set by a later ticket (reposted or open unusually long).
 6. The shared `company_key` helper moved to `careerhub.core.names`.
 

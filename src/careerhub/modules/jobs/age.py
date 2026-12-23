@@ -60,9 +60,12 @@ def stated_date(payload: object, zone: tzinfo = UTC) -> date | None:
     A record with a time counts as the day it was in `zone`.
     """
     record = payload if isinstance(payload, dict) else {}
+    now = datetime.now(UTC)
+    # East of UTC the user's day is already tomorrow's; west of it, a plain date may be.
+    latest = max(now.date(), now.astimezone(zone).date())
     for key in DATE_FIELDS:
         found = _parse(record.get(key), zone)
-        if found is not None and found <= datetime.now(UTC).date():
+        if found is not None and found <= latest:
             return found
     return None
 
