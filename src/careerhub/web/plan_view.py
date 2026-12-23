@@ -84,6 +84,8 @@ class PlanView:
 
 def _hours(minutes: int) -> str:
     hours, rest = divmod(minutes, 60)
+    if not hours:
+        return f"{rest}m"
     return f"{hours}h {rest:02d}m" if rest else f"{hours}h"
 
 
