@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import threading
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -19,6 +20,8 @@ from careerhub.core.models import Job
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.demo import offline_client
+from careerhub.modules.jobs.manual import ManualJobError
+from careerhub.web import add_job
 from careerhub.web.app import create_app
 
 PORT = 8765
@@ -116,6 +119,29 @@ def test_the_page_is_linked_accessible_and_protected(session: Session) -> None:
     assert check_page(web.client.get("/add-job").text) == []
     refused = web.client.post("/add-job", headers=HEADERS, content="csrf=wrong&url=x")
     assert refused.status_code == 403
+
+
+def test_a_slow_job_board_does_not_block_other_pages(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    web = Web(session)
+    threads: list[int] = []
+
+    def slow(*_: object) -> int:
+        threads.append(threading.get_ident())
+        raise ManualJobError("nothing found")
+
+    loops: list[int] = []
+    real = add_job.AddJobForm.read
+
+    def read(body: bytes) -> add_job.AddJobForm:
+        loops.append(threading.get_ident())  # the form is read on the server's event loop
+        return real(body)
+
+    monkeypatch.setattr(add_job, "add_from_form", slow)
+    monkeypatch.setattr(add_job.AddJobForm, "read", read)
+    assert "nothing found" in web.add(url="https://e.example").text
+    assert threads and loops and threads[0] != loops[0]
 
 
 def test_the_demo_never_uses_the_network() -> None:
