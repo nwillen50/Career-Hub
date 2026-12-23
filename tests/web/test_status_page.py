@@ -13,7 +13,14 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import get_or_create_company, suggest_merges
 from careerhub.core.migrate import migrate
 from careerhub.core.models import LLMUsage, Source, utcnow
-from careerhub.core.runlog import MAX_LINE, MAX_LINES, finish_run, save_messages, start_run
+from careerhub.core.runlog import (
+    MAX_LINE,
+    MAX_LINES,
+    close_interrupted_runs,
+    finish_run,
+    save_messages,
+    start_run,
+)
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.settings import Settings, save_settings
 from careerhub.core.storage import open_engine, session_factory
@@ -172,11 +179,22 @@ def test_the_last_runs_problems_and_notes_show_even_when_it_succeeded(session: S
     assert check_page(html) == []
 
 
-@pytest.mark.parametrize("saved", [True, False])  # False: a run from before these were kept
-def test_a_clean_run_says_no_problems(session: Session, saved: bool) -> None:
+def test_a_failed_run_never_says_no_problems(session: Session) -> None:
+    start_run(session, "nightly")
+    close_interrupted_runs(session, "nightly")  # cut off, so nothing could be saved with it
+    html = web(session).get("/status").text
+    assert "run failed: interrupted" in html and "No problems." not in html
+
+
+def test_a_run_from_before_problems_were_kept_says_so(session: Session) -> None:
+    finish_run(session, start_run(session, "nightly"))
+    html = web(session).get("/status").text
+    assert "Not recorded" in html and "No problems." not in html
+
+
+def test_a_clean_run_says_no_problems(session: Session) -> None:
     run = start_run(session, "refresh")
-    if saved:
-        save_messages(session, run, [], [])
+    save_messages(session, run, [], [])
     finish_run(session, run)
     html = web(session).get("/status").text
     assert "No problems." in html and "Refresh run," in html and "Also worth knowing" not in html
