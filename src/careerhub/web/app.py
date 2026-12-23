@@ -23,10 +23,11 @@ from __future__ import annotations
 import hmac
 import secrets
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import datetime
 from importlib import resources
 from typing import Annotated, Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -879,21 +880,26 @@ def create_app(
         )
 
     def contacts_page(
-        request: Request, session: Session, text: str = "", note: str | None = None
-    ) -> Response:
+        request: Request, session: Session, text: str = "", note: str | None = None,
+        person_id: int | None = None, typed: dict[str, Any] | None = None,
+    ) -> Response:  # fmt: skip
+        contacts = gather_contacts(session, text)
+        if typed:  # a refused edit: show what was typed, not what is saved
+            contacts = [replace(c, **typed) if c.id == person_id else c for c in contacts]
         return people_page(
             request, "/contacts", "contacts.html", session,
-            contacts=gather_contacts(session, text), total=count_contacts(session, text), text=text,
+            contacts=contacts, total=count_contacts(session, text), text=text,
             note=note,
         )  # fmt: skip
 
     def interactions_page(
-        request: Request, session: Session, person_id: int | None = None, note: str | None = None
-    ) -> Response:
+        request: Request, session: Session, person_id: int | None = None, note: str | None = None,
+        typed: dict[str, str] | None = None,
+    ) -> Response:  # fmt: skip
         return people_page(
             request, "/interactions", "interactions.html", session,
             interactions=gather_interactions(session, utcnow()), people=people_choices(session),
-            channels=CHANNELS, person_id=person_id, note=note,
+            channels=CHANNELS, person_id=person_id, note=note, typed=typed or {},
         )  # fmt: skip
 
     @app.get("/contacts", response_class=HTMLResponse)
@@ -909,6 +915,9 @@ def create_app(
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
+        text = form.get("q", [""])[0][:100]
+        fields = {"how_known": "own_words", "email": "email", "phone": "phone"}
+        typed: dict[str, Any] = {fields[key]: form[key][0] for key in fields if key in form}
         with open_session() as session:
             try:
                 if (
@@ -923,11 +932,12 @@ def create_app(
                 set_own_words(session, person_id, form.get("how_known", [""])[0], commit=False)
                 session.commit()
             except UnknownPerson:
-                return contacts_page(request, session, note="That person is gone.")
+                return contacts_page(request, session, text, "That person is gone.")
             except InteractionError as problem:
                 session.rollback()
-                return contacts_page(request, session, note=str(problem))
-        return RedirectResponse("/contacts", status_code=303)
+                return contacts_page(request, session, text, str(problem), person_id, typed)
+        query = f"?{urlencode({'q': text})}" if text else ""
+        return RedirectResponse(f"/contacts{query}", status_code=303)
 
     @app.get("/interactions", response_class=HTMLResponse)
     def interactions_tab(request: Request, person: int | None = None) -> Response:
@@ -944,6 +954,7 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         raw = form.get("person", [""])[0]
         person_id = int(raw) if raw.isdigit() and 0 < int(raw) < 2**63 else None
+        typed = {key: form.get(key, [""])[0] for key in ("channel", "summary", "follow_up")}
         with open_session() as session:
             try:
                 if person_id is None:
@@ -954,14 +965,18 @@ def create_app(
                     form.get("summary", [""])[0], follow_up_due=due,
                 )  # fmt: skip
             except UnknownPerson:
-                return interactions_page(request, session, note="That person is gone.")
+                return interactions_page(request, session, note="That person is gone.", typed=typed)
             except InteractionError as problem:
                 session.rollback()
-                return interactions_page(request, session, person_id, str(problem))
+                return interactions_page(request, session, person_id, str(problem), typed)
             except ValueError:  # a date that is not YYYY-MM-DD
                 session.rollback()
                 return interactions_page(
-                    request, session, person_id, "That date was not understood. Use YYYY-MM-DD."
+                    request,
+                    session,
+                    person_id,
+                    "That date was not understood. Use YYYY-MM-DD.",
+                    typed,
                 )
         return RedirectResponse("/interactions", status_code=303)
 
@@ -979,8 +994,9 @@ def create_app(
         return RedirectResponse("/interactions", status_code=303)
 
     def conversation_page(
-        request: Request, session: Session, job_id: int | None, note: str | None = None
-    ) -> Response:
+        request: Request, session: Session, job_id: int | None, note: str | None = None,
+        question: str = "",
+    ) -> Response:  # fmt: skip
         job = session.get(Job, job_id) if job_id is not None else None
         return templates.TemplateResponse(
             request,
@@ -995,6 +1011,7 @@ def create_app(
                 "job": job,
                 "job_id": job.id if job is not None else None,
                 "note": note,
+                "question": question,  # one that could not be answered stays in the box
                 "ready": open_router is not None,
                 "proposals": pending_proposals(session),
                 "declined": declined_proposals(session),
@@ -1022,7 +1039,9 @@ def create_app(
         job_id = int(raw_job) if raw_job.isdigit() and int(raw_job) < 2**63 else None
         with open_session() as session:
             if open_router is None:
-                return conversation_page(request, session, job_id, "No model is set up yet.")
+                return conversation_page(
+                    request, session, job_id, "No model is set up yet.", question
+                )
             try:
                 router, routes = open_router()
             except NoRoute:
@@ -1031,6 +1050,7 @@ def create_app(
                     session,
                     job_id,
                     "No model is set up for questions yet. Run `hub models add` in the terminal.",
+                    question,
                 )
             doc = load_profile_doc()
             name, aliases = (doc.name, doc.aliases) if doc else ("", [])
@@ -1040,7 +1060,7 @@ def create_app(
                 return RedirectResponse(
                     "/conversation" + (f"?job={job_id}" if job_id else ""), status_code=303
                 )
-            return conversation_page(request, session, job_id, answer.text)
+            return conversation_page(request, session, job_id, answer.text, question)
 
     def effect_page(
         request: Request, session: Session, proposal_id: int, report: EffectReport | None = None,

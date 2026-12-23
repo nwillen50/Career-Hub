@@ -303,3 +303,24 @@ def test_with_many_contacts_the_chosen_one_is_selected_and_the_count_is_true(
     total = session.query(Person).count()
     assert f"The first {MAX_CONTACTS} of {total} people. Filter" in c.get("/contacts").text
     assert "1 person." in c.get("/contacts?q=zoe").text
+
+
+def test_a_refused_edit_keeps_what_was_typed_and_the_filter(session: Session, ada: Person) -> None:
+    """One wrong email used to empty the row and show everyone again."""
+    c = web(session)
+    body = "q=acme&how_known=met+at+a+fair&phone=555-0100&email="
+    html = post(c, f"/people/{ada.id}", body + "not+an+email").text
+    assert "does not look like an email" in html and check_page(html) == []
+    for kept in ("met at a fair", "555-0100", "not an email", "acme"):
+        assert f'value="{kept}"' in html
+    session.expire_all()
+    assert ada.how_known == "former manager; alumni: Tufts Jumbos" and ada.phone is None
+    saved = post(c, f"/people/{ada.id}", body + "ada%40example.com")
+    assert saved.headers["location"] == "/contacts?q=acme"
+
+
+def test_a_refused_log_entry_keeps_what_was_typed(session: Session, ada: Person) -> None:
+    body = f"person={ada.id}&channel=linkedin&summary=Long+talk+%3Cb%3E&follow_up=soon"
+    html = post(web(session), "/interactions", body).text
+    assert "not understood" in html and 'value="Long talk &lt;b&gt;"' in html
+    assert '<option value="linkedin" selected>' in html

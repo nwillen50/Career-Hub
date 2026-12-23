@@ -17,7 +17,7 @@
     <td>{{ c.name }}{% if c.title %}<br><span class="muted">{{ c.title }}</span>{% endif %}</td>
     <td>{{ c.company or "—" }}</td>
     <td>
-      <form id="how-{{ c.id }}" method="post" action="/people/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+      <form id="how-{{ c.id }}" method="post" action="/people/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">{% if text %}<input type="hidden" name="q" value="{{ text }}">{% endif %}</form>
       <input type="text" name="how_known" value="{{ c.own_words }}" maxlength="400" form="how-{{ c.id }}" aria-label="How you know {{ c.name }}">
       {% if c.imported_tags %}<br><span class="muted">{{ c.imported_tags }}</span>{% endif %}
     </td>
