@@ -77,7 +77,7 @@ def test_every_response_has_the_security_headers() -> None:
         headers = c.get(path).headers
         assert headers["content-security-policy"] == CSP
         assert headers["x-content-type-options"] == "nosniff"
-        assert headers["x-frame-options"] == "DENY" and headers["referrer-policy"] == "no-referrer"
+        assert headers["x-frame-options"] == "DENY" and headers["referrer-policy"] == "same-origin"
     assert "unsafe" not in CSP and "http" not in CSP
 
 

@@ -220,3 +220,22 @@ def test_a_huge_job_id_is_refused_not_a_server_error(session: Session) -> None:
     assert post(c, f"/jobs/{huge}/react", "reaction=interested").status_code == 422
     assert post(c, f"/jobs/{huge}/undo", "").status_code == 422
     assert post(c, "/jobs/0/react", "reaction=interested").status_code == 422
+
+
+def test_a_plain_form_is_accepted_with_the_origin_a_browser_really_sends(session: Session) -> None:
+    """Bug CH-248: every plain form was refused in Chrome, and no test could see it.
+
+    A browser fills in `Origin` for a form by the page's Referrer-Policy: under "no-referrer" it
+    sends "null", which the Origin check refuses. The other tests set the header themselves.
+    """
+    add_job(session, 1, 80)
+    client = web(session)
+    policy = client.get("/today").headers["referrer-policy"]
+    origin = "null" if policy == "no-referrer" else ORIGIN["origin"]
+    body = f"csrf={csrf(client)}&reaction=interested"
+    sent = client.post("/jobs/1/react", headers={**FORM, "origin": origin}, content=body)
+    assert sent.status_code == 303
+    # Another site's form still can't get in, whatever its policy.
+    for other in ("null", "https://evil.example"):
+        refused = client.post("/jobs/1/react", headers={**FORM, "origin": other}, content=body)
+        assert refused.status_code == 403

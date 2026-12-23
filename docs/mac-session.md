@@ -175,6 +175,11 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After `uv run hub nightly`, look in the summary for "could not be read and were skipped". A few are
   normal; if one company skips most of its postings, its format has changed, so file a bug.
 
+## Buttons that send a plain form (CH-248)
+
+- [ ] In Safari (and Chrome, if you use it), press **Follow** on a job, **Keep this plan** on Plan, and
+  **Approve** on System status. Success: each one works. Before CH-248, Chrome showed "Request refused".
+
 ## Keyboard shortcuts (CH-239)
 
 - [ ] On Today, press `j` twice, then `i`. Success: the second card is marked Interested and stays in

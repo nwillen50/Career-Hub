@@ -57,6 +57,9 @@ knows about the demo: it reads the demo folder the same way it reads the real on
 
 Job cards on Today and Browse have a "Follow <company>" button (CH-198): it posts to `/jobs/<id>/track`, the same as the Job detail button, and makes network calls only when pressed.
 
+The app sends `Referrer-Policy: same-origin`. With `no-referrer`, browsers send `Origin: null` with a plain
+form and the Origin check refuses it (CH-248). Other sites still get no referrer.
+
 Job cards have keyboard shortcuts (CH-239): bundled `static/shortcuts.js`. `j` and `k` move, `i`, `x` and `a`
 react to the card in focus. They are off while typing, and a button on the page turns them off (kept in
 the browser). The page tests check the markup; the script itself was checked in Chromium by hand.
