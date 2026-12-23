@@ -109,7 +109,8 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     settings = load_settings()
     zone = ZoneInfo(settings.timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
-    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session))
+    settled = settled_job_ids(session)
+    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
     shown = [entry.job_id or 0 for entry in shortlist.entries]
     picks = current_picks(session, local.date(), settings.exploration_picks, shown)
     entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
@@ -117,7 +118,7 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
         now,
         shortlist,
         *_follow_ups(session, now, zone),
-        _deadlines(session, local.date()),
+        _deadlines(session, local.date(), settled),
         local_now=local,
         explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
@@ -179,13 +180,12 @@ def _follow_ups(session: Session, now: datetime, zone: ZoneInfo) -> tuple[list[F
     return shown, max(0, len(items) - MAX_FOLLOW_UPS)
 
 
-def _deadlines(session: Session, today: date) -> list[Deadline]:
+def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadline]:
     """Return deadlines in the next seven days (today included) among all ranked jobs.
 
     Not only the five shown cards: a job already reacted to, or ranked lower, still has a deadline
     worth seeing, unless the user applied or turned it down.
     """
-    settled = settled_job_ids(session)
     last = today + timedelta(days=6)
     found = []
     for job, _assessment in ranked_jobs(session, MAX_DEADLINE_SCAN):

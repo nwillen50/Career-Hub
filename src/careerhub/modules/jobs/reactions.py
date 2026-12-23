@@ -99,14 +99,16 @@ def reacted_job_ids(session: Session) -> set[int]:
     return set(session.scalars(select(Feedback.job_id).distinct()))
 
 
-def handled_job_ids(session: Session) -> set[int]:
+def handled_job_ids(session: Session, settled: set[int] | None = None) -> set[int]:
     """Return jobs the user has reacted to or tracks: they are not news, so Today leaves them out.
 
     A job can be tracked without a reaction, from the Tracker (CH-235). Other postings of the job
     count too (CH-260), except a repost of one the user is still interested in: that is good news.
+    A page that has `settled_job_ids` already can pass them, so they aren't worked out twice.
     """
     handled = reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
-    return with_other_postings(session, handled) | settled_job_ids(session)
+    settled = settled_job_ids(session) if settled is None else settled
+    return with_other_postings(session, handled - settled) | settled
 
 
 def applied_job_ids(session: Session) -> set[int]:
@@ -114,6 +116,11 @@ def applied_job_ids(session: Session) -> set[int]:
 
     Other sources' postings of the job count too.
     """
+    return with_other_postings(session, _applied(session))
+
+
+def _applied(session: Session) -> set[int]:
+    """Return the postings the user applied for, each only under its own id."""
     tracked = {
         row.job_id: row.status not in TO_APPLY_STATUSES
         # Withdrawn before ever applying is not an application.
@@ -125,8 +132,7 @@ def applied_job_ids(session: Session) -> set[int]:
         select(Feedback.job_id).where(Feedback.id.in_(newest), Feedback.reaction == "applied")
     )
     applied = {job_id for job_id, is_applied in tracked.items() if is_applied}
-    applied |= {job_id for job_id in reacted if job_id not in tracked}
-    return with_other_postings(session, applied)
+    return applied | {job_id for job_id in reacted if job_id not in tracked}
 
 
 def settled_job_ids(session: Session) -> set[int]:
@@ -141,7 +147,7 @@ def settled_job_ids(session: Session) -> set[int]:
         Feedback.id.in_(newest), Feedback.reaction == "not_interested"
     )
     over = select(Application.job_id).where(Application.status.not_in(TO_APPLY_STATUSES))
-    settled = applied_job_ids(session) | set(session.scalars(over)) | set(session.scalars(declined))
+    settled = _applied(session) | set(session.scalars(over)) | set(session.scalars(declined))
     return with_other_postings(session, settled, reposts=True)
 
 
