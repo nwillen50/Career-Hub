@@ -139,6 +139,9 @@ def store_jobs(
     # Only a company's own board can speak for a job the user added by link (ADR-0034).
     own_board = close_missing and source.kind not in SEARCH_KINDS
     here = {item.external_id for item in jobs} | set(still_listed)
+    if not close_missing or (own_board and partial):
+        # A cut-off listing: what is missing from it has not ended.
+        here |= {i for i, job in existing.items() if job.status != "closed"}
     by_role = _added_without_a_place(session, jobs) if own_board else {}
     for item in jobs:
         if item.external_id in listed:
@@ -205,27 +208,32 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
     opening and no copy (a search site repeats itself, so there it is a copy). When that earlier
     posting is gone but another source's copy still stands in for it, the new one joins those
     copies, so that one of them is shown. Links always lead to the original, never to a copy.
+
+    Each listed posting of `source` takes a different original, so two openings on a board pair up
+    with two on a search site.
     """
-    match = session.scalars(
+    matches = session.scalars(
         select(Job)
         .where(Job.dedupe_key == key, Job.source_id != source.id)
         .order_by(Job.duplicate_of_id.is_not(None), Job.first_seen_at, Job.id)
-        .limit(1)
-    ).first()
-    if match is None:
-        return None
-    original = session.get(Job, match.duplicate_of_id) if match.duplicate_of_id else match
-    assert original is not None  # rows are never deleted
-    if original.source_id == source.id:
-        ended = original.status == "closed" or original.external_id not in here
-        return original if ended and match.status != "closed" else None
-    if source.kind in SEARCH_KINDS:
+    ).all()
+    for match in matches:
+        original = session.get(Job, match.duplicate_of_id) if match.duplicate_of_id else match
+        assert original is not None  # rows are never deleted
+        if source.kind in SEARCH_KINDS and original.source_id != source.id:
+            return original
+        copies = select(Job).where(Job.duplicate_of_id == original.id, Job.source_id == source.id)
+        if any(
+            copy.dedupe_key == key and copy.status != "closed" and copy.external_id in here
+            for copy in session.scalars(copies)
+        ):
+            continue
+        if original.source_id == source.id:
+            ended = original.status == "closed" or original.external_id not in here
+            if not (ended and match.status != "closed"):
+                continue
         return original
-    copies = select(Job).where(Job.duplicate_of_id == original.id, Job.source_id == source.id)
-    twins = [copy for copy in session.scalars(copies) if copy.dedupe_key == key]
-    if any(copy.status != "closed" and copy.external_id in here for copy in twins):
-        return None
-    return original
+    return None
 
 
 def _added_without_a_place(
@@ -344,6 +352,7 @@ def only_visible_copies[Q](query: Q) -> Q:
     """
     stopped = stopped_sources()
     tracked = select(Application.job_id)
+    searches = select(Source.id).where(Source.kind.in_(SEARCH_KINDS))
 
     def is_open(posting: Any) -> Any:
         return and_(
@@ -367,6 +376,12 @@ def only_visible_copies[Q](query: Q) -> Q:
         or_(
             Job.duplicate_of_id.is_(None),
             and_(~is_open(original), ~older_open_copy),  # one copy stands in
+            # Both listed by the company's own board: the first one came back, so two openings.
+            and_(
+                is_open(original),
+                original.source_id == Job.source_id,
+                Job.source_id.not_in(searches),
+            ),
         ),
         or_(Job.source_id.not_in(stopped), Job.id.in_(tracked)),
     )

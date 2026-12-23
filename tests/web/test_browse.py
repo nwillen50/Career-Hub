@@ -60,7 +60,10 @@ def test_closed_filtered_out_and_duplicate_jobs_are_left_out(session: Session) -
         add_job(session, 4, 50),
     )
     closed.status = "closed"
-    dupe.duplicate_of_id = keep.id
+    other = Source(kind="lever", name="Other", url="other", status="approved")
+    session.add(other)
+    session.flush()
+    dupe.source_id, dupe.duplicate_of_id = other.id, keep.id  # a copy is another source's posting
     session.query(Assessment).filter_by(job_id=filtered.id).update({"filter_passed": False})
     session.commit()
     assert titles(session) == ["Role 1"]

@@ -37,16 +37,19 @@ class Boards:
         self.nights = 0
 
     def night(
-        self, board: list[tuple[str, str]], search: list[tuple[str, str]] | None = None
+        self,
+        board: list[tuple[str, str]],
+        search: list[tuple[str, str]] | None = None,
+        cut_off: bool = False,
     ) -> None:
-        """Store one night's listings and score what is new."""
+        """Store one night's listings and score what is new (`cut_off`: an incomplete board)."""
         now = NIGHT + timedelta(days=self.nights)
         self.nights += 1
         for source, rows in ((self.board, board), (self.search, search or [])):
             jobs = [
                 NormalizedJob("Acme", i, title, f"https://e.x/{i}", "Boston") for i, title in rows
             ]
-            store_jobs(self.session, source, jobs, now, partial=source is self.search)
+            store_jobs(self.session, source, jobs, now, partial=cut_off or source is self.search)
         scored = set(self.session.scalars(select(Assessment.job_id)))
         for job in self.session.scalars(select(Job)):
             job.structured_fields = {"fields": {"deadline": "2026-12-05"}}
