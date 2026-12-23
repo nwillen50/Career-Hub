@@ -297,6 +297,8 @@ def test_a_job_where_you_can_already_work_has_no_visa_flag(
     preferences.write_text("work_rights: [US]\n")
     add_job(session, 1, 90)
     assert "Visa:" not in web(session).get(path).text
+
+
 @pytest.mark.parametrize("hour, shown", [(18, True), (20, True), (23, True), (30, False)])
 def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bool) -> None:
     """At 8 p.m. in New York it is already tomorrow in UTC, but still today for the user."""
