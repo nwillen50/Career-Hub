@@ -108,6 +108,7 @@ from careerhub.profile.changes import check, force_rescore
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide, facts_text, pending
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
+from careerhub.profile.linkedin import connections_path, import_connections
 from careerhub.profile.models import PlanSettings, Preferences, ProfileDoc
 from careerhub.profile.profile import Profile, format_profile, load_profile
 from careerhub.profile.readiness import current_readiness, missing_items, set_scoring
@@ -131,6 +132,8 @@ USAGE = """Usage:
   hub people import-alumni <file> [--group G] [--sheet S] [--map field=Header] [--preview]
                                              (CSV, TSV or Excel; also `hub alumni import`; the
                                              --map/--sheet/--group are remembered per file name)
+  hub people import-linkedin [file]          (your LinkedIn connections: Connections.csv from the
+                                             export, in inputs/linkedin; safe to run again)
   hub alumni mappings | forget <file>        (the remembered column mappings)
   hub schedule install                       (write the nightly launchd job; prints how to start it)
   hub refresh                                (light midday run: new jobs and filters only, no paid
@@ -215,6 +218,10 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
             )
         if args[:2] in (["people", "import-alumni"], ["alumni", "import"]) and len(args) >= 3:
             return _with_session(store, lambda s: _people_import(s, Path(args[2]), args[3:]))
+        if args[:2] == ["people", "import-linkedin"] and len(args) <= 3:
+            return _with_session(
+                store, lambda s: _import_linkedin(s, Path(args[2]) if args[2:] else None)
+            )
         if args == ["alumni", "mappings"]:
             return _alumni_mappings()
         if args[:2] == ["alumni", "forget"] and len(args) == 3:
@@ -406,6 +413,21 @@ def _people_tag(session: Session, person_id: int, how_known: str, school: str | 
         return 1
     shown = f" (school: {', '.join(person.schools)})" if school and person.schools else ""
     print(f"{person.full_name}: {person.how_known or '(cleared)'}{shown}")
+    return 0
+
+
+def _import_linkedin(session: Session, path: Path | None = None) -> int:
+    """Import the user's LinkedIn connections export (CH-231); it is only read, never fetched."""
+    path = path or connections_path()
+    report = import_connections(session, path, _aliases())
+    if not report.found:
+        print(f"No file at {path}. Download your data from LinkedIn (Settings, Data privacy, Get a")
+        print("copy of your data, Connections), unzip it, and put Connections.csv there.")
+        return 1
+    print(
+        f"LinkedIn connections: added {report.created}, updated {report.updated}, "
+        f"unchanged {report.unchanged}, skipped {report.skipped} with no name."
+    )
     return 0
 
 

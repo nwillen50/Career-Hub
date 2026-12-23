@@ -56,8 +56,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Put your real `profile.md`, `preferences.yaml`, and resume in the CareerHub data folder
   (not the repo). `uv run hub profile ready`, then `uv run hub profile facts` and accept or reject
   facts.
-- [ ] Import `Connections.csv` and an alumni list (`hub people import-alumni <file> --preview`
-  first).
+- [ ] Put LinkedIn's `Connections.csv` in `inputs/linkedin/` and run
+  `uv run hub people import-linkedin` (CH-231). Success: it says how many people it added, they
+  appear on the Contacts tab, and a second run adds none.
+- [ ] Import an alumni list (`hub people import-alumni <file> --preview` first).
 - [ ] Approve one source (`hub sources list`, `hub sources approve <id>`), then
   `uv run hub ingest greenhouse --company <board>`.
 - [ ] `uv run hub nightly`, then open the shortlist page. Check explanations, warm paths, and the

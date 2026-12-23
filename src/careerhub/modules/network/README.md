@@ -13,7 +13,8 @@ Who the user knows, and where (build step 7, epic CH-28).
 | `schools_table` | School names, aliases, and related schools (`schools.yaml`) | CH-179 | Built |
 | `interactions` | Logs contacts and follow-ups; edits how you know someone | CH-169 | Built |
 
-LinkedIn connections are imported by `careerhub.profile.linkedin` (CH-56). Alumni come only from a
+LinkedIn connections are imported by `hub people import-linkedin` (`careerhub.profile.linkedin`,
+CH-56, CH-231). Alumni come only from a
 list you provide; nothing is scraped.
 
 ## Commands

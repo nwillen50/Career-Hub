@@ -13,14 +13,14 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import RunLog, Source
+from careerhub.core.models import Person, RunLog, Source
 from careerhub.core.secrets import KeyStore
 from careerhub.llm.catalog import ollama_is_running
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.profile.facts import counts
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
-from careerhub.profile.linkedin import connections_path
+from careerhub.profile.linkedin import ORIGIN, connections_path
 from careerhub.web.status_view import gather_status
 
 #: Steps 1 to this number must be done before the page stops opening first.
@@ -106,8 +106,15 @@ def gather_setup(
         f"{label} {'found' if found else 'not found'}"
         for label, found in (("resume", resume), ("transcript", transcript), ("LinkedIn", linkedin))
     )
+    imported = session.scalars(select(Person.id).where(Person.origin == ORIGIN).limit(1)).first()
+    to_import = (
+        " Your LinkedIn connections are not imported yet: run hub people import-linkedin."
+        if linkedin and imported is None
+        else ""
+    )
     steps.append(
-        SetupStep(3, "Input files", resume is not None, f"{seen}. The resume is required.",
+        SetupStep(3, "Input files", resume is not None,
+                  f"{seen}. The resume is required.{to_import}",
                   "Put your files in `inputs/resume`, `inputs/transcript`, `inputs/linkedin` "
                   "in the data folder.")
     )  # fmt: skip

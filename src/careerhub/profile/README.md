@@ -56,10 +56,10 @@ See [ADR-0008](../../../docs/decisions/0008-profile-files.md).
 
 ## LinkedIn import
 
-`import_connections(session)` reads `inputs/linkedin/Connections.csv` (an unzipped LinkedIn data
+`hub people import-linkedin [file]` (`import_connections(session)`) reads `inputs/linkedin/Connections.csv` (an unzipped LinkedIn data
 export; the notes lines before the header row are skipped). People are matched by profile URL, or
 by name and company, so re-importing adds no duplicates. It refreshes only title, company, and
-email; your notes and "how I know them" are never touched, and nobody is deleted. A missing file
+email (a blank email never replaces one you typed); your notes and "how I know them" are never touched, and nobody is deleted. A missing file
 returns `ImportReport(found=False)`. No scraping: the export is the supported path (PRD).
 
 ## `hub profile show`

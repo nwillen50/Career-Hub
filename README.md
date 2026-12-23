@@ -62,6 +62,7 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub shortlist build` | Write the shortlist page to your data folder |
 | `hub paths <company>` | Who you know at a company, strongest first, with reasons |
 | `hub people find`, `tag`, `import-alumni` (also `hub alumni import`) | Find people, record how you know them, import an alumni list in any common layout |
+| `hub people import-linkedin [file]` | Import your LinkedIn connections from the export you downloaded (`inputs/linkedin/Connections.csv`); safe to run again |
 | `hub alumni mappings`, `forget <file>` | The column mappings remembered per alumni file name |
 | `hub plan` | Suggested blocks for the next 7 days from your free time and time budget |
 | `hub schedule install` | Write the nightly launchd job (and the midday one if `midday_refresh_on`) and print the commands that start them |

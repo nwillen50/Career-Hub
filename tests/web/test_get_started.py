@@ -167,3 +167,21 @@ def test_the_demo_opens_on_today_not_the_setup_page(session: Session) -> None:
     c = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
     assert c.get(f"/?t={TOKEN}").headers["location"] == "/today"
     assert c.get("/").headers["location"] == "/today"
+
+
+def test_connections_waiting_to_be_imported_are_named_until_they_are(
+    session: Session, data: Path
+) -> None:
+    """Bug CH-231: the page said "LinkedIn found" while nobody had been imported."""
+    from careerhub.profile.linkedin import import_connections
+
+    path = data / "inputs" / "linkedin" / "Connections.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "First Name,Last Name,URL,Email Address,Company,Position,Connected On\nAda,Sample,,,,,\n"
+    )
+    files = gather_setup(session, InMemoryKeyStore(), lambda: False).steps[2]
+    assert "hub people import-linkedin" in files.detail
+    import_connections(session)
+    files = gather_setup(session, InMemoryKeyStore(), lambda: False).steps[2]
+    assert "LinkedIn found" in files.detail and "import-linkedin" not in files.detail
