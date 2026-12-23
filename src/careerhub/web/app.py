@@ -857,6 +857,11 @@ def create_app(
             row = next((r for r in rows if r.application_id == application_id), None)
         if request.headers.get("hx-request") != "true" or row is None:
             return RedirectResponse("/tracker", status_code=303)
+        if error:  # keep what was typed; only the reason it was refused is new
+            typed: dict[str, Any] = {
+                key: form[key][0] for key in ("status", "follow_up", "next_step") if key in form
+            }
+            row = replace(row, **typed)
         return templates.TemplateResponse(
             request, "tracker_row.html", tracker_context(request, row=row, error=error)
         )
