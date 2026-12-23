@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.backup import backup_database
 from careerhub.core.models import Job, utcnow
 from careerhub.core.names import company_key
-from careerhub.core.runlog import close_interrupted_runs, finish_run, start_run
+from careerhub.core.runlog import close_interrupted_runs, finish_run, save_messages, start_run
 from careerhub.core.secrets import KeyStore
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import session_factory
@@ -199,6 +199,7 @@ def _execute(
             _LOG.warning("the run failed: %s", _describe(caught))
             report.problems.append(f"run failed: {_reason(caught)}")
         finish_run(session, run, items_processed=report.scored, error=error)
+        save_messages(session, run, report.problems, report.notes)
         # The page and backup come after the run is recorded, so the page shows this run's
         # outcome (and its finish time) and the backup includes the run log.
         try:
@@ -212,6 +213,9 @@ def _execute(
             finish_run(session, run, items_processed=report.scored, error=error or caught)
         if not light:
             _backup(engine, settings, report)
+        save_messages(
+            session, run, report.problems, report.notes
+        )  # with any from the page or backup
     return report
 
 
@@ -244,14 +248,14 @@ def _run(
                 report.notes.append(result.note)
         except (FetchError, SourceNotApproved) as caught:
             report.sources_failed += 1
-            report.problems.append(f"source {source.id} failed: {type(caught).__name__}")
+            report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
         except Exception as caught:  # a surprise in one source must not cost the others (CH-229)
             session.rollback()
             _LOG.warning("source %d failed unexpectedly: %s", source.id, _describe(caught))
             source.health = "failing"
             session.commit()
             report.sources_failed += 1
-            report.problems.append(f"source {source.id} failed: {type(caught).__name__}")
+            report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
     ghosted = mark_ghosted(session, settings.ghost_after_days)
     if ghosted:
         report.notes.append(

@@ -13,6 +13,16 @@
   {% if status.catchup_note %}<p class="muted">{{ status.catchup_note }}</p>{% endif %}
 </section>
 
+{% if status.last_run %}
+<section aria-labelledby="problems-h"><h2 id="problems-h">Problems from the last run</h2>
+  <p class="muted">{{ status.last_run }}</p>
+  {% if status.problems %}<ul>{% for line in status.problems %}<li>{{ line }}</li>{% endfor %}</ul>
+  {% else %}<p class="card muted">No problems.</p>{% endif %}
+  {% if status.notes %}<h3>Also worth knowing</h3>
+  <ul>{% for line in status.notes %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% endif %}
+
 <section aria-labelledby="src-h"><h2 id="src-h">Job sources</h2>
   {% if status.sources %}
   <table>

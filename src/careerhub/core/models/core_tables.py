@@ -172,3 +172,7 @@ class RunLog(TimestampMixin, Base):
     #: Model spend for the run, in US dollars (filled in by the router's cost log, CH-51).
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     error_summary: Mapped[str | None] = mapped_column(Text)
+    #: Short lines on what went wrong, also in a run that succeeded, and what else to know (CH-238).
+    #: Names, counts and error types only. None for a run from before these were kept.
+    problems: Mapped[list[str] | None] = mapped_column(JSON)
+    notes: Mapped[list[str] | None] = mapped_column(JSON)

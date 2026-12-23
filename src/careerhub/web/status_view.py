@@ -68,6 +68,10 @@ class StatusView:
     merge_suggestions: int = 0
     #: Set when a night was skipped on battery: "Skipped on battery at ..., caught up at 6:40."
     catchup_note: str | None = None
+    #: The newest finished nightly or midday run ("Nightly run, Dec 23, 2:14 AM"), and what it said.
+    last_run: str | None = None
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def spend_text(self) -> str:
@@ -119,6 +123,12 @@ def gather_status(
             routes.append((task, route, setup.reasons.get(task, "")))
     except Exception as error:  # the Keychain or settings may be unavailable; say so, don't fail
         models_problem = f"Models could not be read ({type(error).__name__})."
+    last = session.scalars(
+        select(RunLog)
+        .where(RunLog.step.in_(("nightly", "refresh")), RunLog.status != "running")
+        .order_by(RunLog.started_at.desc(), RunLog.id.desc())
+        .limit(1)
+    ).first()
     readiness = current_readiness(session, settings.profile_min_skills)
     return StatusView(
         runs=runs,
@@ -131,6 +141,11 @@ def gather_status(
         proposed_sources=sum(1 for s in sources if s.status == "proposed"),
         merge_suggestions=len(pending_merges(session)),
         catchup_note=catchup_note(session, zone),
+        last_run=f"{last.step.capitalize()} run, {local_stamp(last.started_at, zone)}"
+        if last
+        else None,
+        problems=list(last.problems or []) if last else [],
+        notes=list(last.notes or []) if last else [],
         models_on=models_on,
         routes=routes,
         models_problem=models_problem,

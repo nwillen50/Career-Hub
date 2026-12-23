@@ -6,6 +6,8 @@ stays `running`, which is how a later session can tell it never finished.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,6 +39,19 @@ def close_interrupted_runs(session: Session, step: str) -> int:
     if stuck:
         session.commit()
     return len(stuck)
+
+
+#: The most lines kept for one run, and the most characters of each.
+MAX_LINES, MAX_LINE = 50, 500
+
+
+def save_messages(
+    session: Session, run: RunLog, problems: Sequence[str], notes: Sequence[str]
+) -> None:
+    """Keep a run's problems and notes for System status (they hold no personal data)."""
+    run.problems = [line[:MAX_LINE] for line in problems[:MAX_LINES]]
+    run.notes = [line[:MAX_LINE] for line in notes[:MAX_LINES]]
+    session.commit()
 
 
 def finish_run(

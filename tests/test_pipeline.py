@@ -396,3 +396,16 @@ def test_new_preferences_apply_even_when_an_edited_posting_cannot_be_read_again(
     with session_factory(engine)() as session:
         result = session.scalars(select(Assessment).where(Assessment.job_id == job_id)).one()
         assert not result.filter_passed
+
+
+def test_the_runs_problems_and_notes_are_kept_with_it(env: Any) -> None:
+    engine, folder = env
+    (folder / "backups").write_text("a file where the folder should be")  # so the backup fails too
+    settings = Settings()
+    report = run_nightly(engine, InMemoryKeyStore(), settings, handler(), NOW)
+    assert any("no usable model" in problem for problem in report.problems)
+    with session_factory(engine)() as session:
+        run = session.scalars(select(RunLog)).one()
+        assert run.status == "succeeded"
+        assert run.problems == report.problems and run.notes == report.notes
+        assert any("backup failed" in problem for problem in run.problems)
