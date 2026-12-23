@@ -25,7 +25,7 @@ from careerhub.llm.catalog import (
     stale_warning,
     with_catalog,
 )
-from careerhub.llm.providers import ProviderError, api_key_name
+from careerhub.llm.providers import ProviderError, UnusableReply, api_key_name
 
 #: Short names accepted by `hub models add` / `remove`, and the presets each one covers.
 GROUPS = {
@@ -241,6 +241,10 @@ def models_check(
         )  # fmt: skip
         try:
             router.complete(request, name)
+        except UnusableReply:
+            # It answered, so the key and model id work. A model that thinks first can spend this
+            # tiny call's few tokens before it writes anything (CH-227).
+            print(f"{name}: OK")
         except ProviderError as error:
             failed = True
             print(f"{name}: FAILED {error.reason}")

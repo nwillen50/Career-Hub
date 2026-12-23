@@ -142,7 +142,7 @@ class _HttpProvider:
 
     def _answer(self, text: object, input_tokens: int, output_tokens: int) -> LLMResponse:
         """Return the reply as a response, or raise `UnusableReply` if it holds no text."""
-        if not isinstance(text, str):
+        if not isinstance(text, str) or not text.strip():
             raise UnusableReply(
                 f"{self.name}: reply had an unexpected shape", input_tokens, output_tokens
             )
