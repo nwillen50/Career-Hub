@@ -134,10 +134,15 @@ def test_an_unreadable_posting_counts_as_seen_and_a_missing_one_still_closes(env
     assert report.notes[0] == "Acme: 3 posting(s) could not be read and were skipped"
 
 
-def test_nothing_closes_when_an_unreadable_posting_has_no_id(env: Env) -> None:
+@pytest.mark.parametrize("junk", [None, {"id": "", "text": None}, {"id": True}, {"id": " "}])
+def test_nothing_closes_when_an_unreadable_posting_has_no_id(env: Env, junk: Any) -> None:
     env.approve("lever")
     env.run(client("lever", [GOOD["lever"], {**GOOD["lever"], "id": "2", "text": "Analyst"}]))
-    env.run(client("lever", [GOOD["lever"], None]))
+    with env.sessions() as session:  # even after a gap longer than a search keeps unseen jobs
+        for job in session.scalars(select(Job)):
+            job.last_seen_at -= timedelta(days=30)
+        session.commit()
+    env.run(client("lever", [GOOD["lever"], junk]))
     assert env.open_titles() == ["Analyst", "Engineer"]
 
 
