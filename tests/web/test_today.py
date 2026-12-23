@@ -17,7 +17,12 @@ from careerhub.core.runlog import finish_run, start_run
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import load_settings
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.attention import attention_state
+from careerhub.modules.jobs.applications import track
+from careerhub.modules.jobs.reactions import react
+from careerhub.modules.plan.weekly import build_tasks
 from careerhub.web.app import create_app
+from careerhub.web.browse_view import BrowseQuery, gather_browse
 from careerhub.web.today import MAX_FOLLOW_UPS, MAX_TOP_JOBS, clean_section, gather_today
 
 TOKEN = "t"
@@ -284,3 +289,44 @@ def test_job_card_reads_headline_facts_reason_buttons_then_the_fold_out(session:
     order = ["Boston, MA", "Fit score", "Strong match.", "Interested", "Why it scored"]
     positions = [card.index(text) for text in order]
     assert positions == sorted(positions)
+
+
+def _plan_titles(session: Session) -> list[str]:
+    return [task.title for task in build_tasks(session, ZoneInfo("America/New_York"))]
+
+
+@pytest.mark.parametrize("status", ["applied", "interviewing", "offer", "rejected", "withdrawn"])
+def test_a_job_moved_on_in_the_tracker_leaves_today_the_count_and_the_plan(
+    session: Session, status: str
+) -> None:
+    """Bug CH-235: only reactions counted, so Plan scheduled time to apply again."""
+    tracked, reacted, new = (add_job(session, n, 90 - n) for n in (1, 2, 3))
+    track(session, tracked.id, status)  # from the Tracker, with no reaction
+    react(session, reacted.id, "interested")
+    track(session, reacted.id, status)
+    assert [entry.job_id for entry in gather_today(session).jobs] == [new.id]
+    assert attention_state(session).new_top_jobs == 1
+    assert _plan_titles(session) == ["Apply: Role 3 at Acme"]
+
+
+def test_a_job_still_to_apply_for_stays_in_the_plan_only(session: Session) -> None:
+    for n, status in ((1, "interested"), (2, "reached_out")):
+        track(session, add_job(session, n, 90 - n).id, status)
+    assert gather_today(session).jobs == []
+    assert len(_plan_titles(session)) == 2
+
+
+def test_the_tracker_wins_over_an_older_applied_reaction(session: Session) -> None:
+    job = add_job(session, 1, 90)
+    react(session, job.id, "applied")
+    assert _plan_titles(session) == []
+    track(session, job.id, "interested")  # marked Applied by mistake, then put back
+    assert _plan_titles(session) == ["Apply: Role 1 at Acme"]
+
+
+def test_browse_hides_tracked_jobs_like_reacted_ones(session: Session) -> None:
+    tracked, new = add_job(session, 1, 90), add_job(session, 2, 80)
+    track(session, tracked.id, "applied")
+    for choice, job in (("hide", new), ("only", tracked)):
+        view = gather_browse(session, BrowseQuery.clean({"reacted": choice}))
+        assert [card.entry.job_id for card in view.cards] == [job.id]

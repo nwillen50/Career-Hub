@@ -60,6 +60,7 @@ from careerhub.modules.jobs.labeling import counts as label_counts
 from careerhub.modules.jobs.reactions import (
     UNDO_SECONDS,
     ReactionError,
+    handled_job_ids,
     react,
     reacted_job_ids,
     undo,
@@ -697,11 +698,14 @@ def create_app(
         feedback_id = int(given) if given.isdigit() else None
         with open_session() as session:
             taken_back = undo(session, job_id, feedback_id)
-            still_hidden = job_id in reacted_job_ids(session)
+            reacted = job_id in reacted_job_ids(session)
+            tracked = job_id in handled_job_ids(session)
         if not taken_back:
             message = "It is too late to undo that."
-        elif still_hidden:
+        elif reacted:
             message = "Reaction undone. An earlier reaction still keeps this job off Today."
+        elif tracked:
+            message = "Reaction undone. The job is still in your Tracker, so it stays off Today."
         else:
             message = "Reaction undone. The job is back on Today after a reload."
         return reaction_page(request, "note.html", message=message)

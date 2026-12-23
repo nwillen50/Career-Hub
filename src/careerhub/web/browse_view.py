@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, Company, Feedback, Job, Source, utcnow
+from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -29,7 +29,10 @@ DEFAULT_SORT = "score"
 
 MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "unknown": "Not stated"}
 AGES = {"1": "Today", "7": "Past week", "30": "Past month"}
-REACTED = {"hide": "Hide jobs I reacted to", "only": "Only jobs I reacted to"}
+REACTED = {
+    "hide": "Hide jobs I reacted to or track",
+    "only": "Only jobs I reacted to or track",
+}
 
 
 def _score(value: str | None) -> int | None:
@@ -199,7 +202,7 @@ def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
     if q.source is not None:
         query = query.where(Job.source_id == q.source)
     if q.reacted:
-        seen = select(Feedback.job_id)
+        seen = select(Feedback.job_id).union(select(Application.job_id))  # as on Today
         query = query.where(Job.id.not_in(seen) if q.reacted == "hide" else Job.id.in_(seen))
     return cast("Select[tuple[Any, ...]]", query)
 

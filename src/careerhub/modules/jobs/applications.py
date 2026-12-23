@@ -57,6 +57,8 @@ _RANK = {
 }  # fmt: skip
 #: Statuses where nothing more is due (no follow-up or deadline to chase).
 CLOSED_STATUSES = frozenset({"rejected", "withdrawn", "ghosted"})
+#: Statuses where the user has not applied yet, so applying is still worth planning.
+TO_APPLY_STATUSES = frozenset({"interested", "reached_out"})
 
 
 class TrackerError(ValueError):

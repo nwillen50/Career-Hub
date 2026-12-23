@@ -14,8 +14,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import REACTIONS, REASONS, Feedback, Job, utcnow
-from careerhub.modules.jobs.applications import sync_with_reaction
+from careerhub.core.models import REACTIONS, REASONS, Application, Feedback, Job, utcnow
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, sync_with_reaction
 
 #: How long after reacting the user may undo it.
 UNDO_SECONDS = 10
@@ -78,19 +78,34 @@ def reacted_job_ids(session: Session) -> set[int]:
     return set(session.scalars(select(Feedback.job_id).distinct()))
 
 
-def settled_job_ids(session: Session) -> set[int]:
-    """Return jobs whose newest reaction is "applied" or "not interested" (nothing left to plan).
+def handled_job_ids(session: Session) -> set[int]:
+    """Return jobs the user has reacted to or tracks: they are not news, so Today leaves them out.
 
-    A job marked only "interested" is not settled: the user may still want to apply.
+    A job can be tracked without a reaction, from the Tracker (CH-235).
+    """
+    return reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
+
+
+def settled_job_ids(session: Session) -> set[int]:
+    """Return jobs with nothing left to plan: applied for (or further), or not interested.
+
+    The Tracker's status wins over an "applied" reaction, because the user may have changed it there
+    since (CH-235). A job that is only "interested" or "reached out" is not settled: the user may
+    still want to apply.
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
-    return set(
-        session.scalars(
-            select(Feedback.job_id).where(
-                Feedback.id.in_(newest), Feedback.reaction.in_(("applied", "not_interested"))
-            )
-        )
-    )
+    reactions = {
+        row.job_id: row.reaction
+        for row in session.scalars(select(Feedback).where(Feedback.id.in_(newest)))
+    }
+    tracked = {row.job_id: row.status for row in session.scalars(select(Application))}
+    settled = {job_id for job_id, status in tracked.items() if status not in TO_APPLY_STATUSES}
+    settled |= {job_id for job_id, given in reactions.items() if given == "not_interested"}
+    return settled | {
+        job_id
+        for job_id, given in reactions.items()
+        if given == "applied" and job_id not in tracked
+    }
 
 
 def current_reaction(session: Session, job_id: int) -> str | None:

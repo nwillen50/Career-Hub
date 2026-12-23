@@ -34,9 +34,16 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     for n, place in enumerate(PLACES, 1):
         job = add_job(db, n, 90 - n, company=f"Firm{n}")
         job.location = place
-        track(db, job.id, "applied")
     db.commit()
     return db
+
+
+@pytest.fixture
+def tracked(session: Session) -> Session:
+    """The same jobs in the Tracker (which takes them off Today, CH-235)."""
+    for job in session.query(Job).all():
+        track(session, job.id, "applied")
+    return session
 
 
 def web(session: Session) -> TestClient:
@@ -78,8 +85,8 @@ def test_an_unknown_group_value_means_the_normal_list(session: Session) -> None:
     assert "United States (" not in html and "Group by place" in html
 
 
-def test_the_tracker_groups_rows_into_bodies_with_headings(session: Session) -> None:
-    html = web(session).get("/tracker?group=place").text
+def test_the_tracker_groups_rows_into_bodies_with_headings(tracked: Session) -> None:
+    html = web(tracked).get("/tracker?group=place").text
     assert html.count("<tbody>") == 4  # United States, United Kingdom, Remote, not stated
     assert 'scope="rowgroup" colspan="7">United States (2)' in html
     assert "Cambridge (1)" in html and "Boston (1)" in html
@@ -88,9 +95,9 @@ def test_the_tracker_groups_rows_into_bodies_with_headings(session: Session) -> 
 
 
 def test_the_tracker_keeps_its_sort_inside_each_group_and_the_toggle_in_links(
-    session: Session,
+    tracked: Session,
 ) -> None:
-    html = web(session).get("/tracker?group=place&sort=company&dir=desc").text
+    html = web(tracked).get("/tracker?group=place&sort=company&dir=desc").text
     assert html.index("Firm4") < html.index(
         "Firm1"
     )  # descending: Cambridge's job leads its country
@@ -104,14 +111,14 @@ def test_the_query_only_accepts_the_one_value() -> None:
     assert "group" not in TrackerQuery().params()
 
 
-def test_grouping_ignores_jobs_with_no_location_and_never_loses_them(session: Session) -> None:
-    assert session.query(Job).filter(Job.location.is_(None)).count() == 1
-    assert "Place not stated (1)" in web(session).get("/tracker?group=place").text
+def test_grouping_ignores_jobs_with_no_location_and_never_loses_them(tracked: Session) -> None:
+    assert tracked.query(Job).filter(Job.location.is_(None)).count() == 1
+    assert "Place not stated (1)" in web(tracked).get("/tracker?group=place").text
 
 
-def test_the_tracker_toggle_link_really_flips_the_grouping(session: Session) -> None:
+def test_the_tracker_toggle_link_really_flips_the_grouping(tracked: Session) -> None:
     """Review: the link used to carry the current setting, so clicking it changed nothing."""
-    c = web(session)
+    c = web(tracked)
     plain = c.get("/tracker").text
     on = re.search(r'<a href="([^"]+)">Group by place</a>', plain)
     assert on and "group=place" in on.group(1).replace("&amp;", "&")

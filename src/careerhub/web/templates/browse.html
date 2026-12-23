@@ -31,7 +31,7 @@
       <label for="source">Source</label>
       <select id="source" name="source"><option value="">Any</option>{% for id, name in view.sources %}<option value="{{ id }}"{% if id == view.query.source %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
       <label for="reacted">Reactions</label>
-      <select id="reacted" name="reacted"><option value="">Show all (Today hides jobs you reacted to)</option>{% for key, label in reacted_options.items() %}<option value="{{ key }}"{% if key == view.query.reacted %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <select id="reacted" name="reacted"><option value="">Show all (Today hides jobs you reacted to or track)</option>{% for key, label in reacted_options.items() %}<option value="{{ key }}"{% if key == view.query.reacted %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     </p>
     <p><label><input type="checkbox" name="filtered" value="1"{% if view.query.filtered %} checked{% endif %}> Show jobs your filters removed, with the reason</label></p>
   </fieldset>
