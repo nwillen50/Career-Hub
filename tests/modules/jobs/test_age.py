@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -15,8 +16,8 @@ from careerhub.core.models import Assessment, Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
-from careerhub.modules.jobs import NormalizedJob, store_jobs
-from careerhub.modules.jobs.age import age_days, posting_date
+from careerhub.modules.jobs import NormalizedJob, age, store_jobs
+from careerhub.modules.jobs.age import age_days, posting_date, stated_date
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.web.shortlist import ShortlistData, gather_shortlist, render_shortlist
 
@@ -144,3 +145,19 @@ def test_the_new_settings_are_validated() -> None:
     ):
         with pytest.raises(ValueError):
             Settings(**bad)
+
+
+def test_a_posting_from_today_east_of_utc_is_not_in_the_future(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In Tokyo it was already Dec 24, which the UTC date took for a date still to come."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Clock:
+            return cls(2026, 12, 23, 17, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(age, "datetime", Clock)
+    record = {"publishedAt": "2026-12-23T16:00:00+00:00", "updated_at": "2026-12-01T00:00:00Z"}
+    assert stated_date(record, ZoneInfo("Asia/Tokyo")) == date(2026, 12, 24)
+    assert stated_date({"publishedAt": "2026-12-25"}, ZoneInfo("Asia/Tokyo")) is None
