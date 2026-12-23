@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import PlanBlock
+from careerhub.core.models import Job, PlanBlock
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -151,29 +151,41 @@ def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None
     tasks: list[PlanTask] = []
     # A job already reacted to (applied, not interested...) is not planned again (CH-143 review).
     done = settled_job_ids(session)
+    # Companies whose message the user marked done in a kept plan are not suggested again (CH-241).
     messaged = set(
         session.scalars(
+            select(Job.company_id)
+            .join(PlanBlock, PlanBlock.job_id == Job.id)
+            .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
+        )
+    )
+    done |= set(
+        session.scalars(
             select(PlanBlock.job_id).where(
-                PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None)
+                PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None)
             )
         )
     )
+    outreach: dict[int, PlanTask] = {}
     ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
     for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:
         score = assessment.fit_score or 0.0
         due = _deadline(job.structured_fields, zone)
         label = f"{job.title} at {job.company.name}"
         tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
-        if job.id in messaged:
-            continue  # the user marked this job's message done in a kept plan (CH-241)
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]
-        if contacts:
-            # Outreach before applying, so a referral can still help; due a day earlier.
-            early = due - timedelta(days=1) if due else None
-            title = f"Message {contacts[0].name} about {job.company.name}"
-            tasks.append(
-                PlanTask(title, plan.outreach_minutes, score + 1, early, "outreach", job.id)
-            )
+        if not contacts or job.company_id in messaged:
+            continue
+        # Outreach before applying, so a referral can still help; due a day earlier.
+        early = due - timedelta(days=1) if due else None
+        title = f"Message {contacts[0].name} about {job.company.name}"
+        minutes = plan.outreach_minutes
+        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)
+        # One message covers every job at the company: keep the one that is due first.
+        other = outreach.get(job.company_id)
+        if other is None or (early is not None and (other.due is None or early < other.due)):
+            outreach[job.company_id] = task
+    tasks += outreach.values()
     return tasks
 
 

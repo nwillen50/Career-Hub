@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("starts_at", careerhub.core.models.base.UTCDateTime(), nullable=False),
         sa.Column("ends_at", careerhub.core.models.base.UTCDateTime(), nullable=False),
         sa.Column("due", careerhub.core.models.base.UTCDateTime(), nullable=True),
+        sa.Column("kept_at", careerhub.core.models.base.UTCDateTime(), nullable=False),
         sa.Column("plan_until", careerhub.core.models.base.UTCDateTime(), nullable=False),
         sa.Column("done_at", careerhub.core.models.base.UTCDateTime(), nullable=True),
         sa.Column("replaced_at", careerhub.core.models.base.UTCDateTime(), nullable=True),
