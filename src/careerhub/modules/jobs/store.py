@@ -187,6 +187,31 @@ def _company(session: Session, name: str, aliases: Mapping[str, str] | None = No
     return company
 
 
+def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
+    """Return when each reposted job was first listed before, by job id (CH-244).
+
+    A repost is the same company, title, and place under a new id at the same source, after the
+    earlier posting closed. Two open postings with the same title are two openings, not a repost.
+    """
+    earlier: dict[tuple[int, str], list[Job]] = {}
+    for old in session.scalars(
+        select(Job).where(
+            Job.dedupe_key.in_({job.dedupe_key for job in jobs}), Job.status == "closed"
+        )
+    ):
+        earlier.setdefault((old.source_id, old.dedupe_key), []).append(old)
+    found = {}
+    for job in jobs:
+        before = [
+            old.first_seen_at
+            for old in earlier.get((job.source_id, job.dedupe_key), [])
+            if old.id != job.id and old.last_seen_at <= job.first_seen_at
+        ]
+        if before:
+            found[job.id] = min(before)
+    return found
+
+
 def only_visible_copies[Q](query: Q) -> Q:
     """Limit a query on `Job` to one copy of each job.
 

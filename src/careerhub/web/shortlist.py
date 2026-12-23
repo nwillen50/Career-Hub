@@ -33,6 +33,7 @@ from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.scoring import current_rank_adjustments, is_internship, ranked_jobs
+from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
@@ -150,6 +151,7 @@ def build_entries(
     Only Browse passes jobs with no score yet, or no assessment at all (CH-236).
     """
     adjustments = current_rank_adjustments()
+    reposts = first_listed(session, [job for job, _ in rows])
     slug = load_settings().linkedin_school_slug
     schools = my_schools(session) if slug else []
     preferences = load_preferences()
@@ -166,7 +168,7 @@ def build_entries(
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
             tailoring=_notes(assessment) if assessment else None,
             scored=assessment is not None and assessment.fit_score is not None,
-            footnotes=_footnotes(job, now, adjustments),
+            footnotes=_footnotes(job, now, adjustments, reposts.get(job.id)),
             alumni_link=alumni_search_link(slug, job.company.name),
             alumni_school=schools[0] if schools else None,
             via=VIA if _from_muse(session, job) else None,
@@ -181,10 +183,13 @@ def build_entries(
     return entries
 
 
-def _footnotes(job: Job, now: datetime, adjustments: Mapping[str, Any]) -> tuple[str, ...]:
+def _footnotes(
+    job: Job, now: datetime, adjustments: Mapping[str, Any], reposted: datetime | None = None
+) -> tuple[str, ...]:
     """Return the muted lines for a card: the posting's age, and what moved it in the order.
 
-    `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`).
+    `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`); `reposted` is when a
+    reposted job was first listed (`store.first_listed`).
     """
     penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
     days = age_days(job, now)
@@ -198,6 +203,9 @@ def _footnotes(job: Job, now: datetime, adjustments: Mapping[str, Any]) -> tuple
         )
         age += f", older than {limit}"
     notes = [age]
+    if reposted is not None:
+        day = reposted.astimezone(adjustments["zone"])
+        notes.append(f"Reposted: the same job was first seen on {day:%b} {day.day}, {day.year}")
     if penalty > 0 and is_internship(job):
         notes.append(INTERNSHIP_NOTE)
     left = days_left(job, now, adjustments["zone"])

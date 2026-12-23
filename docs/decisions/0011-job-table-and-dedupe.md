@@ -35,6 +35,14 @@ returns. An empty search from a partial source is normal, not a "glitch" (the in
 jobs open and marks the source failing applies to complete listings only). Whether the API reports a
 job as gone is not used yet.
 
+## Amendment (CH-244, Dec 23): reposts
+
+A posting that closes and comes back under a new id is a new row, as before. Its card says "Reposted: the
+same job was first seen on ..." when an earlier posting at the same source has the same `dedupe_key`
+and closed before the new one appeared. Two open postings with one title are two openings, so they get
+no note. It is worked out when a card is shown; nothing is stored, nothing is hidden, and the order
+doesn't change. `stale` stays unused: age is handled in the order (ADR-0036).
+
 ## Evidence
 
 `tests/modules/jobs/test_store.py`: new, rerun, close, reopen, cross-source linking, different

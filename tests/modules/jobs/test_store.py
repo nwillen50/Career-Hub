@@ -13,6 +13,8 @@ from careerhub.core.models import Company, Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, dedupe_key, store_jobs
+from careerhub.modules.jobs.store import first_listed
+from careerhub.web.shortlist import build_entries
 
 T0 = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -124,3 +126,42 @@ def test_dedupe_key_ignores_case_spacing_and_punctuation() -> None:
     assert dedupe_key("Acme, Inc.", "Software  Engineer", "Boston, MA") == dedupe_key(
         "acme inc", "software engineer", "boston ma"
     )
+
+
+def _listing(*rows: tuple[str, str, str]) -> list[NormalizedJob]:
+    return [
+        NormalizedJob("Acme", i, title, f"https://e.example/{i}", place) for i, title, place in rows
+    ]
+
+
+def test_a_repost_is_recognized_only_after_the_first_posting_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CH-244: a job reposted under a new id looked brand new."""
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    engine = open_engine(tmp_path / "r.db", new_database_key())
+    migrate(engine)
+    october, november, december = (datetime(2026, m, 5, 3, tzinfo=UTC) for m in (10, 11, 12))
+    with session_factory(engine)() as session:
+        source = Source(kind="greenhouse", name="Acme", url="u", status="approved")
+        other = Source(kind="themuse", name="Muse", url="m", status="approved")
+        session.add_all([source, other])
+        session.commit()
+        store_jobs(session, source, _listing(("1", "Engineer", "Boston")), now=october)
+        store_jobs(session, source, [], now=november)  # it closed
+        again = ("2", "Engineer", "Boston")
+        twins = (("3", "Analyst", "Boston"), ("4", "Analyst", "Boston"))
+        store_jobs(
+            session, source, _listing(again, ("5", "Engineer", "Austin"), *twins), now=december
+        )
+        store_jobs(session, other, _listing(("9", "Engineer", "Boston")), now=december)
+        rows = {job.external_id: job for job in session.scalars(select(Job))}
+        assert first_listed(session, list(rows.values())) == {rows["2"].id: october}
+        assert first_listed(session, []) == {}
+        notes = {
+            e.job_id: e.footnotes
+            for e in build_entries(session, [(rows["2"], None), (rows["5"], None)], december)
+        }
+        # 3 a.m. UTC on Oct 5 is still Oct 4 in New York.
+        assert "Reposted: the same job was first seen on Oct 4, 2026" in notes[rows["2"].id]
+        assert not any("Reposted" in note for note in notes[rows["5"].id])
