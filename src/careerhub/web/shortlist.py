@@ -192,7 +192,7 @@ def _footnotes(
     reposted job was first listed (`store.first_listed`).
     """
     penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
-    days = age_days(job, now)
+    days = age_days(job, now, adjustments["zone"])
     age = "Posted today" if days == 0 else f"Posted {days} day{'s' if days != 1 else ''} ago"
     if days > stale_days:
         weeks = stale_days // 7

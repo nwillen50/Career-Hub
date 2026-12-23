@@ -374,7 +374,7 @@ def ranked_jobs(
         job, assessment = row
         score = assessment.fit_score or 0.0
         score -= internship_penalty * PENALTY_SCALE * is_internship(job)
-        score -= stale_penalty * (age_days(job, today) > stale_after_days)
+        score -= stale_penalty * (age_days(job, today, zone) > stale_after_days)
         left = days_left(job, today, zone)
         score += urgency_bonus * (left is not None and left <= urgent_within_days)
         return (-score, job.id)
