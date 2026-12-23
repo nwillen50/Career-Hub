@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from threading import Lock
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, Path
@@ -18,6 +19,9 @@ from careerhub.core.models import utcnow
 from careerhub.modules.plan.ics import IcsError
 from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done, start_over
 from careerhub.web.plan_view import suggest
+
+#: Held while a plan is checked for and saved.
+_KEEPING = Lock()
 
 
 def add_plan_routes(
@@ -32,7 +36,7 @@ def add_plan_routes(
     def keep() -> Response:
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
-        with open_session() as session:
+        with _KEEPING, open_session() as session:  # two tabs must not save the plan twice
             now = utcnow()
             if not kept_blocks(session, now):  # a second press must not replace a kept plan
                 try:

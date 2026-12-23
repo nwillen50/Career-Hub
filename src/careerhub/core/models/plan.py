@@ -25,6 +25,8 @@ class PlanBlock(TimestampMixin, Base):
     starts_at: Mapped[datetime] = mapped_column(UTCDateTime())
     ends_at: Mapped[datetime] = mapped_column(UTCDateTime())
     due: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    #: When the user kept the plan.
+    kept_at: Mapped[datetime] = mapped_column(UTCDateTime())
     #: When the kept plan's seven days end; after that the page suggests a new plan.
     plan_until: Mapped[datetime] = mapped_column(UTCDateTime())
     #: When the user marked it done.

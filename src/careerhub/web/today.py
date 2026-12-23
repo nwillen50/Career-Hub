@@ -106,10 +106,12 @@ def clean_section(value: str | None) -> str:
 def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     """Collect the Today page's data as of `now`."""
     now = now or utcnow()
-    zone = ZoneInfo(load_settings().timezone)
+    settings = load_settings()
+    zone = ZoneInfo(settings.timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session))
-    picks = current_picks(session, [entry.job_id or 0 for entry in shortlist.entries])
+    shown = [entry.job_id or 0 for entry in shortlist.entries]
+    picks = current_picks(session, local.date(), settings.exploration_picks, shown)
     entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
     return TodayData(
         now,
