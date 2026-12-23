@@ -33,6 +33,7 @@ from careerhub.core.paths import DATA_DIR_ENV, default_data_dir
 from careerhub.core.settings import Settings, save_settings
 from careerhub.core.storage import open_database, session_factory
 from careerhub.modules.jobs.applications import set_follow_up, set_next_step, track
+from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.reactions import react
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.modules.network.interactions import log_interaction
@@ -397,6 +398,7 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
         with session_factory(engine)() as session:
             jobs = _seed_jobs(session, now)
             _seed_network_and_tracker(session, jobs, now)
+            pick_for(session, now.date(), ["robotics", "machine learning"], 1, 55)
         engine.dispose()
         write_private(folder / MARKER, "Made by `hub demo`. Safe to delete.\n")  # last: built
     except BaseException:

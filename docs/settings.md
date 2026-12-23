@@ -51,6 +51,7 @@ Run `hub schedule install` again after changing `nightly_run_time`, `nightly_req
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `web_port` | `8765` | The port `hub web` uses, always on this Mac only |
+| `exploration_picks` | `1` | Jobs outside your usual matches that Today shows each day: 0, 1, or 2 |
 | `shortlist_group_by` | `"rank"` | Order of the shortlist page: `"rank"`, or `"place"` for a heading per country and city |
 | `score_tier_high` | `75` | Scores at or above this get the green bubble |
 | `score_tier_mid` | `55` | Scores at or above this get the brass bubble |

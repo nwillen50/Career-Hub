@@ -26,6 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import Engine, select
@@ -51,6 +52,7 @@ from careerhub.modules.jobs import (
 )
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.applications import mark_ghosted
+from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.scoring import (
@@ -425,6 +427,13 @@ def _understand_and_rank(
         _extract_profile_facts(session, setup, settings, doc, report)
     if doc is not None and not budget_hit and readiness.on:
         _tailor_top_jobs(session, setup, settings, doc, report)
+    pick_for(
+        session,
+        utcnow().astimezone(ZoneInfo(settings.timezone)).date(),
+        doc.interests if doc else [],
+        settings.exploration_picks,
+        settings.score_tier_mid,
+    )
 
 
 def _extract_profile_facts(

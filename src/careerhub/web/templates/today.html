@@ -3,7 +3,7 @@
 {% block content %}
 <p class="muted">Page built {{ built }}.{% if last_run %} Last successful run: {{ last_run }}.{% else %} No successful run yet.{% endif %}</p>
 <p><a href="/conversation">Ask a question about these jobs</a></p>
-{% if jobs and section in ("all", "top") %}{{ shortcuts() }}{% endif %}
+{% if (jobs and section in ("all", "top")) or (explore and section in ("all", "exploration")) %}{{ shortcuts() }}{% endif %}
 <nav aria-label="Sections" class="chips">
   <ul>
   {% for key, label in sections %}
@@ -43,7 +43,12 @@
 {% if section in ("all", "exploration") %}
 <section aria-labelledby="explore-h">
   <h2 id="explore-h">Exploration pick</h2>
-  <p class="card muted">Exploration picks start once Career Hub has learned from your reactions to jobs.</p>
+  {% for card, why in explore %}
+  <p class="muted">{{ why }}</p>
+  {{ job_card(card, none, csrf) }}
+  {% else %}
+  <p class="card muted">No pick right now. Each night Career Hub looks for a well-scored job outside your usual matches.</p>
+  {% endfor %}
 </section>
 {% endif %}
 {% if section in ("all", "followups") %}

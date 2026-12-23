@@ -436,6 +436,13 @@ def create_app(
                 "place_groups": group_by_place([c.entry.location for c in cards])
                 if by_place
                 else [],
+                "explore": list(
+                    zip(
+                        job_cards([entry for entry, _ in data.explore]),
+                        (why for _, why in data.explore),
+                        strict=True,
+                    )
+                ),
                 "follow_ups": data.follow_ups,
                 "more_overdue": data.more_overdue,
                 "deadlines": data.deadlines,

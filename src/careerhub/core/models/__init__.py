@@ -22,6 +22,7 @@ from careerhub.core.models.core_tables import (
     RunLog,
     Source,
 )
+from careerhub.core.models.explore import ExplorationPick
 from careerhub.core.models.feedback import REACTIONS, REASONS, Feedback
 from careerhub.core.models.job import JOB_STATUSES, Job
 from careerhub.core.models.llm_cache import LLMCacheEntry
@@ -37,6 +38,7 @@ __all__ = [
     "Base",
     "Company",
     "ConversationMessage",
+    "ExplorationPick",
     "Feedback",
     "JOB_STATUSES",
     "Interaction",

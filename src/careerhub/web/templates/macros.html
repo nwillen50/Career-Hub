@@ -14,7 +14,7 @@
 {% endmacro %}
 {% macro job_card(entry, rank, csrf, level=3) %}
 <article class="card job">
-  <h{{ level }}>{{ rank }}. {% if entry.job_id is not none %}<a href="/jobs/{{ entry.job_id }}">{{ entry.title }}</a>{% elif entry.link %}<a href="{{ entry.link }}" rel="noopener noreferrer">{{ entry.title }}</a>{% else %}{{ entry.title }}{% endif %} · {{ entry.company }}</h{{ level }}>
+  <h{{ level }}>{% if rank %}{{ rank }}. {% endif %}{% if entry.job_id is not none %}<a href="/jobs/{{ entry.job_id }}">{{ entry.title }}</a>{% elif entry.link %}<a href="{{ entry.link }}" rel="noopener noreferrer">{{ entry.title }}</a>{% else %}{{ entry.title }}{% endif %} · {{ entry.company }}</h{{ level }}>
   <p class="where">{% if entry.location %}{{ entry.location }}{% endif %}{% if entry.salary %}{% if entry.location %} · {% endif %}{{ entry.salary }}{% endif %}{% if entry.via %}{% if entry.location or entry.salary %} · {% endif %}{{ entry.via }}{% endif %}</p>
   {% if entry.scored %}<p class="score">Fit score <strong>{{ entry.score|round|int }}</strong> out of 100</p>
   <p>{{ entry.first_sentence }}</p>{% else %}<p class="score muted">Not scored yet</p>{% endif %}

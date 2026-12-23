@@ -9,6 +9,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from careerhub import pipeline
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Assessment, Job, LLMCacheEntry, ProfileExtraction, RunLog
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
@@ -422,3 +423,15 @@ def test_an_empty_shortlist_is_explained(env: Any, tmp_path: Path) -> None:
     migrate(empty)
     report = run_nightly(empty, InMemoryKeyStore(), SETTINGS, handler(), NOW)
     assert "no job source is approved yet; approve one on System status" in report.notes
+
+
+def test_the_nightly_run_picks_and_the_midday_refresh_does_not(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, _ = env
+    seen: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(pipeline, "pick_for", lambda session, *rest: seen.append(rest))
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert len(seen) == 1 and seen[0][1:] == ([], 1, 55)
+    pipeline.run_refresh(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert len(seen) == 1

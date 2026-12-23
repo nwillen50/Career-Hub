@@ -14,14 +14,16 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Application, Interaction, Job, Person, utcnow
+from careerhub.core.models import Application, Assessment, Interaction, Job, Person, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.applications import CLOSED_STATUSES
+from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
+    build_entries,
     first_sentence,
     gather_shortlist,
     safe_link,
@@ -85,6 +87,8 @@ class TodayData:
     follow_ups: list[FollowUp] = field(default_factory=list)
     more_overdue: int = 0
     deadlines: list[Deadline] = field(default_factory=list)
+    #: Today's exploration picks (at most two), each with why it is outside the usual (CH-242).
+    explore: list[tuple[ShortlistEntry, str]] = field(default_factory=list)
     #: `now` in the user's timezone (the page's date and "overdue" days come from this).
     local_now: datetime | None = None
 
@@ -105,13 +109,21 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     zone = ZoneInfo(load_settings().timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session))
+    picks = current_picks(session, [entry.job_id or 0 for entry in shortlist.entries])
+    entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
     return TodayData(
         now,
         shortlist,
         *_follow_ups(session, now, zone),
         _deadlines(session, local.date()),
         local_now=local,
+        explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
+
+
+def _assessment(session: Session, job: Job) -> Assessment | None:
+    """Return the job's assessment."""
+    return session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
 
 
 def _follow_ups(session: Session, now: datetime, zone: ZoneInfo) -> tuple[list[FollowUp], int]:

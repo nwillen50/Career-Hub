@@ -2,8 +2,8 @@
 
 A reaction is saved in the `feedback` table; the newest one for a job is the one that counts. It
 can be undone for a few seconds. Reactions hide a job from Today and are counted for the shortlist
-precision metric; they never change a stored score. (They will feed the interest model that picks
-exploration jobs, which is not built yet.)
+precision metric; they never change a stored score. They also steer the daily exploration pick
+(`explore.py`).
 """
 
 from __future__ import annotations
