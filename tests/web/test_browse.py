@@ -309,6 +309,8 @@ def test_a_card_opens_to_a_short_summary_of_the_job(session: Session, path: str)
     assert "Builds &lt;b&gt;robots&lt;/b&gt; for warehouses." in html
     assert html.count("What the job is") == 1
     assert check_page(html) == []
+
+
 @pytest.mark.parametrize("hour, shown", [(18, True), (20, True), (23, True), (30, False)])
 def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bool) -> None:
     """At 8 p.m. in New York it is already tomorrow in UTC, but still today for the user."""
