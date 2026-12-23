@@ -39,7 +39,8 @@ job as gone is not used yet.
 
 A posting that closes and comes back under a new id is a new row, as before. Its card says "Reposted: the
 same job was first seen on ..." when an earlier posting at the same source has the same `dedupe_key`
-and closed before the new one appeared. Two open postings with one title are two openings, so they get
+and was last seen before the new one
+appeared. A retitled posting gets a new `dedupe_key`, so it is compared by its current title. Two open postings with one title are two openings, so they get
 no note. It is worked out when a card is shown; nothing is stored, nothing is hidden, and the order
 doesn't change. `stale` stays unused: age is handled in the order (ADR-0036).
 

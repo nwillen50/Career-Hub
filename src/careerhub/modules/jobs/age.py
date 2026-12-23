@@ -8,7 +8,7 @@ for its age (closed postings are handled by ingest).
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, tzinfo
+from datetime import UTC, date, datetime, time, tzinfo
 
 from careerhub.core.models import Job
 
@@ -19,16 +19,23 @@ from careerhub.core.models import Job
 DATE_FIELDS = ("first_published", "publishedAt", "publication_date", "createdAt", "updated_at")
 
 
-def _parse(value: object) -> date | None:
+def _day(moment: datetime, zone: tzinfo) -> date:
+    """Return the day of `moment` in `zone`. Exact midnight means the source gave only a date."""
+    if moment.tzinfo is None or moment.time() == time(0):
+        return moment.date()
+    return moment.astimezone(zone).date()
+
+
+def _parse(value: object, zone: tzinfo = UTC) -> date | None:
     """Read a date from an ISO text or a millisecond/second timestamp; None if it can't be read."""
     try:
         if isinstance(value, bool):
             return None
         if isinstance(value, int | float):
             seconds = value / 1000 if value > 1e11 else value
-            return datetime.fromtimestamp(seconds, UTC).date()
+            return _day(datetime.fromtimestamp(seconds, UTC), zone)
         if isinstance(value, str) and value.strip():
-            return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).date()
+            return _day(datetime.fromisoformat(value.strip().replace("Z", "+00:00")), zone)
     except (ValueError, OverflowError, OSError):
         return None
     return None
@@ -47,11 +54,14 @@ def days_left(job: Job, now: datetime, zone: tzinfo) -> int | None:
     return left if left >= 0 else None
 
 
-def stated_date(payload: object) -> date | None:
-    """Return the posting date in a source's record, or None if it has none (or a future one)."""
+def stated_date(payload: object, zone: tzinfo = UTC) -> date | None:
+    """Return the posting date in a source's record, or None if it has none (or a future one).
+
+    A record with a time counts as the day it was in `zone`.
+    """
     record = payload if isinstance(payload, dict) else {}
     for key in DATE_FIELDS:
-        found = _parse(record.get(key))
+        found = _parse(record.get(key), zone)
         if found is not None and found <= datetime.now(UTC).date():
             return found
     return None
@@ -60,9 +70,9 @@ def stated_date(payload: object) -> date | None:
 def posting_date(job: Job, zone: tzinfo = UTC) -> tuple[date, str]:
     """Return (the posting's date, where it came from: "source" or "first seen").
 
-    The day a job was first seen is the day in `zone`.
+    Both are days in `zone`.
     """
-    stated = stated_date(job.raw_payload)
+    stated = stated_date(job.raw_payload, zone)
     return (
         (stated, "source") if stated else (job.first_seen_at.astimezone(zone).date(), "first seen")
     )
