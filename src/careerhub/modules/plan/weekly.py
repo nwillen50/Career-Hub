@@ -159,6 +159,13 @@ def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None
             .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
         )
     )
+    done |= set(
+        session.scalars(
+            select(PlanBlock.job_id).where(
+                PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None)
+            )
+        )
+    )
     outreach: dict[int, PlanTask] = {}
     ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
     for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:

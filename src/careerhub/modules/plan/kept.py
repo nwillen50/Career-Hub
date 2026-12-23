@@ -15,7 +15,7 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import PlanBlock
+from careerhub.core.models import Job, PlanBlock
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
 from careerhub.modules.plan.weekly import WeekPlan
 
@@ -62,6 +62,7 @@ def keep_plan(session: Session, plan: WeekPlan, now: datetime) -> int:
                 starts_at=placed.start,
                 ends_at=placed.end,
                 due=task.due,
+                kept_at=now,
                 plan_until=now + PLAN_LENGTH,
             )
         )
@@ -77,13 +78,15 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
         .order_by(PlanBlock.starts_at, PlanBlock.id)
     ).all()
     applied, settled = applied_job_ids(session), settled_job_ids(session)
+    ids = {block.job_id for block in rows}
+    closed = set(session.scalars(select(Job.id).where(Job.id.in_(ids), Job.status == "closed")))
     found = []
     for block in rows:
         if block.done_at is not None:
             found.append(KeptBlock(block, "done"))
         elif block.kind == "apply" and block.job_id in applied:
             found.append(KeptBlock(block, "done", from_tracker=True))
-        elif block.job_id in settled:  # not interested, or applied without the message first
+        elif block.job_id in settled | closed:  # not interested, posting gone, or applied already
             found.append(KeptBlock(block, "dropped"))
         else:
             found.append(KeptBlock(block, "open"))
@@ -121,7 +124,15 @@ def start_over(session: Session, now: datetime) -> None:
     session.commit()
 
 
-def minutes_done_since(session: Session, since: datetime) -> int:
-    """Return the minutes of blocks finished since `since`, so a new plan fits what is left."""
-    rows = session.scalars(select(PlanBlock).where(PlanBlock.done_at >= since))
+def minutes_done_this_week(session: Session, now: datetime) -> int:
+    """Return the minutes finished in plans whose seven days are not over yet.
+
+    A plan made in the middle of a week fits what is left of it; the next week starts fresh,
+    whenever the last blocks were finished.
+    """
+    rows = session.scalars(
+        select(PlanBlock).where(
+            PlanBlock.done_at.is_not(None), PlanBlock.kept_at > now - PLAN_LENGTH
+        )
+    )
     return sum(int((b.ends_at - b.starts_at).total_seconds() // 60) for b in rows)

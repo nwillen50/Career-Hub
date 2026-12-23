@@ -21,11 +21,10 @@ from careerhub.core.settings import Settings, load_settings
 from careerhub.modules.plan import WeekPlan, suggest_week
 from careerhub.modules.plan.ics import IcsError
 from careerhub.modules.plan.kept import (
-    PLAN_LENGTH,
     KeptBlock,
     Progress,
     kept_blocks,
-    minutes_done_since,
+    minutes_done_this_week,
     progress,
 )
 from careerhub.profile.files import load_preferences
@@ -101,10 +100,10 @@ def sources_used(settings: Settings) -> list[str]:
 
 
 def suggest(session: Session, now: datetime) -> WeekPlan:
-    """Suggest the next seven days, within the budget left after what was done this past week."""
+    """Suggest the next seven days, within what is left of this week's budget."""
     preferences = load_preferences()
     budget = preferences.weekly_time_budget_hours if preferences else 5.0
-    left = budget - minutes_done_since(session, now - PLAN_LENGTH) / 60
+    left = budget - minutes_done_this_week(session, now) / 60
     settings = load_settings()
     return suggest_week(
         session, settings, max(left, 0.0), now, preferences.plan if preferences else None
