@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from careerhub.cli import main
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
+from careerhub.demo import build_demo
 from careerhub.web.app import CSP, SESSION_COOKIE, create_app
 
 TOKEN = "test-token-123"
@@ -288,3 +289,17 @@ def test_a_port_in_use_is_explained_and_no_dead_link_is_printed(
         assert main(["web", "--port", str(port)], InMemoryKeyStore()) == 1
     out = capsys.readouterr().out
     assert f"Port {port} is already in use" in out and "?t=" not in out
+
+
+def test_a_demo_that_is_running_keeps_its_data_when_reset_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = build_demo(tmp_path / "demo")
+    monkeypatch.setattr("careerhub.demo.demo_folder", lambda: folder)
+    before = sorted(path.name for path in folder.iterdir())
+    with socket.socket() as running:
+        running.bind(("127.0.0.1", 0))
+        running.listen()
+        port = str(running.getsockname()[1])
+        assert main(["demo", "--reset", "--port", port], InMemoryKeyStore()) == 1
+    assert sorted(path.name for path in folder.iterdir()) == before
