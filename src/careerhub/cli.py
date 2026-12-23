@@ -69,6 +69,7 @@ from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
     classify,
+    find_by_link,
     guess_from_link,
     set_manual_job_closed,
     with_scheme,
@@ -770,7 +771,7 @@ def _add_job(
         print(USAGE)
         return 2
     company, title = flags.get("--company"), flags.get("--title")
-    if classify(url) is None:
+    if classify(url) is None and find_by_link(session, url) is None:
         guess = guess_from_link(url)
         if guess and not title:
             title = title or guess[0]

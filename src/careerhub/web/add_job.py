@@ -22,6 +22,7 @@ from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
     classify,
+    find_by_link,
     guess_from_link,
     with_scheme,
 )
@@ -68,7 +69,9 @@ def add_from_form(session: Session, form: AddJobForm, client: httpx.Client) -> t
     if len(form.url) > MAX_LINK:
         raise ManualJobError("That link is too long. Copy it again from your browser.")
     url = with_scheme(form.url)
-    guess = guess_from_link(url) if classify(url) is None else None
+    # A guess must not count as a title the user typed when the link is already in the list.
+    unknown = classify(url) is None and find_by_link(session, url) is None
+    guess = guess_from_link(url) if unknown else None
     title = form.title or (guess[0] if guess else "")
     company = form.company or (guess[1] if guess else "")
     preferences = load_preferences()

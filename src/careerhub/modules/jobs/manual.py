@@ -199,6 +199,21 @@ def find_by_link(session: Session, url: str) -> Job | None:
     ).first()
 
 
+def find_posting(session: Session, ref: PostingRef) -> Job | None:
+    """Return the stored, open job for a public board posting, from its feed or added by link."""
+    rows = session.execute(
+        select(Job, Source)
+        .join(Source, Source.id == Job.source_id)
+        .where(Job.external_id == ref.posting_id, Job.status != "closed")
+        .order_by(Job.id)
+    )
+    for job, source in rows:
+        board = str((source.config or {}).get("board", "")).lower()
+        if source.url == MANUAL_URL or (source.kind == ref.kind and board == ref.board.lower()):
+            return job
+    return None
+
+
 def _from_company_board(
     session: Session,
     company: str,
@@ -251,6 +266,9 @@ def add_job(
     """
     ref = classify(url)
     if ref is not None:
+        saved = find_posting(session, ref) or find_by_link(session, url)
+        if saved is not None:
+            return AddResult(saved, "already in your list", listed=True)
         try:
             item = fetch_posting(ref, company, client)
             return AddResult(_store(session, item, aliases), f"fetched from {ref.kind}")
