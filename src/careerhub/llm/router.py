@@ -61,7 +61,7 @@ class RateLimit:
 _REQUEST_SPECIFIC = frozenset({400, 413, 422})
 
 
-def _blames_request(error: ProviderError) -> bool:
+def blames_request(error: ProviderError) -> bool:
     """Say whether `error` is probably about this one request (too long, blocked, no text)."""
     return isinstance(error, UnusableReply) or error.status in _REQUEST_SPECIFIC
 
@@ -195,7 +195,7 @@ class Router:
                 self._failures[name] = before  # the test call never finished; keep the bench
             raise  # running out of quota says nothing about whether the model is healthy
         except ProviderError as error:
-            if _blames_request(error):
+            if blames_request(error):
                 self._refusals[name] = self._refusals.get(name, 0) + 1
                 if self._refusals[name] >= BENCH_AFTER_REFUSALS:
                     self._bench(name, self._refusals[name])

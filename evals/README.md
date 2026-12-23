@@ -6,7 +6,8 @@ its prompt or model (PRD, "Evaluation and quality").
 ## `hub eval`
 
 Runs every eval below that has a file, prints each result with what changed since the last run, and
-the cost. It says roughly how many model calls it will make and asks first. It changes no job or
+the cost. Reading and scoring postings count as essential calls, so they may go past the monthly budget
+up to its ceiling (ADR-0020). It says roughly how many model calls it will make and asks first. It changes no job or
 score; the numbers for the next comparison go in `evals/results.json` in your data folder.
 
 It uses your own file from `evals/` in the data folder when there is one (`extraction.yaml`,

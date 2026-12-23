@@ -20,14 +20,14 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Base, Job, Source
 from careerhub.llm import Router
 from careerhub.modules.jobs.evals import EvalError
-from careerhub.modules.jobs.rank_evals import _run_one
+from careerhub.modules.jobs.rank_evals import _run_one, require_unique_ids
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.profile.models import HardConstraints, ProfileDoc
 from careerhub.profile.rubric import Rubric
@@ -90,11 +90,13 @@ def load_pairs(path: Path) -> list[Pair]:
     if not path.exists():
         raise EvalError(f"{path} does not exist.")
     try:
-        return _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).pairs
-    except (yaml.YAMLError, ValidationError) as error:
+        pairs = _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).pairs
+    except (OSError, ValueError, yaml.YAMLError) as error:
         raise EvalError(
             f"{path.name} is not a valid pair eval file ({type(error).__name__})."
         ) from None
+    require_unique_ids(path, [pair.id for pair in pairs])
+    return pairs
 
 
 def run_pair_eval(

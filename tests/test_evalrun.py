@@ -10,13 +10,14 @@ import httpx
 import pytest
 from sqlalchemy import Engine, func, select
 
+from careerhub import evalrun
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Assessment, Job, RunLog
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.storage import open_engine, session_factory
-from careerhub.evalrun import compare, load_last_results, results_path, run_evals
+from careerhub.evalrun import SavedPart, compare, load_last_results, results_path, run_evals
 
-SETTINGS = {
+SETTINGS: dict[str, Any] = {
     "providers": [
         {
             "name": "m", "kind": "openai", "model": "m", "trains_on_data": False,
@@ -39,6 +40,8 @@ class Models:
 
     def __init__(self) -> None:
         self.good, self.bad, self.requests, self.broken = 9, 2, 0, ""
+        self.blank = ""  # a posting whose scoring answer is empty
+        self.prompts: list[str] = []
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self._reply))
@@ -46,6 +49,7 @@ class Models:
     def _reply(self, request: httpx.Request) -> httpx.Response:
         self.requests += 1
         prompt = json.loads(request.content)["messages"][-1]["content"]
+        self.prompts.append(prompt)
         if self.broken and self.broken in prompt:
             return httpx.Response(401)
         if "extract structured facts" in prompt:
@@ -55,6 +59,8 @@ class Models:
         else:
             score = self.bad if "Seller" in prompt else self.good
             answer = {"criteria": [{"name": "field", "score": score}], "explanation": "ok"}
+            if self.blank and self.blank in prompt:
+                return httpx.Response(200, json={"choices": [{"message": {"content": " "}}]})
         usage = {"prompt_tokens": 100_000, "completion_tokens": 0}
         body = {"choices": [{"message": {"content": json.dumps(answer)}}], "usage": usage}
         return httpx.Response(200, json=body)
@@ -189,7 +195,104 @@ def test_a_damaged_results_file_only_loses_the_comparison(folder: Path, text: st
     assert load_last_results() == {}
 
 
-def test_compare_ignores_measures_that_were_not_there_before() -> None:
-    assert compare({"level": 0.9, "deadline": 1.0}, {"level": 0.8}) == [
-        "  level: 80% last time, 90% now"
+def test_compare_says_what_changed_vanished_or_cannot_be_compared() -> None:
+    last = SavedPart("a", {"level": 0.8, "mean score great": 90.0})
+    assert compare(SavedPart("a", {"level": 0.9, "deadline": 1.0}), last) == [
+        "  level: 80% last time, 90% now",
+        "  mean score great: 90.0 last time, could not be measured now",
     ]
+    assert "the eval file changed" in compare(SavedPart("b", {"level": 0.9}), last)[0]
+
+
+def test_the_users_name_never_reaches_the_model(folder: Path, engine: Engine) -> None:
+    expected = "{gpa: null, skills: [], schools: [], organizations: [], course_codes: []}"
+    case = "{id: mine, kind: resume, text: Jane Sample built robots., expected: " + expected + "}"
+    (folder / "evals" / "profile.yaml").write_text(f"cases:\n  - {case}\n")
+    models = Models()
+    run(engine, models)
+    assert any("built robots" in prompt for prompt in models.prompts)
+    assert not any("Jane" in prompt or "Sample" in prompt for prompt in models.prompts)
+
+
+def test_own_documents_are_not_sent_without_a_profile_to_take_the_name_from(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (folder / "evals" / "profile.yaml").write_text("cases: []\n")
+    (folder / "profile" / "profile.md").unlink()
+    run(engine, Models(), answer="n")
+    assert "Skipped profile: profile.md is missing" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["extraction", "ranking", "pairs", "profile"])
+@pytest.mark.parametrize("raw", ["# caf\u00e9".encode("cp1252"), b"cases: [", b"cases: 2026-02-30"])
+def test_a_broken_eval_file_only_skips_that_eval(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str], name: str, raw: bytes
+) -> None:
+    (folder / "evals" / f"{name}.yaml").write_bytes(raw)
+    run(engine, Models(), answer="n")
+    out = capsys.readouterr().out
+    assert f"Skipped {name}:" in out and "This makes about" in out
+
+
+def test_an_id_used_twice_is_refused(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (folder / "evals" / "ranking.yaml").write_text(LABELS.replace("id: bad", "id: good"))
+    run(engine, Models(), answer="n")
+    assert "uses an id more than once: good" in capsys.readouterr().out
+
+
+def test_a_blank_answer_costs_one_posting_not_the_eval(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    models = Models()
+    models.blank = "Seller"
+    assert run(engine, models) == 1
+    out = capsys.readouterr().out
+    assert "could not be scored: ['bad']" in out and "ranking stopped" not in out
+    assert load_last_results()["ranking"].numbers["not scored"] == 1
+
+
+def test_ctrl_c_keeps_what_finished_and_closes_the_run(
+    folder: Path, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupt(*_: Any) -> Any:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(evalrun, "run_ranking_eval", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run(engine, Models())
+    assert set(load_last_results()) == {"extraction"}
+    with session_factory(engine)() as session:
+        assert session.scalars(select(RunLog)).one().status == "failed"
+
+
+def test_no_terminal_means_no(folder: Path, engine: Engine) -> None:
+    def closed(_: str) -> str:
+        raise EOFError
+
+    store = InMemoryKeyStore()
+    store.set("api-key-m", "k")
+    models = Models()
+    assert run_evals(engine, store, closed, models.client(), lambda: False) == 0
+    assert models.requests == 0
+
+
+def test_only_the_repository_samples_are_called_made_up(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (folder / "evals" / "pairs.yaml").write_text(
+        (evalrun.REPO_EVALS / "ranking/pairs.yaml").read_text()
+    )
+    run(engine, Models())
+    pairs = capsys.readouterr().out.split("Pair eval")[1].split("Profile eval")[0]
+    assert "made-up" not in pairs
+
+
+def test_a_missing_price_is_mentioned(
+    folder: Path, engine: Engine, capsys: pytest.CaptureFixture[str]
+) -> None:
+    provider = {k: v for k, v in SETTINGS["providers"][0].items() if "mtok" not in k}
+    (folder / "settings.json").write_text(json.dumps({**SETTINGS, "providers": [provider]}))
+    run(engine, Models(), answer="n")
+    assert "Note: 'm' has no prices" in capsys.readouterr().out

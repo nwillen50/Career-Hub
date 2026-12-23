@@ -18,9 +18,10 @@ A file in the data folder's `evals/` wins over the repository's made-up sample:
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from sqlalchemy import Engine, func, select
 from careerhub.core.files import write_private
 from careerhub.core.models import LLMUsage, utcnow
 from careerhub.core.paths import data_dir
-from careerhub.core.runlog import finish_run, start_run
+from careerhub.core.runlog import close_interrupted_runs, finish_run, start_run
 from careerhub.core.secrets import KeyStore
 from careerhub.core.settings import Settings, load_settings
 from careerhub.core.storage import session_factory
@@ -70,6 +71,8 @@ class _Plan:
 
     name: str
     calls: int
+    #: The file it reads: a changed file makes the last run's numbers mean something else.
+    file: Path
     run: Callable[[Router], EvalPart]
 
 
@@ -86,7 +89,8 @@ def _find(mine: str, *samples: str) -> Path | None:
 
 def _origin(path: Path) -> str:
     """Say whether a report is about real data ("sample" files are made up)."""
-    return " (made-up sample)" if path.name in ("sample.yaml", "pairs.yaml") else ""
+    made_up = path.is_relative_to(REPO_EVALS) and path.name != "real.yaml"
+    return " (made-up sample)" if made_up else ""
 
 
 def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
@@ -100,7 +104,7 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         numbers = {name: report.accuracy(name) for name in report.measured()}
         return EvalPart("extraction", report.summary() + _origin(path), numbers)
 
-    return _Plan("extraction", len(cases), run)
+    return _Plan("extraction", len(cases), path, run)
 
 
 def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
@@ -122,6 +126,7 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         numbers = {
             "great filtered out": float(len(report.great_filtered_out)),
             "no in top 10": float(len(report.no_in_top)),
+            "not scored": float(len(report.unscored)),
             **{f"mean score {name}": value for name, value in report.mean_score.items()},
         }
         if report.pair_accuracy is not None:
@@ -131,7 +136,7 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
             text += f"\n  about {MEANINGFUL_LABELS} labels make these numbers mean something"
         return EvalPart("ranking", text, numbers, report.passed and not report.unscored)
 
-    return _Plan("ranking", 2 * len(cases), run)
+    return _Plan("ranking", 2 * len(cases), path, run)
 
 
 def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
@@ -150,21 +155,24 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
         return EvalPart("pairs", report.summary() + _origin(path), numbers, report.passed)
 
-    return _Plan("pairs", 4 * len(pairs), run)
+    return _Plan("pairs", 4 * len(pairs), path, run)
 
 
 def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     path = _find("profile.yaml", "profile/sample.yaml")
     if path is None:
         return "no eval file"
+    doc = load_profile_doc()
+    if doc is None and not path.is_relative_to(REPO_EVALS):
+        return "profile.md is missing, so your name could not be removed from your documents"
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
     def run(router: Router) -> EvalPart:
-        report = profile_evals.run_profile_eval(router, cases, routes)
+        report = profile_evals.run_profile_eval(router, cases, routes, doc)
         text = f"Profile eval: {len(cases)} documents\n  " + report.summary().replace("\n", "\n  ")
         return EvalPart("profile", text + _origin(path), dict(report.accuracy))
 
-    return _Plan("profile", len(cases), run)
+    return _Plan("profile", len(cases), path, run)
 
 
 #: Every eval, in the order it runs.
@@ -176,41 +184,70 @@ PLANS = {
 }
 
 
-def load_last_results() -> dict[str, dict[str, float]]:
-    """Return the numbers of the last run by eval; empty when there is none or it is unreadable."""
+def _fingerprint(path: Path) -> str:
+    """Return a short code that changes whenever the eval file does."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class SavedPart:
+    """One eval's numbers from an earlier run, and the fingerprint of the file they came from."""
+
+    file: str
+    numbers: dict[str, float]
+
+
+def load_last_results() -> dict[str, SavedPart]:
+    """Return the last run's results by eval; empty when there are none or they are unreadable."""
     try:
         saved = json.loads(results_path().read_text(encoding="utf-8"))["evals"]
         return {
-            str(name): {str(k): float(v) for k, v in numbers.items()}
-            for name, numbers in saved.items()
+            str(name): SavedPart(
+                str(part["file"]), {str(k): float(v) for k, v in part["numbers"].items()}
+            )
+            for name, part in saved.items()
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
 
-def _save_results(numbers: dict[str, dict[str, float]], cost: float, now: datetime) -> None:
+def _save_results(parts: dict[str, SavedPart], cost: float, now: datetime) -> None:
     """Keep the numbers for the next comparison. They hold measures only, no posting text."""
     path = results_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    saved = {"at": now.isoformat(), "cost_usd": cost, "evals": numbers}
+    saved = {
+        "at": now.isoformat(),
+        "cost_usd": cost,
+        "evals": {name: asdict(part) for name, part in parts.items()},
+    }
     write_private(path, json.dumps(saved, indent=2) + "\n")
+
+
+_COUNTS = ("great filtered out", "no in top 10", "not scored")
 
 
 def _shown(measure: str, value: float) -> str:
     """Write a number the way its measure reads: a share, a score or gap, or a count."""
     if measure.startswith(("mean score", "gap")):
         return f"{value:.1f}"
-    return f"{value:.0f}" if measure in ("great filtered out", "no in top 10") else f"{value:.0%}"
+    return f"{value:.0f}" if measure in _COUNTS else f"{value:.0%}"
 
 
-def compare(now: dict[str, float], last: dict[str, float]) -> list[str]:
+def compare(now: SavedPart, last: SavedPart | None) -> list[str]:
     """Return one line per measure that changed since the last run, or one saying none did."""
-    if not last:
+    if last is None:
         return ["  no earlier run to compare with"]
+    if last.file != now.file:
+        return ["  the eval file changed since the last run, so there is nothing to compare with"]
     changed = [
-        f"  {name}: {_shown(name, last[name])} last time, {_shown(name, value)} now"
-        for name, value in now.items()
-        if name in last and _shown(name, last[name]) != _shown(name, value)
+        f"  {name}: {_shown(name, last.numbers[name])} last time, {_shown(name, value)} now"
+        for name, value in now.numbers.items()
+        if name in last.numbers and _shown(name, last.numbers[name]) != _shown(name, value)
+    ]
+    changed += [
+        f"  {name}: {_shown(name, value)} last time, could not be measured now"
+        for name, value in last.numbers.items()
+        if name not in now.numbers
     ]
     return changed or ["  same as the last run"]
 
@@ -228,12 +265,14 @@ def run_evals(
     """
     settings = with_catalog(load_settings(), store, local_running).settings
     sessions = session_factory(engine)
-    built = build_router(settings, store, sessions, client).built
+    setup = build_router(settings, store, sessions, client)
+    for problem in setup.problems:
+        print(f"Note: {problem}")
     ready: list[_Plan] = []
     failed = False
     for name, plan_for in PLANS.items():
         try:
-            plan = plan_for(settings, built)
+            plan = plan_for(settings, setup.built)
         except NoRoute:
             plan = "no usable model (hub models routes)"
         except (EvalError, profile_evals.ProfileEvalError) as error:
@@ -246,32 +285,43 @@ def run_evals(
         return 1
     calls = sum(plan.calls for plan in ready)
     print(f"This makes about {calls} model calls, fewer if some answers are already saved.")
-    if ask("Run the evals? [y/N] ").strip().lower() not in ("y", "yes"):
+    try:
+        answer = ask("Run the evals? [y/N] ")
+    except EOFError:  # no terminal to answer from
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
         print("Nothing was run.")
         return 0
     last = load_last_results()
-    numbers = dict(last)  # an eval that doesn't run this time keeps its earlier numbers
+    results = dict(last)  # an eval that doesn't run this time keeps its earlier numbers
     with sessions() as session:
+        close_interrupted_runs(session, RUN_STEP)
         run = start_run(session, RUN_STEP)
-        stopped: Exception | None = None
+        stopped: BaseException | None = None
+        cost = 0.0
         router = build_router(settings, store, sessions, client, run.id).router
-        for plan in ready:
-            print()
-            try:
-                part = plan.run(router)
-            except (ProviderError, BudgetExceeded, PrivacyViolation) as caught:
-                stopped = caught
-                why = caught.reason if isinstance(caught, ProviderError) else str(caught)
-                print(f"{plan.name} stopped: {why}")
-                continue
-            failed = failed or not part.passed
-            print(part.text)
-            print("\n".join(compare(part.numbers, last.get(part.name, {}))))
-            numbers[part.name] = part.numbers
-        cost = session.scalar(
-            select(func.coalesce(func.sum(LLMUsage.cost_usd), 0.0)).where(LLMUsage.run_id == run.id)
-        )
-        finish_run(session, run, items_processed=len(ready), error=stopped)
-    _save_results(numbers, float(cost or 0.0), utcnow())
-    print(f"\nCost: ${float(cost or 0.0):.2f}")
+        try:
+            for plan in ready:
+                print()
+                try:
+                    part = plan.run(router)
+                except (ProviderError, BudgetExceeded, PrivacyViolation) as caught:
+                    stopped = caught
+                    why = caught.reason if isinstance(caught, ProviderError) else str(caught)
+                    print(f"{plan.name} stopped: {why}")
+                    continue
+                failed = failed or not part.passed
+                now = SavedPart(_fingerprint(plan.file), part.numbers)
+                print(part.text)
+                print("\n".join(compare(now, last.get(part.name))))
+                results[part.name] = now
+        except BaseException as caught:  # Ctrl-C too: keep what finished, and close the run
+            stopped = caught
+            raise
+        finally:
+            spent = select(func.sum(LLMUsage.cost_usd)).where(LLMUsage.run_id == run.id)
+            cost = float(session.scalar(spent) or 0.0)
+            finish_run(session, run, items_processed=len(ready), error=stopped)
+            _save_results(results, cost, utcnow())
+    print(f"\nCost: ${cost:.2f}")
     return 1 if failed or stopped is not None else 0

@@ -22,12 +22,14 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Base, Job, Source
 from careerhub.llm import Router
+from careerhub.llm.providers import ProviderError
+from careerhub.llm.router import blames_request
 from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.extract import extract_and_save
@@ -108,11 +110,20 @@ def load_labeled(path: Path) -> list[LabeledPosting]:
     if not path.exists():
         raise EvalError(f"{path} does not exist.")
     try:
-        return _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).cases
-    except (yaml.YAMLError, ValidationError) as error:
+        cases = _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).cases
+    except (OSError, ValueError, yaml.YAMLError) as error:
         raise EvalError(
             f"{path.name} is not a valid ranking eval file ({type(error).__name__})."
         ) from None
+    require_unique_ids(path, [case.id for case in cases])
+    return cases
+
+
+def require_unique_ids(path: Path, ids: Sequence[str]) -> None:
+    """Raise `EvalError` if an id is used twice: both cases would be scored as one posting."""
+    repeated = sorted({name for name in ids if ids.count(name) > 1})
+    if repeated:
+        raise EvalError(f"{path.name} uses an id more than once: {', '.join(repeated)}.")
 
 
 def run_ranking_eval(
@@ -170,14 +181,20 @@ def _run_one(
     """Run one job through the pipeline; return its score, or None if filtered or unscorable."""
     try:
         extract_and_save(session, router, job, extract_routes)
-    except ValidationFailed:
-        pass  # filters and scoring still work without extracted fields
+    except (ValidationFailed, ProviderError) as error:
+        if isinstance(error, ProviderError) and not blames_request(error):
+            raise  # the model is down, which says nothing about this posting
+        # filters and scoring still work without extracted fields
     assessment = assess_filters(session, job, constraints)
     if not assessment.filter_passed:
         return None
     try:
         score_job(session, router, job, doc, rubric, score_routes)
     except (ValidationFailed, ScoringError):
+        return None
+    except ProviderError as error:
+        if not blames_request(error):
+            raise
         return None
     return assessment.fit_score
 
