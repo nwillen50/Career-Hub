@@ -110,6 +110,7 @@ from careerhub.web.grouping import group_by_place
 from careerhub.web.job_detail import gather_job
 from careerhub.web.localtime import local_stamp
 from careerhub.web.people_view import gather_contacts, gather_interactions, people_choices
+from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
@@ -600,6 +601,7 @@ def create_app(
         )
 
     add_source_routes(app, open_session)
+    add_plan_routes(app, open_session)
 
     def add_job_page(
         request: Request, form: AddJobForm, problem: str | None, status: int

@@ -1,4 +1,6 @@
-"""What the Plan tab shows (CH-143): the weekly plan, read-only, nothing written to any calendar.
+"""What the Plan tab shows (CH-143, CH-241): a suggested plan, or the one the user kept.
+
+Reading changes nothing, and nothing is written to any calendar; `plan_actions` has the buttons.
 
 The plan itself comes from `suggest_week` (ADR-0027); this module only arranges it for a page:
 blocks grouped by day, how much of the time budget is used, which free/busy sources were used, and
@@ -7,7 +9,7 @@ any calendar problem in words. A calendar that cannot be read never breaks the p
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,8 +18,16 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import utcnow
 from careerhub.core.settings import Settings, load_settings
-from careerhub.modules.plan import suggest_week
+from careerhub.modules.plan import WeekPlan, suggest_week
 from careerhub.modules.plan.ics import IcsError
+from careerhub.modules.plan.kept import (
+    PLAN_LENGTH,
+    KeptBlock,
+    Progress,
+    kept_blocks,
+    minutes_done_since,
+    progress,
+)
 from careerhub.profile.files import load_preferences
 
 
@@ -30,6 +40,9 @@ class BlockView:
     title: str
     minutes: int
     due: str | None
+    #: For a kept plan: the saved block's id, and "open", "done", "tracker" (done there), "dropped".
+    block_id: int | None = None
+    state: str = "open"
 
 
 @dataclass(frozen=True)
@@ -50,6 +63,18 @@ class PlanView:
     budget_minutes: int = 0
     sources: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    #: Set when the user kept a plan: how much of it is done.
+    progress: Progress | None = None
+
+    @property
+    def done_text(self) -> str:
+        """Describe progress, such as "2 of 5 blocks done, 3h of 6h 30m"."""
+        p = self.progress
+        if p is None:
+            return ""
+        blocks = "block" if p.total == 1 else "blocks"
+        minutes = f"{_hours(p.done_minutes)} of {_hours(p.total_minutes)}"
+        return f"{p.done} of {p.total} {blocks} done, {minutes}"
 
     @property
     def used(self) -> str:
@@ -73,39 +98,69 @@ def sources_used(settings: Settings) -> list[str]:
     return parts
 
 
+def suggest(session: Session, now: datetime) -> WeekPlan:
+    """Suggest the next seven days, within the budget left after what was done this past week."""
+    preferences = load_preferences()
+    budget = preferences.weekly_time_budget_hours if preferences else 5.0
+    left = budget - minutes_done_since(session, now - PLAN_LENGTH) / 60
+    settings = load_settings()
+    return suggest_week(
+        session, settings, max(left, 0.0), now, preferences.plan if preferences else None
+    )
+
+
+def _block_view(
+    title: str, start: datetime, end: datetime, due: datetime | None, zone: ZoneInfo
+) -> tuple[date, BlockView]:
+    """Return a block's day and how it is shown, in the user's timezone."""
+    minutes = int((end - start).total_seconds() // 60)
+    start, end = start.astimezone(zone), end.astimezone(zone)
+    due_day = due.astimezone(zone).strftime("%a %b %d") if due else None
+    view = BlockView(start.strftime("%H:%M"), end.strftime("%H:%M"), title, minutes, due_day)
+    return start.date(), view
+
+
+def _by_day(blocks: list[tuple[date, BlockView]]) -> list[DayView]:
+    """Group blocks under a heading per day."""
+    days: dict[date, list[BlockView]] = {}
+    for day, view in blocks:
+        days.setdefault(day, []).append(view)
+    return [DayView(day.strftime("%A, %b %d"), days[day]) for day in sorted(days)]
+
+
+def _kept_view(kept: list[KeptBlock], zone: ZoneInfo) -> PlanView:
+    """Arrange the plan the user kept, with what is done."""
+    views = []
+    for item in kept:
+        block = item.block
+        day, view = _block_view(block.title, block.starts_at, block.ends_at, block.due, zone)
+        state = "tracker" if item.from_tracker else item.state
+        views.append((day, replace(view, block_id=block.id, state=state)))
+    return PlanView(days=_by_day(views), progress=progress(kept))
+
+
 def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
-    """Build the plan for the next seven days as of `now`."""
+    """Return the kept plan if there is one, else a suggestion for the seven days from `now`."""
     now = now or utcnow()
     settings = load_settings()
+    zone = ZoneInfo(settings.timezone)
+    kept = kept_blocks(session, now)
+    if kept:
+        return _kept_view(kept, zone)
     preferences = load_preferences()
     budget = preferences.weekly_time_budget_hours if preferences else 5.0
     sources = sources_used(settings)
     try:
-        plan = suggest_week(
-            session, settings, budget, now, preferences.plan if preferences else None
-        )
+        plan = suggest(session, now)
     except IcsError as error:
         return PlanView(
             budget_minutes=int(budget * 60),
             sources=sources,
             problems=[f"A calendar file could not be read, so no plan was made: {error}"],
         )
-    zone = ZoneInfo(settings.timezone)
-    days: dict[date, list[BlockView]] = {}
-    for block in plan.blocks:
-        start, end = block.start.astimezone(zone), block.end.astimezone(zone)
-        due = block.task.due.astimezone(zone).strftime("%a %b %d") if block.task.due else None
-        days.setdefault(start.date(), []).append(
-            BlockView(
-                start.strftime("%H:%M"),
-                end.strftime("%H:%M"),
-                block.task.title,
-                int((block.end - block.start).total_seconds() // 60),
-                due,
-            )
-        )
+    blocks = [_block_view(b.task.title, b.start, b.end, b.task.due, zone) for b in plan.blocks]
     return PlanView(
-        days=[DayView(day.strftime("%A, %b %d"), days[day]) for day in sorted(days)],
+        days=_by_day(blocks),
         unplaced=[f"{item.task.title} ({item.reason})" for item in plan.unplaced],
         planned_minutes=plan.planned_minutes,
         budget_minutes=plan.budget_minutes,

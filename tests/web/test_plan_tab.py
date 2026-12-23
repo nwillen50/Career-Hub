@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from test_today import add_job  # noqa: F401  (saved-data helper)
 
 from careerhub.core.migrate import migrate
+from careerhub.core.models import PlanBlock
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import Settings, save_settings
 from careerhub.core.storage import open_engine, session_factory
@@ -110,8 +111,9 @@ def test_the_page_is_read_only_and_passes_the_accessibility_checks(session: Sess
     add_job(session, 1, 80)
     c = web(session)
     html = c.get("/plan").text
-    assert check_page(html) == [] and "<form" in html  # only the end-session form
-    assert html.count("<form") == 1
+    # Two forms: "End this session" and "Keep this plan" (CH-241). Loading the page saves nothing.
+    assert check_page(html) == [] and html.count("<form") == 2
+    assert session.query(PlanBlock).count() == 0
 
 
 def test_sources_text_lists_files_by_name_only() -> None:

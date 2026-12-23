@@ -55,6 +55,7 @@ that supersedes the old one.
 | [0047](0047-keep-yaml-comments.md) | Editing the user's YAML keeps comments and layout (ruamel.yaml, writing only) | Accepted |
 | [0048](0048-menubar-helper-with-rumps.md) | The menu-bar helper is a small Python program using rumps, reading `hub attention --json` | Accepted |
 | [0049](0049-close-deadlines-rank-higher.md) | A close deadline adds a few points to a job's place in the order, never to its score | Accepted |
+| [0050](0050-keeping-a-weekly-plan.md) | The weekly plan is saved only when the user keeps it; progress comes from their marks and the Tracker | Accepted |
 
 ## Template
 

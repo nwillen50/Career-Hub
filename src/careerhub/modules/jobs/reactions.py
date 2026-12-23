@@ -86,6 +86,18 @@ def handled_job_ids(session: Session) -> set[int]:
     return reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
 
 
+def applied_job_ids(session: Session) -> set[int]:
+    """Return jobs applied for (or further along), by the Tracker or, without one, a reaction."""
+    tracked = {row.job_id: row.status for row in session.scalars(select(Application))}
+    newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
+    reacted = session.scalars(
+        select(Feedback.job_id).where(Feedback.id.in_(newest), Feedback.reaction == "applied")
+    )
+    return {i for i, status in tracked.items() if status not in TO_APPLY_STATUSES} | {
+        job_id for job_id in reacted if job_id not in tracked
+    }
+
+
 def settled_job_ids(session: Session) -> set[int]:
     """Return jobs with nothing left to plan: applied for (or further), or not interested.
 
@@ -94,18 +106,10 @@ def settled_job_ids(session: Session) -> set[int]:
     still want to apply.
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
-    reactions = {
-        row.job_id: row.reaction
-        for row in session.scalars(select(Feedback).where(Feedback.id.in_(newest)))
-    }
-    tracked = {row.job_id: row.status for row in session.scalars(select(Application))}
-    settled = {job_id for job_id, status in tracked.items() if status not in TO_APPLY_STATUSES}
-    settled |= {job_id for job_id, given in reactions.items() if given == "not_interested"}
-    return settled | {
-        job_id
-        for job_id, given in reactions.items()
-        if given == "applied" and job_id not in tracked
-    }
+    declined = select(Feedback.job_id).where(
+        Feedback.id.in_(newest), Feedback.reaction == "not_interested"
+    )
+    return applied_job_ids(session) | set(session.scalars(declined))
 
 
 def current_reaction(session: Session, job_id: int) -> str | None:

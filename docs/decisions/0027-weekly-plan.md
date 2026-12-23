@@ -24,8 +24,8 @@ blocks on the calendar after approval is Later. Weekly time budget is in `prefer
    calendar busy time.
 5. **Nothing is dropped silently:** tasks that don't fit are listed with the reason (budget used up,
    no gap long enough, nothing before the deadline, remaining days already full).
-6. No `Plan` table yet: the plan is computed on demand. Tracking completion (plan vs. actual) comes
-   with the Tracker.
+6. A suggestion is computed on demand and never saved. A plan the user keeps is saved and followed:
+   [ADR-0050](0050-keeping-a-weekly-plan.md) (CH-241).
 
 ## Evidence
 

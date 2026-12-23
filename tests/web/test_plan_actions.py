@@ -1,0 +1,81 @@
+"""The Plan tab's buttons (CH-241)."""
+
+from __future__ import annotations
+
+import re
+from datetime import timedelta
+
+import pytest
+import test_plan_tab
+from a11y import check_page
+from sqlalchemy.orm import Session
+from test_plan_tab import MONDAY, web
+from test_reactions import post
+from test_today import add_job
+
+from careerhub.core.models import PlanBlock, utcnow
+from careerhub.core.settings import Settings, save_settings
+from careerhub.modules.jobs.applications import track
+from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done
+from careerhub.web.plan_view import gather_plan, suggest
+
+session = test_plan_tab.session  # the same empty database
+
+
+@pytest.fixture
+def kept(session: Session) -> Session:
+    """Two ranked jobs and their plan, kept now."""
+    for n in (1, 2):
+        add_job(session, n, 90 - n, title=f"Role <{n}>")
+    keep_plan(session, suggest(session, MONDAY), utcnow())
+    return session
+
+
+def test_keep_mark_done_and_make_a_new_plan(session: Session) -> None:
+    add_job(session, 1, 90)
+    client = web(session)
+    assert "Keep this plan" in client.get("/plan").text
+    assert post(client, "/plan/keep", "").status_code == 303
+    html = client.get("/plan").text
+    total = len(kept_blocks(session, utcnow()))
+    assert total >= 1 and f"0 of {total} block" in html and check_page(html) == []
+    post(client, "/plan/keep", "")  # a second press changes nothing
+    assert session.query(PlanBlock).count() == total
+    done = re.search(r"/plan/blocks/\d+/done", html)
+    assert done
+    post(client, done.group(), "")
+    html = client.get("/plan").text
+    assert f"1 of {total} block" in html and "Not done" in html and check_page(html) == []
+    post(client, "/plan/new", "")
+    assert "Progress on this week" not in client.get("/plan").text
+
+
+def test_titles_are_escaped_and_the_tracker_marks_a_block_done(kept: Session) -> None:
+    track(kept, 1, "applied")
+    html = web(kept).get("/plan").text
+    assert "Role &lt;1&gt;" in html and "Role <1>" not in html
+    assert "(from the Tracker)" in html and check_page(html) == []
+
+
+def test_a_kept_plan_shows_local_times_and_stays_put(kept: Session) -> None:
+    before = gather_plan(kept, utcnow())
+    assert before == gather_plan(kept, utcnow() + timedelta(days=2))
+    save_settings(Settings(timezone="Asia/Tokyo"))
+    assert before.days[0].blocks[0].start != gather_plan(kept, utcnow()).days[0].blocks[0].start
+
+
+def test_finished_time_comes_off_the_next_budget(kept: Session) -> None:
+    now = utcnow()
+    first = kept_blocks(kept, now)[0]
+    set_done(kept, first.block.id, True, now)
+    assert suggest(kept, now).budget_minutes == 300 - first.minutes
+
+
+def test_bad_requests_are_refused(kept: Session) -> None:
+    client = web(kept)
+    assert post(client, "/plan/new", "", token="wrong").status_code == 403
+    assert post(client, "/plan/blocks/0/done", "").status_code == 422
+    assert post(client, "/plan/blocks/1/delete", "").status_code == 422
+    assert post(client, "/plan/blocks/999/done", "").status_code == 303  # an old page: no change
+    assert client.get("/plan/keep").status_code == 405
+    assert all(b.state == "open" for b in kept_blocks(kept, utcnow()))

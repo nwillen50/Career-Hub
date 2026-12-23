@@ -12,7 +12,8 @@ ADR-0043).
 | `job_detail` | One job: summary, visa flag, score breakdown, people you know there | CH-141 | Built |
 | `tracker_view` | Tracker: applications, saved views, inline edits, CSV export | CH-142, CH-157 | Built |
 | `people_view` | Contacts and Interactions tabs | CH-171 | Built |
-| `plan_view` | Plan: the weekly plan's suggested blocks | CH-143 | Built |
+| `plan_view` | Plan: suggested blocks, or the kept plan with progress | CH-143, CH-241 |
+| `plan_actions` | Plan's buttons: keep a plan, mark a block done, make a new plan | CH-241 | Built |
 | `status_view` | System status: runs, sources, spending, models, readiness, what waits on you | CH-144 | Built |
 | `browse_view` | Browse tab: every open job (scored first, then those not scored yet), search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
 | `add_job` | `/add-job`: add a job by link, with the rules of `hub add-job` | CH-247 | Built |
