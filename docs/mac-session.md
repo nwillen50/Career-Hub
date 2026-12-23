@@ -159,6 +159,18 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] In `careerhub.log`, a model skipped for the daily cap appears once per run with its reason,
   not once per posting; the run summary still counts every posting that waits.
 
+## Evals and odd input (CH-227 to CH-232)
+
+- [ ] `uv run hub models check` says OK for Gemini. (Before CH-227 a working Gemini key could show as
+  failed, because its tiny test call was used up by thinking.)
+- [ ] Label about 30 postings (Browse, "Label postings"), then run `uv run hub eval`. Success: it says
+  how many model calls it will make and asks first; each eval prints a result and the cost is shown.
+  Run it again: it says "same as the last run" and costs nothing.
+- [ ] After a night with Gemini on a paid key, compare that night's cost in System status with Google's
+  bill. CH-227 counts Gemini's thinking tokens at the output price.
+- [ ] After `uv run hub nightly`, look in the summary for "could not be read and were skipped". A few are
+  normal; if one company skips most of its postings, its format has changed, so file a bug.
+
 ## Copy buttons on Contacts (CH-204)
 
 - [ ] In `hub web`, open Contacts. Point at one email: only its copy icon appears (not the phone's).
