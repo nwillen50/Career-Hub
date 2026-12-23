@@ -57,12 +57,17 @@ def stated_date(payload: object) -> date | None:
     return None
 
 
-def posting_date(job: Job) -> tuple[date, str]:
-    """Return (the posting's date, where it came from: "source" or "first seen")."""
+def posting_date(job: Job, zone: tzinfo = UTC) -> tuple[date, str]:
+    """Return (the posting's date, where it came from: "source" or "first seen").
+
+    The day a job was first seen is the day in `zone`.
+    """
     stated = stated_date(job.raw_payload)
-    return (stated, "source") if stated else (job.first_seen_at.date(), "first seen")
+    return (
+        (stated, "source") if stated else (job.first_seen_at.astimezone(zone).date(), "first seen")
+    )
 
 
-def age_days(job: Job, now: datetime) -> int:
-    """Return how many whole days old the posting is on `now` (never negative)."""
-    return max(0, (now.date() - posting_date(job)[0]).days)
+def age_days(job: Job, now: datetime, zone: tzinfo = UTC) -> int:
+    """Return how many whole days old the posting is on `now`, in `zone`'s days (never negative)."""
+    return max(0, (now.astimezone(zone).date() - posting_date(job, zone)[0]).days)

@@ -187,7 +187,7 @@ def _footnotes(job: Job, now: datetime, adjustments: Mapping[str, Any]) -> tuple
     `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`).
     """
     penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
-    days = age_days(job, now)
+    days = age_days(job, now, adjustments["zone"])
     age = "Posted today" if days == 0 else f"Posted {days} day{'s' if days != 1 else ''} ago"
     if days > stale_days:
         weeks = stale_days // 7
