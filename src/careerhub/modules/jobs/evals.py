@@ -107,11 +107,14 @@ class EvalReport:
         counted = self.counted[name] if name in OPTIONAL_FIELDS else self.total
         return self.correct[name] / counted if counted else 0.0
 
+    def measured(self) -> list[str]:
+        """Return the fields that were measured, in report order."""
+        return [*FIELDS, *(name for name in OPTIONAL_FIELDS if self.counted[name])]
+
     def summary(self) -> str:
         """Render the report as plain text."""
         lines = [f"Extraction eval: {self.total} cases"]
-        measured = [*FIELDS, *(n for n in OPTIONAL_FIELDS if self.counted[n])]
-        lines += [f"  {name}: {self.accuracy(name):.0%}" for name in measured]
+        lines += [f"  {name}: {self.accuracy(name):.0%}" for name in self.measured()]
         lines += [
             f"  miss: {m.case_id} {m.field}: expected {m.expected!r}, got {m.got!r}"
             for m in self.misses

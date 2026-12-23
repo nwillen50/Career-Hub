@@ -3,6 +3,17 @@
 Hand-checked data that measures whether a model task is accurate. An eval gates every change to
 its prompt or model (PRD, "Evaluation and quality").
 
+## `hub eval`
+
+Runs every eval below that has a file, prints each result with what changed since the last run, and
+the cost. It says roughly how many model calls it will make and asks first. It changes no job or
+score; the numbers for the next comparison go in `evals/results.json` in your data folder.
+
+It uses your own file from `evals/` in the data folder when there is one (`extraction.yaml`,
+`ranking.yaml`, `pairs.yaml`, `profile.yaml`), and otherwise the files here. The ranking eval runs only
+on your own labels. It exits with 1 when an eval stops or fails: a great posting filtered out, more
+than one "no" in the top 10, a posting that couldn't be scored, or a pair that breaks its rule.
+
 ## `extraction/`
 
 - `sample.yaml`: three made-up postings in the file format, used by the tests.
@@ -28,7 +39,7 @@ report = run_extraction_eval(
 print(report.summary())
 ```
 
-A `hub eval extract` command arrives with CH-64, which builds the router from settings.
+`hub eval` runs this with the models in your settings (see below).
 
 ## `ranking/`
 

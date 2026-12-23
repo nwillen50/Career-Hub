@@ -6,6 +6,7 @@
 | `catchup` | Decides whether to run a night that was skipped on battery | CH-181 |
 | `power` | Whether the Mac is plugged in | CH-163 |
 | `menubar` | `hub menubar`: the menu-bar icon and Open Today (Mac only) | CH-191 |
+| `evalrun` | `hub eval`: every eval in one command, compared with the last run | CH-232 |
 | `demo` | `hub demo`: the web app on invented data in its own folder | CH-192 |
 | `schedule` | Renders and writes the launchd job (`hub schedule install`); the user starts it | CH-71 |
 | `pipeline` | `run_nightly`: ingest, understand, prioritize, write the page, back up | CH-70 |

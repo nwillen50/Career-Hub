@@ -53,6 +53,7 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub cache clear [--expired]` | Delete saved model answers |
 | `hub nightly [--if-plugged-in \| --catch-up]` | Run the whole pipeline once: ingest, extract, filter, score, tailor, write the shortlist page (with warm paths), back up. With `--if-plugged-in`, a Mac on battery skips the night (and records the skip). `--catch-up`, run every 30 minutes by its own launchd job, runs a skipped night once the Mac is plugged in, before `catchup_until` (default 08:00) |
 | `hub refresh` | A light midday run: new jobs and filters only, no paid models |
+| `hub eval` | Check how well postings are read and ranked, on example postings and the ones you labeled; compares with the last run and shows the cost. Says how many model calls it makes and asks first |
 | `hub score --all` | Score every job again on the next nightly run |
 | `hub menubar` | The menu-bar icon with the count and an "Open Today" item (Mac only; `uv sync --extra menubar`; start at login with `menubar_on`) |
 | `hub web [--port N]` | The local web app on 127.0.0.1; prints a private link to open |
@@ -108,7 +109,7 @@ src/careerhub/        the application, one package per layer
   power.py            reads whether the Mac is plugged in (step 10)
   catchup.py          decides whether to run a night that was skipped on battery (CH-181)
 tests/                tests, mirroring src/
-evals/                evaluation sets and samples for hub eval
+evals/                evaluation sets and samples for `hub eval`
 spikes/               short experiments that answer one question before we commit to a design
 docs/prd/             the product requirements (prd.md) and the team (team.md)
 docs/decisions/       architecture decision records (why things are the way they are)

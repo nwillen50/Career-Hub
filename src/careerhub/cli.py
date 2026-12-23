@@ -169,6 +169,8 @@ USAGE = """Usage:
   hub profile facts                         (what was read from your resume and transcript)
   hub profile facts accept <number|all> | reject <number>
   hub score --all                           (score every job again on the next nightly run)
+  hub eval                                   (check how well postings are read and ranked; says how
+                                             many model calls it makes, and asks first)
   hub shortlist build                        (write the shortlist page)
   hub sources list
   hub sources add <kind> <name> <url>     (saved as proposed; nothing is fetched yet)
@@ -268,6 +270,8 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
             return _models(store, args[1:])
         if args[:2] == ["cache", "clear"] and args[2:] in ([], ["--expired"]):
             return _cache_clear(store, expired_only=bool(args[2:]))
+        if args == ["eval"]:
+            return _eval(store)
         if args == ["shortlist", "build"]:
             return _with_session(store, _shortlist_build)
         if args[:2] == ["sources", "list"] and len(args) == 2:
@@ -414,6 +418,16 @@ def _people_tag(session: Session, person_id: int, how_known: str, school: str | 
     shown = f" (school: {', '.join(person.schools)})" if school and person.schools else ""
     print(f"{person.full_name}: {person.how_known or '(cleared)'}{shown}")
     return 0
+
+
+def _eval(store: KeyStore) -> int:
+    """Run every eval and compare with the last run (see `evalrun.py`)."""
+    from careerhub.evalrun import run_evals
+
+    # The router logs each call on its own connection while this one is open.
+    engine = open_database(store, one_connection_per_use=True)
+    migrate(engine)
+    return run_evals(engine, store)
 
 
 def _import_linkedin(session: Session, path: Path | None = None) -> int:

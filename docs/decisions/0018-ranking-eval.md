@@ -40,5 +40,5 @@ postings are listed; bad files and bare `no` handled.
 ## Consequences
 
 - Each run makes real model calls (cost) when run for real; the response cache keeps reruns cheap.
-- `hub eval` (one command for all evals, with comparison to the last run and cost) is a later
-  ticket once there is real data to run it on.
+- `hub eval` (one command for all evals, with comparison to the last run and cost) was left for a
+  later ticket: CH-232, built in `evalrun.py`.
