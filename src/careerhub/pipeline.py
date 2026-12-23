@@ -256,6 +256,8 @@ def _run(
             session.commit()
             report.sources_failed += 1
             report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
+    if not report.sources_ok and not report.sources_failed:
+        report.notes.append("no job source is approved yet; approve one on System status")
     ghosted = mark_ghosted(session, settings.ghost_after_days)
     if ghosted:
         report.notes.append(
@@ -413,6 +415,10 @@ def _understand_and_rank(
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
+    if jobs and report.filtered_out == len(jobs):
+        report.notes.append(
+            f"your filters removed all {len(jobs)} open jobs; Browse can show each with its reason"
+        )
     if light:
         return
     if doc is not None:
