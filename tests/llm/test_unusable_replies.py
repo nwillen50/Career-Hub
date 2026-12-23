@@ -13,9 +13,11 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from careerhub.core.migrate import migrate
 from careerhub.core.models import LLMUsage
-from careerhub.core.secrets import new_database_key
+from careerhub.core.secrets import InMemoryKeyStore, new_database_key
+from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import Destination, LLMRequest, PrivacyTier
+from careerhub.llm.commands import models_check
 from careerhub.llm.cost import CostLog, Price
 from careerhub.llm.fake import FakeProvider
 from careerhub.llm.providers import (
@@ -87,6 +89,8 @@ def fail(router: Router, times: int) -> None:
         ("anthropic", {"content": None}),
         ("anthropic", {"content": [{"type": "text", "text": None}]}),
         ("anthropic", "text"),
+        ("anthropic", {"content": [], "stop_reason": "refusal"}),
+        ("openai", {"choices": [{"message": {"content": "  "}}]}),
     ],
 )
 def test_a_reply_without_text_is_a_provider_error_not_a_crash(kind: str, body: Any) -> None:
@@ -176,3 +180,16 @@ def test_the_daily_cap_resets_when_a_run_passes_midnight_pacific(
         router.complete(ASK, "m")
     now[0] += timedelta(minutes=2)
     assert router.complete(ASK, "m").text == "ok"
+
+
+def test_models_check_says_ok_when_a_model_only_had_room_to_think(
+    sessions: sessionmaker[Session], capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = InMemoryKeyStore()
+    store.set("api-key-g", "key")
+    provider = {"name": "g", "kind": "google", "model": "m"}
+    prices = {"input_per_mtok": 0, "output_per_mtok": 0}
+    settings = Settings.model_validate({"providers": [{**provider, **prices}]})
+    client = httpx.Client(transport=httpx.MockTransport(Server((200, NO_TEXT))._reply))
+    assert models_check(settings, store, sessions, client, lambda: False) == 0
+    assert "g: OK" in capsys.readouterr().out
