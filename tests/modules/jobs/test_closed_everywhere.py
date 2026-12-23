@@ -126,3 +126,38 @@ def test_links_lead_to_the_original_so_a_third_source_adds_no_second_card(boards
         boards.session.commit()
         visible = only_visible_copies(select(Job).where(Job.status != "closed"))
         assert len(boards.session.scalars(visible).all()) == 1
+
+
+def visible(boards: Boards) -> set[str]:
+    query = only_visible_copies(select(Job).where(Job.status != "closed"))
+    return {job.external_id for job in boards.session.scalars(query)}
+
+
+def test_a_second_opening_shows_after_a_repost(boards: Boards) -> None:
+    boards.night([ENGINEER], [("m1", "Engineer")])
+    boards.night([("a9", "Engineer")], [("m1", "Engineer")])
+    boards.night([("a9", "Engineer"), ("a2", "Engineer")], [("m1", "Engineer")])
+    assert visible(boards) == {"m1", "a2"}  # one for each opening
+
+
+def test_a_cut_off_listing_does_not_hide_a_second_opening(boards: Boards) -> None:
+    """The first posting was missing only because the listing was cut short."""
+    boards.night([ENGINEER], [("m1", "Engineer")])
+    boards.night([("a2", "Engineer")], [("m1", "Engineer")], cut_off=True)
+    boards.night([ENGINEER, ("a2", "Engineer")], [("m1", "Engineer")])
+    assert visible(boards) == {"a1", "a2"}
+
+
+def test_two_openings_pair_up_with_two_on_the_search_site(boards: Boards) -> None:
+    """The second one was left apart, so a job that was turned down came back."""
+    boards.night([], [("m1", "Engineer"), ("m2", "Engineer")])
+    react(boards.session, 2, "not_interested")
+    boards.night([ENGINEER, ("a2", "Engineer")], [("m1", "Engineer"), ("m2", "Engineer")])
+    assert visible(boards) == {"m1", "m2"} and boards.shown() == (1, 1, 1)
+
+
+def test_a_posting_that_comes_back_does_not_hide_the_one_that_replaced_it(boards: Boards) -> None:
+    boards.night([ENGINEER], [("m1", "Engineer")])
+    boards.night([("a2", "Engineer")], [("m1", "Engineer")])
+    boards.night([ENGINEER, ("a2", "Engineer")], [("m1", "Engineer")])
+    assert visible(boards) == {"a1", "a2"}
