@@ -247,3 +247,14 @@ def test_the_csv_dates_use_the_users_timezone_like_the_page(
 def test_save_buttons_say_which_row_they_save(session: Session) -> None:
     tracked(session)
     assert 'aria-label="Save changes for Role 1 at Acme"' in web(session).get("/tracker").text
+
+
+def test_a_refused_edit_keeps_what_was_typed(session: Session) -> None:
+    application = tracked(session)[0]
+    body = "status=interviewing&follow_up=12026-12-24&next_step=Call+Ada+%3Cb%3E"
+    html = post(web(session), f"/applications/{application.id}", body, htmx=True).text
+    assert "not understood" in html and 'value="Call Ada &lt;b&gt;"' in html
+    assert 'value="12026-12-24"' in html
+    assert '<option value="interviewing" selected>' in html
+    session.expire_all()
+    assert (application.status, application.next_step) == ("applied", None)

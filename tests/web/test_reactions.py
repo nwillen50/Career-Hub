@@ -291,3 +291,17 @@ def test_undo_leaves_what_the_user_changed_in_the_tracker_since(session: Session
     track(session, job.id, "interviewing")
     assert undo(session, job.id)
     assert tracked(session, job.id) == ("interviewing", None)
+
+
+@pytest.mark.parametrize("wrong", ["not_interested", "applied"])
+def test_undo_keeps_how_long_an_application_has_waited(session: Session, wrong: str) -> None:
+    """A new row looked just added, so "over a week" and Ghosted started counting again."""
+    job = add_job(session, 1, 80)
+    application = track(session, job.id, "interested")
+    old = datetime(2026, 1, 5, 17, tzinfo=UTC)
+    application.created_at = application.updated_at = old
+    session.commit()
+    react(session, job.id, wrong)
+    assert undo(session, job.id)
+    row = session.query(Application).one()
+    assert (row.status, row.created_at, row.updated_at) == ("interested", old, old)
