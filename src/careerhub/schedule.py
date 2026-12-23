@@ -140,6 +140,22 @@ def install_plist(
     return path
 
 
+def remove_other_plists(keep: set[str], folder: Path | None = None) -> list[str]:
+    """Remove Career Hub's own job files whose label isn't in `keep`; return those labels.
+
+    A job switched off in the settings would otherwise load again at the next login. Only the file
+    is removed: stopping a job that is running is the user's call, like starting it.
+    """
+    folder = folder or agents_dir()
+    removed = []
+    for label in sorted(set(_JOBS.values()) - keep):
+        path = folder / f"{label}.plist"
+        if path.exists():
+            path.unlink()
+            removed.append(label)
+    return removed
+
+
 def launchctl_commands(path: Path, label: str = LABEL) -> tuple[str, str]:
     """Return the commands to start and to stop the job, for the user to run."""
     domain = f"gui/{os.getuid()}"
