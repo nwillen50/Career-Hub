@@ -115,8 +115,9 @@ def read_listing(records: object, normalize: Callable[[Any], NormalizedJob]) -> 
             jobs.append(_clean(normalize(record)))
         except (KeyError, TypeError, AttributeError, ValueError):
             jobs.skipped += 1
-            if isinstance(record, dict) and isinstance(record.get("id"), str | int):
-                jobs.unread_ids.add(str(record["id"]))
+            given = record.get("id") if isinstance(record, dict) else None
+            if isinstance(given, str | int) and not isinstance(given, bool) and str(given).strip():
+                jobs.unread_ids.add(str(given).strip())
     if jobs.skipped and not jobs:
         raise TypeError("no posting in the listing could be read")
     return jobs
@@ -164,8 +165,9 @@ def ingest_source(
         source.config = {k: v for k, v in source.config.items() if k not in _STREAK_KEYS}
     skipped = jobs.skipped if isinstance(jobs, Listing) else 0
     unread_ids = jobs.unread_ids if isinstance(jobs, Listing) else set()
-    if skipped > len(unread_ids):
-        partial = True  # one of them may be a job we already have, so nothing counts as missing
+    # A skipped posting with no id may be any job we already have, so nothing counts as missing.
+    unknown = skipped > len(unread_ids)
+    partial = partial or unknown
     if not partial and jobs:
         listed = {job.external_id for job in jobs} | unread_ids
         note = _check_sharp_drop(session, source, listed, client, check_gone)
@@ -174,7 +176,13 @@ def ingest_source(
         unread = f"{source.name}: {skipped} posting(s) could not be read and were skipped"
         note = f"{note}; {unread}" if note else unread
     report = store_jobs(
-        session, source, jobs, partial=partial, aliases=aliases, still_listed=unread_ids
+        session,
+        source,
+        jobs,
+        partial=partial,
+        close_missing=not unknown,
+        aliases=aliases,
+        still_listed=unread_ids,
     )
     source.health = "ok"
     source.last_fetched_at = utcnow()

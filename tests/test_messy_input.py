@@ -105,6 +105,46 @@ def test_a_damaged_file_still_has_the_name_removed(tmp_path: Path, data: bytes) 
     assert "Jos" not in safe and "ez" not in safe
 
 
+@pytest.mark.parametrize(
+    "name, text, encoding",
+    [
+        ("José Smith", "José Smith\n• Built\n• Sold\n• Led", "cp1252"),
+        ("André Smith", "ANDRÉ\u00a0SMITH", "cp1252"),
+        ("André Smith", "ANDRÉ’S PORTFOLIO", "cp1252"),
+        ("André Smith", "“ANDRÉ” SMITH", "cp1252"),
+        ("José Smith", "José\u00a0– Engineer", "cp1252"),
+        ("Šimon Žižek", "Šimon Žižek", "cp1252"),
+        ("José Muñoz", "José Muñoz", "mac_roman"),
+        ("Lech Wałęsa", "Lech Wałęsa", "cp1250"),
+        ("José Muñoz", "Jose Munoz", "ascii"),
+        ("Jose Munoz", "José Muñoz", "utf-8"),
+        ("Łukasz Żak", "Lukasz Zak", "ascii"),
+        ("Søren Strauß", "Soren Strauss", "ascii"),
+    ],
+)
+def test_the_name_is_removed_in_any_encoding_and_with_or_without_accents(
+    tmp_path: Path, name: str, text: str, encoding: str
+) -> None:
+    path = tmp_path / "resume.txt"
+    path.write_bytes(text.encode(encoding))
+    safe = personal_text(read_document(path).text, name, [])
+    assert "[name]" in safe
+    for part in name.split():
+        assert part[1:3].lower() not in safe.lower().replace("[name]", ""), safe
+
+
+def test_mixed_encodings_and_other_scripts_are_read() -> None:
+    mixed = "José\n".encode() + b"\x95 one\n\x95 two\n" + "Muñoz".encode()
+    assert decode_text(mixed) == "José\n• one\n• two\nMuñoz"
+    for text in ("Pythonの経験", "proﬁle 😀 Nguyễn", "Иван Петров", "Ștefan Țurcanu", "Ελένη"):
+        assert decode_text(text.encode()) == text
+
+
+def test_similar_words_are_not_taken_for_the_name() -> None:
+    kept = "Annual results – 5 roses, Joseph, anne"
+    assert personal_text(kept, "Ann José", []) == personal_text(kept, "", [])
+
+
 def test_windows_text_with_many_accents_is_not_read_as_utf8() -> None:
     text = "Café à Zürich, naïve résumé – “ça va”"
     assert decode_text(text.encode("cp1252")) == text
