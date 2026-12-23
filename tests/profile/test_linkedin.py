@@ -187,3 +187,46 @@ def test_hub_people_import_linkedin(
     assert "added 0, updated 0, unchanged 2" in capsys.readouterr().out
     assert main(["people", "find", "ada"], store) == 0
     assert "Ada Sample" in capsys.readouterr().out
+
+
+def test_people_from_another_list_are_matched_and_keep_what_linkedin_leaves_blank(
+    session: Session, tmp_path: Path
+) -> None:
+    acme, globex = Company(name="Acme", name_key="acme"), Company(name="Globex", name_key="globex")
+    ada = Person(full_name="Ada Sample", company=acme, title="Engineer", origin="alumni_list",
+                 profile_url="https://example.com/in/ada")  # fmt: skip
+    ben = Person(full_name="Ben Example", company=globex, origin="alumni_list")
+    session.add_all([ada, ben])
+    session.commit()
+    blank = "Ada,Sample,https://example.com/in/ada,,,,05 Oct 2024\n"
+    assert import_connections(session, csv_file(tmp_path, blank, ROW_B)).created == 0
+    assert (ada.company, ada.title) == (acme, "Engineer")
+    assert ben.profile_url == "https://example.com/in/ben" and ben.title == "Analyst"
+
+
+def test_an_address_that_appears_later_is_saved_and_follows_the_person(
+    session: Session, tmp_path: Path
+) -> None:
+    for row in (ROW_A.replace("https://example.com/in/ada", ""), ROW_A, ROW_A.replace("Acme", "Z")):
+        import_connections(session, csv_file(tmp_path, row))
+    assert session.scalars(select(Person)).one().profile_url == "https://example.com/in/ada"
+
+
+def test_an_alias_added_later_does_not_duplicate_people(session: Session, tmp_path: Path) -> None:
+    path = csv_file(tmp_path, ROW_A.replace("https://example.com/in/ada", ""))
+    import_connections(session, path)
+    aliases = {company_key("Acme Corp"): company_key("Globex")}
+    assert import_connections(session, path, aliases).created == 0
+    person = session.scalars(select(Person)).one()
+    assert person.company is not None and person.company.name_key == company_key("Globex")
+
+
+def test_old_mac_line_endings_are_read(session: Session, tmp_path: Path) -> None:
+    path = tmp_path / "Connections.csv"
+    path.write_bytes((NOTES + HEADER + ROW_A + ROW_B).replace("\n", "\r").encode())
+    assert import_connections(session, path).created == 2
+
+
+def test_a_folder_instead_of_a_file_is_a_clear_error(session: Session, tmp_path: Path) -> None:
+    with pytest.raises(ProfileFileError, match="can't be opened"):
+        import_connections(session, tmp_path)

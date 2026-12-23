@@ -68,7 +68,7 @@ def with_scheme(url: str) -> str:
     Raises `ManualJobError` for text that can't be a web address, such as "https://[abc".
     """
     url = url.strip()
-    url = url if "://" in url else "https://" + url
+    url = url if re.match(r"[a-z][a-z0-9+.-]*://", url, re.I) else "https://" + url
     try:
         urlparse(url)
     except ValueError:

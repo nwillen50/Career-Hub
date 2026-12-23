@@ -36,7 +36,7 @@ from careerhub.core.models import Job, utcnow
 from careerhub.core.names import company_key
 from careerhub.core.runlog import close_interrupted_runs, finish_run, start_run
 from careerhub.core.secrets import KeyStore
-from careerhub.core.settings import Settings, load_settings
+from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
@@ -68,7 +68,7 @@ from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
 from careerhub.profile.facts import accepted_facts
-from careerhub.profile.files import load_preferences, load_profile_doc
+from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.readiness import current_readiness
@@ -117,6 +117,16 @@ class NightlyReport:
         return "\n".join(lines)
 
 
+def _reason(error: Exception) -> str:
+    """Name an error for the summary; a problem in a file the user edits is told in full.
+
+    `SettingsError` and `ProfileFileError` messages hold field names and rules, never values.
+    """
+    if isinstance(error, SettingsError | ProfileFileError):
+        return f"{type(error).__name__}: {error}"
+    return type(error).__name__
+
+
 def _describe(error: Exception) -> str:
     """Name an error and the line that raised it. Never its message, which may quote a posting."""
     last = traceback.extract_tb(error.__traceback__)[-1:]
@@ -163,7 +173,12 @@ def _execute(
     light: bool,
 ) -> NightlyReport:
     """Shared body of `run_nightly` and `run_refresh`."""
-    settings = settings or load_settings()
+    broken: SettingsError | None = None
+    try:
+        settings = settings or load_settings()
+    except SettingsError as caught:  # still record the failed run and make the backup (CH-229)
+        # Keep every backup: we can't tell how many the user asked for.
+        broken, settings = caught, Settings(backup_keep=365)
     sessions = session_factory(engine)
     report = NightlyReport()
     with sessions() as session:
@@ -173,6 +188,8 @@ def _execute(
         run = start_run(session, step)
         error: BaseException | None = None
         try:
+            if broken is not None:
+                raise broken
             _run(session, engine, store, settings, client, report, run.id, light)
             if report.sources_failed and not report.sources_ok:
                 raise FetchError("every approved source failed")
@@ -180,21 +197,19 @@ def _execute(
             error = caught
             session.rollback()  # a failed write leaves the session unusable until this
             _LOG.warning("the run failed: %s", _describe(caught))
-            report.problems.append(f"run failed: {type(caught).__name__}")
+            report.problems.append(f"run failed: {_reason(caught)}")
         finish_run(session, run, items_processed=report.scored, error=error)
         # The page and backup come after the run is recorded, so the page shows this run's
         # outcome (and its finish time) and the backup includes the run log.
         try:
             report.shortlist_path = str(write_shortlist(session, now or utcnow()))
-        except OSError as caught:
-            report.problems.append(
-                f"run failed: the shortlist page could not be written ({caught.errno})"
-            )
-        except Exception as caught:  # a typo in preferences.yaml, say; the backup must still run
+        except Exception as caught:  # a full disk or a typo in a file; the backup must still run
             session.rollback()
-            report.problems.append(
-                f"run failed: the shortlist page could not be written ({type(caught).__name__})"
-            )
+            _LOG.warning("the shortlist page was not written: %s", _describe(caught))
+            why = caught.errno if isinstance(caught, OSError) else type(caught).__name__
+            report.problems.append(f"run failed: the shortlist page could not be written ({why})")
+            # The page is the run's result, so the icon and System status must show the failure.
+            finish_run(session, run, items_processed=report.scored, error=error or caught)
         if not light:
             _backup(engine, settings, report)
     return report
@@ -495,6 +510,10 @@ def _tailor_top_jobs(
             )
             return
         except (ValidationFailed, ProviderError):
+            failures += 1
+        except Exception as caught:
+            session.rollback()
+            _LOG.warning("tailoring job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be tailored")

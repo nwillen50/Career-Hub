@@ -18,7 +18,8 @@ one approved source). `ingest_source` runs it, stores the result, and keeps the 
   on this run (it is stored like a partial listing: a job closes only after it stays unseen for
   `PARTIAL_CLOSE_DAYS`) and the summary says so;
 - a posting that can't be read (no title, say) is skipped and counted in the summary; the rest are
-  stored, and nothing is closed for being missing on that run (CH-229).
+  stored. A job we already have whose posting became unreadable stays open; if a skipped posting has
+  no id either, nothing is closed for being missing on that run (CH-229).
 """
 
 from __future__ import annotations
@@ -62,9 +63,14 @@ class FetchError(Exception):
 
 
 class Listing(list[NormalizedJob]):
-    """The jobs of one fetch, and how many records were `skipped` because they were unreadable."""
+    """The jobs of one fetch, and the records that were skipped because they were unreadable."""
 
-    skipped: int = 0
+    def __init__(self) -> None:
+        """Start empty."""
+        super().__init__()
+        self.skipped = 0
+        #: Ids of the skipped records that have one: those postings are still listed.
+        self.unread_ids: set[str] = set()
 
 
 def _clean(job: NormalizedJob) -> NormalizedJob:
@@ -109,6 +115,8 @@ def read_listing(records: object, normalize: Callable[[Any], NormalizedJob]) -> 
             jobs.append(_clean(normalize(record)))
         except (KeyError, TypeError, AttributeError, ValueError):
             jobs.skipped += 1
+            if isinstance(record, dict) and isinstance(record.get("id"), str | int):
+                jobs.unread_ids.add(str(record["id"]))
     if jobs.skipped and not jobs:
         raise TypeError("no posting in the listing could be read")
     return jobs
@@ -154,15 +162,20 @@ def ingest_source(
         note = _settle_empty_listing(session, source, label, client, check_gone, backstop_nights)
     elif source.config.get(STREAK_KEY):
         source.config = {k: v for k, v in source.config.items() if k not in _STREAK_KEYS}
-    if not partial and jobs:
-        note = _check_sharp_drop(session, source, jobs, client, check_gone)
-        partial = note is not None  # unconfirmed: close nothing just for being missing
     skipped = jobs.skipped if isinstance(jobs, Listing) else 0
+    unread_ids = jobs.unread_ids if isinstance(jobs, Listing) else set()
+    if skipped > len(unread_ids):
+        partial = True  # one of them may be a job we already have, so nothing counts as missing
+    if not partial and jobs:
+        listed = {job.external_id for job in jobs} | unread_ids
+        note = _check_sharp_drop(session, source, listed, client, check_gone)
+        partial = note is not None  # unconfirmed: close nothing just for being missing
     if skipped:
-        partial = True  # a posting we already have may be one of them, so it isn't "missing"
         unread = f"{source.name}: {skipped} posting(s) could not be read and were skipped"
         note = f"{note}; {unread}" if note else unread
-    report = store_jobs(session, source, jobs, partial=partial, aliases=aliases)
+    report = store_jobs(
+        session, source, jobs, partial=partial, aliases=aliases, still_listed=unread_ids
+    )
     source.health = "ok"
     source.last_fetched_at = utcnow()
     session.commit()
@@ -233,7 +246,7 @@ def _settle_empty_listing(
 def _check_sharp_drop(
     session: Session,
     source: Source,
-    jobs: list[NormalizedJob],
+    listed: set[str],
     client: httpx.Client | None,
     check_gone: GoneCheck | None,
 ) -> str | None:
@@ -241,7 +254,6 @@ def _check_sharp_drop(
 
     None also means "the missing jobs were checked and are really gone", so they close as usual.
     """
-    listed = {job.external_id for job in jobs}
     open_jobs = list(
         session.scalars(
             select(Job).where(Job.source_id == source.id, Job.status != "closed").order_by(Job.id)

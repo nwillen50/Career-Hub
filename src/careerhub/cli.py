@@ -1257,6 +1257,8 @@ def _ingest(
         f"{report.new} new, {report.seen_again} seen again, {report.reopened} reopened, "
         f"{report.closed} closed, {report.duplicates} duplicates of other sources."
     )
+    if report.note:
+        print(report.note)
     return 0
 
 

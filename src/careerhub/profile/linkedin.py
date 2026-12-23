@@ -19,12 +19,14 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
+from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
 from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
@@ -71,24 +73,23 @@ def import_connections(
         if not name:
             skipped += 1
             continue
-        company = get_or_create_company(session, row.get("Company", ""), aliases)
-        person = _find_person(session, name, row.get("URL", ""), company)
-        wanted = {
+        employer, url = row.get("Company", ""), row.get("URL", "").strip()
+        # An alias added since the last import must still find people saved under the old name.
+        keys = {company_key(employer), company_key(employer, aliases)} - {""}
+        person = _find_person(session, name, url, keys)
+        wanted: dict[str, Any] = {
             "title": row.get("Position", "").strip() or None,
             "email": row.get("Email Address", "").strip() or None,
-            "company": company,
+            "company": get_or_create_company(session, employer, aliases),
+            "profile_url": url or None,
         }
-        if person is not None and wanted["email"] is None:
-            wanted["email"] = person.email
+        if person is not None:
+            # LinkedIn's blanks never erase an email or address, or anything on a person who came
+            # from another list. On its own people a blank company means they left the job.
+            ours = ("email", "profile_url") if person.origin == ORIGIN else tuple(wanted)
+            wanted.update({f: getattr(person, f) for f in ours if wanted[f] is None})
         if person is None:
-            session.add(
-                Person(
-                    full_name=name,
-                    profile_url=row.get("URL", "").strip() or None,
-                    origin=ORIGIN,
-                    **wanted,
-                )
-            )
+            session.add(Person(full_name=name, origin=ORIGIN, **wanted))
             created += 1
         elif any(getattr(person, field) != value for field, value in wanted.items()):
             for field, value in wanted.items():
@@ -102,7 +103,11 @@ def import_connections(
 
 def _read_rows(path: Path) -> list[dict[str, str]]:
     """Return the data rows, skipping the notes that come before the header."""
-    text = decode_text(path.read_bytes())
+    try:
+        text = decode_text(path.read_bytes())
+    except OSError as error:
+        raise ProfileFileError(f"{path.name} can't be opened ({type(error).__name__}).") from None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
     header = _HEADER.search(text)
     if header is None:
         raise ProfileFileError(f"{path.name} has no header row starting with 'First Name'.")
@@ -117,18 +122,21 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
         raise ProfileFileError(f"{path.name} can't be read as a table (CSV).") from None
 
 
-def _find_person(session: Session, name: str, url: str, company: Company | None) -> Person | None:
-    """Find an existing person by profile URL, else by name and company (LinkedIn-sourced only)."""
-    url = url.strip()
+def _find_person(session: Session, name: str, url: str, keys: set[str]) -> Person | None:
+    """Find an existing person by profile URL, else by name and company (`keys`).
+
+    The person may come from another list, such as alumni. With no company to go by, a name alone
+    is only enough for someone LinkedIn already gave us.
+    """
     if url:
         found = session.scalars(select(Person).where(Person.profile_url == url)).first()
         if found is not None:
             return found
-    query = select(Person).where(Person.full_name == name, Person.origin == ORIGIN)
-    if company is None:
-        query = query.where(Person.company_id.is_(None))
+    query = select(Person).where(Person.full_name == name)
+    if keys:
+        query = query.join(Person.company).where(Company.name_key.in_(keys))
     else:
-        query = query.where(Person.company_id == company.id)
+        query = query.where(Person.company_id.is_(None), Person.origin == ORIGIN)
     if url:
         # A different URL means a different person who happens to share a name.
         query = query.where(Person.profile_url.is_(None))
