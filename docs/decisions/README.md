@@ -57,6 +57,7 @@ that supersedes the old one.
 | [0049](0049-close-deadlines-rank-higher.md) | A close deadline adds a few points to a job's place in the order, never to its score | Accepted |
 | [0050](0050-keeping-a-weekly-plan.md) | The weekly plan is saved only when the user keeps it; progress comes from their marks and the Tracker | Accepted |
 | [0051](0051-exploration-picks.md) | The daily exploration pick is chosen by simple rules from well-scored jobs, with no model call | Accepted |
+| [0052](0052-inferred-interests.md) | Interests inferred from reactions count only once the user confirms them; `profile.md` is never edited | Accepted |
 
 ## Template
 

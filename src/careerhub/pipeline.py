@@ -55,6 +55,7 @@ from careerhub.modules.jobs.applications import mark_ghosted
 from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.scoring import (
     ScoringError,
     current_rank_adjustments,
@@ -330,6 +331,8 @@ def _understand_and_rank(
     light: bool = False,
 ) -> None:
     doc, rubric = load_profile_doc(), load_rubric()
+    if doc is not None:
+        doc = with_confirmed(session, doc)
     preferences = load_preferences()
     constraints = preferences.hard_constraints if preferences else HardConstraints()
     aliases = preferences.alias_keys() if preferences else {}

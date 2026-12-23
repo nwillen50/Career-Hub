@@ -47,6 +47,7 @@ from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.setup import NoRoute, build_router, routes_for
 from careerhub.modules.conversation import ask, build_context, recent_messages
+from careerhub.modules.jobs import interests
 from careerhub.modules.jobs.applications import (
     TrackerError,
     set_follow_up,
@@ -586,6 +587,18 @@ def create_app(
             except UnknownExtraction:
                 pass  # already decided in another tab; the page shows what is left
         return RedirectResponse("/profile", status_code=303)
+
+    @app.post("/profile/interests")
+    async def answer_interest(request: Request) -> Response:
+        if open_session is None:
+            return HTMLResponse("Not found.", status_code=404)
+        form = parse_qs((await request.body()).decode("utf-8", "replace"))
+        topic, given = form.get("topic", [""])[0], form.get("answer", [""])[0]
+        if given in ("yes", "no"):
+            doc = load_profile_doc()
+            with open_session() as session:
+                interests.answer(session, topic, given == "yes", doc.interests if doc else [])
+        return RedirectResponse("/profile#interests-h", status_code=303)
 
     @app.get("/status", response_class=HTMLResponse)
     def status_tab(request: Request) -> Response:

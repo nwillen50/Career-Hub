@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from a11y import check_page
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from test_reactions import post
+from test_today import add_job
 
 from careerhub.core.migrate import migrate
 from careerhub.core.models import ProfileExtraction
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs.interests import confirmed_interests
+from careerhub.modules.jobs.reactions import react
 from careerhub.profile.readiness import set_scoring
 from careerhub.web.app import create_app
 
@@ -141,3 +146,34 @@ def test_review_findings_facts_that_no_longer_fit_the_schema_do_not_crash_the_ta
     page = web(session).get("/profile")
     assert page.status_code == 200 and "cannot be shown" in page.text
     assert f"/profile/facts/{row.id}/reject" in page.text
+
+
+def test_a_suggested_interest_is_confirmed_removed_and_never_taken_from_the_form(
+    session: Session, tmp_path: Path
+) -> None:
+    for n in (1, 2):
+        job = add_job(session, n, 80)
+        job.structured_fields = {"fields": {"role_focus": "health <i>data</i>"}}
+        session.commit()
+        react(session, job.id, "interested")
+    profile = tmp_path / "data" / "profile" / "profile.md"
+    profile.parent.mkdir(parents=True, exist_ok=True)
+    profile.write_text("---\nname: Jane Sample\n---\n")
+    before = profile.read_text()
+    client = web(session)
+    html = client.get("/profile").text
+    topic = "health <i>data<"  # a "/" separates topics
+    assert "You liked 2 jobs about" in html and "<i>data" not in html
+    assert check_page(html) == []
+
+    def send(value: str, given: str, token: str | None = None) -> int:
+        body = urlencode({"topic": value, "answer": given})
+        return int(post(client, "/profile/interests", body, token=token).status_code)
+
+    assert send(topic, "yes", token="wrong") == 403
+    assert send("made up", "yes") == 303 and confirmed_interests(session) == []
+    assert send(topic, "yes") == 303 and confirmed_interests(session) == [topic]
+    html = client.get("/profile").text
+    assert "Confirmed" in html and "You liked" not in html and check_page(html) == []
+    assert send(topic, "no") == 303 and confirmed_interests(session) == []
+    assert profile.read_text() == before

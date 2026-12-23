@@ -1,9 +1,10 @@
 """What the Profile tab shows (CH-195): what Career Hub knows about you, and what it still lacks.
 
-Read-only except for accepting or rejecting facts read from the resume and transcript, the same
-decision `hub profile facts` makes. Everything here stays on this Mac: the page is served on
-127.0.0.1 only and nothing on it is sent anywhere. The resume and transcript text are never shown,
-only what kind of file each is. Editing happens in the files; each section says which one.
+Read-only except for two decisions: facts read from the resume and transcript (as in `hub profile
+facts`), and interests suggested by the user's reactions (CH-249). Everything here stays on this
+Mac: the page is served on 127.0.0.1 only and nothing on it is sent anywhere. The resume and
+transcript text are never shown, only what kind of file each is. Editing happens in the files; each
+section says which one.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from careerhub.core.settings import load_settings
+from careerhub.modules.jobs.interests import Suggestion, confirmed_interests, suggestions
 from careerhub.profile.documents import read_document
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import counts, facts_text, pending
@@ -54,6 +56,9 @@ class ProfileView:
     documents: list[tuple[str, str]] = field(default_factory=list)
     fact_counts: dict[str, int] = field(default_factory=dict)
     pending: list[PendingFacts] = field(default_factory=list)
+    #: Fields the user's reactions suggest, to confirm or not, and the ones confirmed (CH-249).
+    suggested_interests: list[Suggestion] = field(default_factory=list)
+    confirmed_interests: list[str] = field(default_factory=list)
 
 
 def _yes_no(value: bool) -> str:
@@ -138,6 +143,8 @@ def gather_profile(session: Session) -> ProfileView:
             if path is not None
         ],
         fact_counts=counts(session),
+        suggested_interests=suggestions(session, doc.interests) if doc else [],
+        confirmed_interests=confirmed_interests(session),
         pending=[
             PendingFacts(row.id, row.kind, _fact_lines(row.facts, doc)) for row in pending(session)
         ],

@@ -63,6 +63,7 @@ from careerhub.modules.jobs import (
 from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import track_company
 from careerhub.modules.jobs.find_boards import find_boards
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
@@ -1003,6 +1004,7 @@ def _rescore_summary(store: KeyStore) -> str:
         migrate(engine)
         with session_factory(engine)() as session:
             facts = accepted_facts(session)
+            doc = with_confirmed(session, doc)
     except (StorageError, SecretsError):
         facts = None
     settings = load_settings()

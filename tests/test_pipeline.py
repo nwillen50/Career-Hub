@@ -11,7 +11,14 @@ from sqlalchemy import select
 
 from careerhub import pipeline
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, Job, LLMCacheEntry, ProfileExtraction, RunLog
+from careerhub.core.models import (
+    Assessment,
+    InterestAnswer,
+    Job,
+    LLMCacheEntry,
+    ProfileExtraction,
+    RunLog,
+)
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
@@ -435,3 +442,22 @@ def test_the_nightly_run_picks_and_the_midday_refresh_does_not(
     assert len(seen) == 1 and seen[0][1:] == ([], 1, 55)
     pipeline.run_refresh(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
     assert len(seen) == 1
+
+
+def test_a_confirmed_interest_is_used_in_scoring_like_a_stated_one(env: Any) -> None:
+    engine, _ = env
+    with session_factory(engine)() as session:
+        session.add(InterestAnswer(topic="marine robotics", confirmed=True))
+        session.add(InterestAnswer(topic="ad tech", confirmed=False))
+        session.commit()
+    prompts: list[str] = []
+    inner = handler()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        prompts.append(request.content.decode())
+        return inner._transport.handle_request(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, NOW)
+    assert any("Interests: marine robotics" in prompt for prompt in prompts)
+    assert not any("ad tech" in prompt for prompt in prompts)
