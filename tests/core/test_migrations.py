@@ -19,6 +19,7 @@ from careerhub.core.models import (
     Company,
     Interaction,
     Job,
+    LLMUsage,
     Person,
     Proposal,
     RunLog,
@@ -274,3 +275,18 @@ def test_the_posting_date_is_filled_in_and_can_be_undone_with_real_rows(
     assert "posted_on" not in {c["name"] for c in inspect(engine).get_columns("job")}
     with session_factory(engine)() as session:
         assert session.scalar(select(func.count()).select_from(Assessment)) == 1
+
+
+def test_run_problems_can_be_undone_when_other_rows_point_at_the_run(tmp_path: Path) -> None:
+    """CH-238: the downgrade rebuilt `run_log` and broke on a run with logged model calls."""
+    engine = open_engine(tmp_path / "runs.db", new_database_key())
+    migrate(engine)
+    with session_factory(engine)() as session:
+        run = RunLog(step="nightly", started_at=utcnow())
+        session.add(run)
+        session.flush()
+        session.add(LLMUsage(run_id=run.id, provider="p", model="m", input_tokens=1,
+                             output_tokens=1, cost_usd=0.0))  # fmt: skip
+        session.commit()
+    _run(engine, "downgrade", "8b4ad1735738")
+    assert "problems" not in {c["name"] for c in inspect(engine).get_columns("run_log")}

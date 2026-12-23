@@ -79,6 +79,16 @@ class StatusView:
         return f"${self.spent:,.2f} of ${self.budget:,.2f} this month"
 
 
+def _problems(run: RunLog) -> list[str]:
+    """Return what to show for a run. A failed run always has at least its error (CH-238)."""
+    saved = list(run.problems or [])
+    if run.status == "failed" and not any(line.startswith("run failed") for line in saved):
+        saved.insert(0, f"run failed: {run.error_summary or 'no reason was recorded'}")
+    if run.problems is None and run.status != "failed":
+        saved.append("Not recorded: this run is from before Career Hub kept its problems.")
+    return saved
+
+
 def gather_status(
     session: Session,
     store: KeyStore | None = None,
@@ -144,7 +154,7 @@ def gather_status(
         last_run=f"{last.step.capitalize()} run, {local_stamp(last.started_at, zone)}"
         if last
         else None,
-        problems=list(last.problems or []) if last else [],
+        problems=_problems(last) if last else [],
         notes=list(last.notes or []) if last else [],
         models_on=models_on,
         routes=routes,
