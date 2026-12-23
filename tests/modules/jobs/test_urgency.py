@@ -14,7 +14,7 @@ from test_age import seed, titles
 
 from careerhub.core.models import Job
 from careerhub.core.settings import Settings, save_settings
-from careerhub.modules.jobs.age import days_left
+from careerhub.modules.jobs.age import days_left, stated_date
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.web.shortlist import gather_shortlist
 
@@ -89,3 +89,18 @@ def test_a_job_posted_today_says_so_all_evening(session: Session) -> None:
     session.commit()
     for entry in gather_shortlist(session, now=NOW).entries:
         assert entry.footnotes[0] == "Posted today"
+
+
+@pytest.mark.parametrize(
+    "posted, day",
+    [
+        ("2026-12-23T01:30:00+00:00", "2026-12-22"),  # 8:30 p.m. the day before in New York
+        (1_766_453_400_000 + 365 * 86_400_000, "2026-12-22"),  # the same moment, as Lever sends it
+        ("2026-12-22T21:00:00-05:00", "2026-12-22"),
+        ("2026-12-22", "2026-12-22"),  # a plain date is that date everywhere
+        ("2026-12-22T00:00:00Z", "2026-12-22"),  # and so is one written as midnight
+    ],
+)
+def test_a_posting_time_counts_as_the_users_day(posted: object, day: str) -> None:
+    found = stated_date({"publishedAt": posted}, NEW_YORK)
+    assert found is not None and found.isoformat() == day
