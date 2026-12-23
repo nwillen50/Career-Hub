@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,10 @@ from sqlalchemy.orm import Session
 from test_today import add_job
 
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, Job
+from careerhub.core.models import Assessment, Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.web.app import create_app
 from careerhub.web.browse_view import PAGE_SIZE, BrowseQuery, gather_browse
 
@@ -91,8 +93,6 @@ def test_search_text_is_matched_literally_not_as_a_pattern_or_sql(session: Sessi
 
 
 def test_sorting_by_newest_company_and_deadline(session: Session) -> None:
-    from datetime import timedelta
-
     a = add_job(session, 1, 90, company="Zed", deadline="2026-12-01")
     b = add_job(session, 2, 80, company="Alpha", deadline="2026-11-01")
     c = add_job(session, 3, 70, company="Mid")
@@ -132,7 +132,7 @@ def test_the_query_survives_in_links_and_group_by_place_works(session: Session) 
 
 def test_hostile_text_is_escaped_and_the_empty_state_is_designed(session: Session) -> None:
     client = web(session)
-    assert "Nothing ranked yet" in client.get("/browse").text
+    assert "No jobs yet" in client.get("/browse").text
     add_job(session, 1, 80, title="<script>alert(1)</script>")
     html = client.get('/browse?q=<script>"').text
     assert "<script>alert" not in html and "No jobs match" in html
@@ -225,3 +225,51 @@ def test_ch200_filters_live_in_the_url_survive_paging_and_junk_is_ignored(sessio
     )
     assert "Clear search and filters" in client.get("/browse?mode=remote").text
     assert check_page(client.get("/browse?min_score=50&mode=remote&age=7&reacted=hide").text) == []
+
+
+def test_jobs_without_a_score_are_listed_last_and_say_so(session: Session) -> None:
+    """Bug CH-236: an open job no model had read or scored yet was listed nowhere."""
+    scored, passed, unread = (add_job(session, n, 90) for n in (1, 2, 3))
+    session.query(Assessment).filter_by(job_id=passed.id).one().fit_score = None
+    session.delete(session.query(Assessment).filter_by(job_id=unread.id).one())
+    session.commit()
+    view = gather_browse(session, BrowseQuery())
+    assert view.total == 3 and view.cards[0].entry.job_id == scored.id
+    html = web(session).get("/browse").text
+    assert html.count("Not scored yet") == 2 and html.count("Fit score <strong>") == 1
+    assert "Fit score <strong>0" not in html
+    assert check_page(html) == []
+    assert len(gather_browse(session, BrowseQuery.clean({"min_score": "0"})).cards) == 1
+    assert web(session).get("/today").text.count('class="card job"') == 1  # Today: ranked only
+
+
+def test_posted_uses_the_posting_date_not_the_day_we_first_saw_the_job(session: Session) -> None:
+    now = datetime(2026, 12, 23, 6, tzinfo=UTC)
+    ages = {1: 60, 2: 0, 3: 5}
+    for n, days in ages.items():
+        job = add_job(session, n, 90)
+        job.first_seen_at = now  # a newly approved board: every job was first seen today
+        job.posted_on = (now - timedelta(days=days)).date()
+    add_job(session, 4, 90).first_seen_at = now - timedelta(days=10)  # the source gives no date
+    session.commit()
+
+    def shown(**raw: str) -> list[str]:
+        view = gather_browse(session, BrowseQuery.clean(raw), now)
+        return [card.entry.title for card in view.cards]
+
+    assert shown(age="1") == ["Role 2"]
+    assert sorted(shown(age="7")) == ["Role 2", "Role 3"]
+    assert shown(sort="newest") == ["Role 2", "Role 3", "Role 4", "Role 1"]
+
+
+def test_storing_a_listing_saves_and_updates_the_posting_date(session: Session) -> None:
+    source = add_job(session, 1, 90).source_id
+    row = session.get(Source, source)
+    assert row is not None
+    for day in ("2026-12-01", "2026-12-05"):
+        item = NormalizedJob(
+            "Acme", "x", "T", "https://e.example", raw_payload={"publishedAt": day}
+        )
+        store_jobs(session, row, [item], close_missing=False)
+        saved = session.query(Job).filter_by(external_id="x").one()
+        assert saved.posted_on == date.fromisoformat(day)

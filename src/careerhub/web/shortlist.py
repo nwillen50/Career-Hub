@@ -80,6 +80,8 @@ class ShortlistEntry:
     job_id: int | None = None
     #: A work-visa note for a job abroad, in words ("Needs a work visa for Germany: ...").
     visa_flag: str | None = None
+    #: False until a model has scored the job (`score` is then 0 and means nothing).
+    scored: bool = True
 
 
 @dataclass(frozen=True)
@@ -139,9 +141,12 @@ def gather_shortlist(
 
 
 def build_entries(
-    session: Session, rows: Sequence[tuple[Job, Assessment]], now: datetime
+    session: Session, rows: Sequence[tuple[Job, Assessment | None]], now: datetime
 ) -> list[ShortlistEntry]:
-    """Turn scored jobs into the card data Today, Browse, and the shortlist page show."""
+    """Turn jobs into the card data Today, Browse, and the shortlist page show.
+
+    Only Browse passes jobs with no score yet, or no assessment at all (CH-236).
+    """
     adjustments = current_rank_adjustments()
     penalty = adjustments["internship_penalty"]
     stale_days = adjustments["stale_after_days"]
@@ -155,11 +160,12 @@ def build_entries(
             company=job.company.name,
             location=job.location,
             url=job.url,
-            score=assessment.fit_score or 0.0,
-            explanation=assessment.explanation or "",
-            criteria=list(assessment.criteria_scores),
+            score=(assessment.fit_score if assessment else None) or 0.0,
+            explanation=(assessment.explanation if assessment else None) or "",
+            criteria=list(assessment.criteria_scores or []) if assessment else [],
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
-            tailoring=_notes(assessment),
+            tailoring=_notes(assessment) if assessment else None,
+            scored=assessment is not None and assessment.fit_score is not None,
             footnotes=_footnotes(job, now, penalty, stale_days),
             alumni_link=alumni_search_link(slug, job.company.name),
             alumni_school=schools[0] if schools else None,

@@ -33,14 +33,20 @@ def _parse(value: object) -> date | None:
     return None
 
 
+def stated_date(payload: object) -> date | None:
+    """Return the posting date in a source's record, or None if it has none (or a future one)."""
+    record = payload if isinstance(payload, dict) else {}
+    for key in DATE_FIELDS:
+        found = _parse(record.get(key))
+        if found is not None and found <= datetime.now(UTC).date():
+            return found
+    return None
+
+
 def posting_date(job: Job) -> tuple[date, str]:
     """Return (the posting's date, where it came from: "source" or "first seen")."""
-    payload = job.raw_payload if isinstance(job.raw_payload, dict) else {}
-    for key in DATE_FIELDS:
-        found = _parse(payload.get(key))
-        if found is not None and found <= datetime.now(UTC).date():
-            return found, "source"
-    return job.first_seen_at.date(), "first seen"
+    stated = stated_date(job.raw_payload)
+    return (stated, "source") if stated else (job.first_seen_at.date(), "first seen")
 
 
 def age_days(job: Job, now: datetime) -> int:

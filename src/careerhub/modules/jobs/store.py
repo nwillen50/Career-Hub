@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, aliased
 from careerhub.core.companies import get_or_create_company, suggest_merges
 from careerhub.core.models import Company, Job, Source, utcnow
 from careerhub.core.names import company_key
+from careerhub.modules.jobs.age import stated_date
 
 
 @dataclass(frozen=True)
@@ -131,6 +132,7 @@ def store_jobs(
             seen_again += job.status != "closed"
             job.title, job.url, job.location = item.title, item.url, item.location
             job.raw_text, job.raw_payload = item.raw_text, item.raw_payload
+            job.posted_on = stated_date(item.raw_payload)
             job.last_seen_at = now
             if job.status == "closed":
                 job.status = "new"
@@ -151,6 +153,7 @@ def store_jobs(
                 location=item.location,
                 raw_text=item.raw_text,
                 raw_payload=item.raw_payload,
+                posted_on=stated_date(item.raw_payload),
                 first_seen_at=now,
                 last_seen_at=now,
                 dedupe_key=key,

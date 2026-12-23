@@ -14,7 +14,7 @@ ADR-0043).
 | `people_view` | Contacts and Interactions tabs | CH-171 | Built |
 | `plan_view` | Plan: the weekly plan's suggested blocks | CH-143 | Built |
 | `status_view` | System status: runs, sources, spending, models, readiness, what waits on you | CH-144 | Built |
-| `browse_view` | Browse tab: every open job, search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
+| `browse_view` | Browse tab: every open job (scored first, then those not scored yet), search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |

@@ -1,5 +1,7 @@
 """What the Browse tab shows (CH-187, part 1): every open job, searchable, sortable, and paged.
 
+A job that isn't scored yet is listed too, after the scored ones, and says so (CH-236).
+
 Reads only. The cards are the same ones Today shows, so a reaction here counts the same. Search is
 a plain `LIKE` over the title, company, location, and the job summary: no model is called. The
 page, sort, search text, and grouping live in the URL, so a view can be bookmarked.
@@ -13,7 +15,8 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, String, func, or_, select
+from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
@@ -160,20 +163,25 @@ def _like(text: str) -> str:
     return f"%{escaped}%"
 
 
+#: The day a job was posted as its card says it: the source's date, else the day we first saw it.
+_POSTED = func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at))
+
+
 def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
     """Return the query for open, original jobs matching the search text and the filters."""
     summary = func.json_extract(Job.structured_fields, "$.fields.summary")
     mode = func.json_extract(Job.structured_fields, "$.fields.remote")
     query = (
         select(Job, Assessment)
-        .join(Assessment, Assessment.job_id == Job.id)
+        .join(Assessment, Assessment.job_id == Job.id, isouter=not q.filtered)
         .join(Company, Company.id == Job.company_id)
         .where(Job.status != "closed")
     )
     if q.filtered:  # the jobs the hard filters removed
         query = query.where(Assessment.filter_passed.is_(False))
     else:
-        query = query.where(Assessment.filter_passed.is_(True), Assessment.fit_score.is_not(None))
+        # Every other open job, also one not read or scored yet: no model ran, or a limit was hit.
+        query = query.where(or_(Assessment.id.is_(None), Assessment.filter_passed.is_(True)))
     query = only_visible_copies(query)
     for word in q.text.split():  # every word must appear somewhere
         pattern = _like(word)
@@ -198,7 +206,8 @@ def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
     elif q.mode:
         query = query.where(mode == q.mode)
     if q.age:
-        query = query.where(Job.first_seen_at >= now - timedelta(days=int(q.age)))
+        days = 0 if q.age == "1" else int(q.age)
+        query = query.where(_POSTED >= (now.date() - timedelta(days=days)).isoformat())
     if q.source is not None:
         query = query.where(Job.source_id == q.source)
     if q.reacted:
@@ -216,8 +225,8 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
     page = min(query.page, pages)
     deadline = func.json_extract(Job.structured_fields, "$.fields.deadline")
     order: tuple[Any, ...] = {
-        "score": (Assessment.fit_score.desc(), Job.id),
-        "newest": (Job.first_seen_at.desc(), Job.id),
+        "score": (Assessment.fit_score.desc().nulls_last(), _POSTED.desc(), Job.id),
+        "newest": (_POSTED.desc(), Job.first_seen_at.desc(), Job.id),
         "deadline": (deadline.is_(None), deadline, Assessment.fit_score.desc(), Job.id),
         "company": (func.lower(Company.name), Assessment.fit_score.desc(), Job.id),
     }[query.sort]
@@ -233,6 +242,7 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
                 [str(r) for r in (assessment.filter_results or {}).get("reasons", [])],
             )
             for job, assessment in rows
+            if assessment is not None
         ]  # fmt: skip
         return BrowseView(shown, [], total, pages, first, removed, sources)
     cards = job_cards(build_entries(session, rows, now))

@@ -16,8 +16,8 @@
 <article class="card job">
   <h{{ level }}>{{ rank }}. {% if entry.job_id is not none %}<a href="/jobs/{{ entry.job_id }}">{{ entry.title }}</a>{% elif entry.link %}<a href="{{ entry.link }}" rel="noopener noreferrer">{{ entry.title }}</a>{% else %}{{ entry.title }}{% endif %} · {{ entry.company }}</h{{ level }}>
   <p class="where">{% if entry.location %}{{ entry.location }}{% endif %}{% if entry.salary %}{% if entry.location %} · {% endif %}{{ entry.salary }}{% endif %}{% if entry.via %}{% if entry.location or entry.salary %} · {% endif %}{{ entry.via }}{% endif %}</p>
-  <p class="score">Fit score <strong>{{ entry.score|round|int }}</strong> out of 100</p>
-  <p>{{ entry.first_sentence }}</p>
+  {% if entry.scored %}<p class="score">Fit score <strong>{{ entry.score|round|int }}</strong> out of 100</p>
+  <p>{{ entry.first_sentence }}</p>{% else %}<p class="score muted">Not scored yet</p>{% endif %}
   {{ reactions(entry.job_id, csrf, reasons) }}
   {% if entry.job_id is not none %}
   <form method="post" action="/jobs/{{ entry.job_id }}/track" class="inline-form">
@@ -26,8 +26,8 @@
   </form>
   {% endif %}
   <details>
-    <summary>Why it scored</summary>
-    <p>{{ entry.explanation }}</p>
+    <summary>{{ "Why it scored" if entry.scored else "Details" }}</summary>
+    {% if entry.scored %}<p>{{ entry.explanation }}</p>{% endif %}
     {% if entry.criteria %}
     <table>
       <caption class="muted">How it scored on each criterion</caption>

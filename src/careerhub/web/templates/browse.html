@@ -62,7 +62,7 @@
   </ul>
   {% endif %}
   {% if not view.cards and not view.filtered_rows %}
-  <p class="card">{% if view.query.text or view.query.has_filters %}No jobs match. <a href="/browse">Clear the search and filters</a>.{% else %}Nothing ranked yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.{% endif %}</p>
+  <p class="card">{% if view.query.text or view.query.has_filters %}No jobs match. <a href="/browse">Clear the search and filters</a>.{% else %}No jobs yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.{% endif %}</p>
   {% endif %}
 </section>
 {% if view.pages > 1 %}
