@@ -152,28 +152,77 @@ def sync_with_reaction(
 ) -> None:
     """Keep the tracker in line with the newest reaction to a job.
 
-    Interested or Applied start tracking (never moving a status back). If the newest reaction is
-    now "not interested", or none is left (an undo), an application that only the reaction created
-    (still interested or applied, nothing of yours added to it) is removed.
+    Interested or Applied start tracking (never moving a status back). "Not interested" removes an
+    application that is still interested or applied and has nothing of yours added to it.
+    `snapshot` and `restore` take a reaction back.
     """
     if newest in ("interested", "applied"):
         track(session, job_id, newest, forward_only=True, commit=False)
     else:
-        application = session.scalars(
-            select(Application).where(Application.job_id == job_id)
-        ).first()
-        untouched = application is not None and not any(
-            (application.next_step, application.follow_up_due, application.referrer,
-             application.resume_variant)
-        )  # fmt: skip
+        application = _find(session, job_id)
         if (
             application is not None
-            and untouched
+            and _untouched(application)
             and application.status in ("interested", "applied")
         ):
             session.delete(application)
     if commit:
         session.commit()
+
+
+def _find(session: Session, job_id: int) -> Application | None:
+    """Return the application for a job, if it is tracked."""
+    return session.scalars(select(Application).where(Application.job_id == job_id)).first()
+
+
+def snapshot(session: Session, job_id: int) -> dict[str, str | None] | None:
+    """Return what a reaction can change about a job in the tracker (None if it is not tracked)."""
+    session.flush()
+    application = _find(session, job_id)
+    if application is None:
+        return None
+    applied = application.applied_at
+    return {
+        "status": application.status,
+        "applied_at": applied.isoformat() if applied else None,
+    }
+
+
+def restore(
+    session: Session,
+    job_id: int,
+    before: dict[str, str | None] | None,
+    after: dict[str, str | None] | None,
+) -> None:
+    """Put a job's tracker entry back to `before`, unless it changed again since `after`.
+
+    An entry the reaction created goes away again, but not once the user added something to it.
+    """
+    if snapshot(session, job_id) != after or before == after:
+        return
+    application = _find(session, job_id)
+    if before is None:
+        if application is not None and _untouched(application):
+            session.delete(application)
+        return
+    if application is None:
+        application = Application(job_id=job_id)
+        session.add(application)
+    applied = before["applied_at"]
+    application.status = str(before["status"])
+    application.applied_at = datetime.fromisoformat(applied) if applied else None
+
+
+def _untouched(application: Application) -> bool:
+    """Say whether the entry holds nothing the user added by hand."""
+    return not any(
+        (
+            application.next_step,
+            application.follow_up_due,
+            application.referrer,
+            application.resume_variant,
+        )
+    )
 
 
 def set_follow_up(session: Session, application_id: int, due: datetime | None) -> Application:

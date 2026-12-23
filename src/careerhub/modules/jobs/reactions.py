@@ -15,7 +15,12 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import REACTIONS, REASONS, Application, Feedback, Job, utcnow
-from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, sync_with_reaction
+from careerhub.modules.jobs.applications import (
+    TO_APPLY_STATUSES,
+    restore,
+    snapshot,
+    sync_with_reaction,
+)
 
 #: How long after reacting the user may undo it.
 UNDO_SECONDS = 10
@@ -44,8 +49,10 @@ def react(
     row = Feedback(job_id=job_id, reaction=reaction, reason=reason or None)
     session.add(row)
     session.flush()
+    before = snapshot(session, job_id)
     # one commit for the reaction and the tracker change, so they never disagree (CH-142)
     sync_with_reaction(session, job_id, reaction, commit=False)
+    row.tracker_change = {"before": before, "after": snapshot(session, job_id)}
     session.commit()
     return row
 
@@ -65,10 +72,23 @@ def undo(
     target = session.scalars(query.order_by(Feedback.id.desc()).limit(1)).first()
     if target is None or now - target.created_at > timedelta(seconds=UNDO_SECONDS):
         return False
+    change = target.tracker_change
+    newer = session.scalars(
+        select(Feedback)
+        .where(Feedback.job_id == job_id, Feedback.id > target.id)
+        .order_by(Feedback.id)
+        .limit(1)
+    ).first()
     session.execute(delete(Feedback).where(Feedback.id == target.id))
     session.flush()
+    if newer is not None:
+        # A newer reaction stands. If it is undone too, it goes back to before this one.
+        if change is not None and newer.tracker_change is not None:
+            newer.tracker_change = {**newer.tracker_change, "before": change["before"]}
+    elif change is not None:
+        restore(session, job_id, change["before"], change["after"])
+    session.flush()  # before expiring, which would drop changes not written yet
     session.expire_all()
-    sync_with_reaction(session, job_id, current_reaction(session, job_id), commit=False)
     session.commit()
     return True
 
