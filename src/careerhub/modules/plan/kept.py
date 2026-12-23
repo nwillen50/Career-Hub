@@ -79,14 +79,27 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
     ).all()
     applied, settled = applied_job_ids(session), settled_job_ids(session)
     ids = {block.job_id for block in rows}
-    closed = set(session.scalars(select(Job.id).where(Job.id.in_(ids), Job.status == "closed")))
+    company: dict[int | None, int] = {}
+    gone = set(settled)  # not interested, posting closed, or applied already
+    for job in session.scalars(select(Job).where(Job.id.in_(ids))):
+        company[job.id] = job.company_id
+        if job.status == "closed":
+            gone.add(job.id)
+    # One message covers every job at a company, so it counts while any of them is still to do.
+    waiting = {
+        company.get(block.job_id)
+        for block in rows
+        if block.kind == "apply" and block.done_at is None and block.job_id not in gone
+    }
     found = []
     for block in rows:
         if block.done_at is not None:
             found.append(KeptBlock(block, "done"))
         elif block.kind == "apply" and block.job_id in applied:
             found.append(KeptBlock(block, "done", from_tracker=True))
-        elif block.job_id in settled | closed:  # not interested, posting gone, or applied already
+        elif block.job_id in gone and not (
+            block.kind == "outreach" and company.get(block.job_id) in waiting
+        ):
             found.append(KeptBlock(block, "dropped"))
         else:
             found.append(KeptBlock(block, "open"))
@@ -119,8 +132,9 @@ def start_over(session: Session, now: datetime) -> None:
             kept.block.replaced_at = now
         # A finished block stays on record, but the plan it belonged to is over.
         kept.block.plan_until = now
-        if kept.state == "done" and kept.block.done_at is None:
-            kept.block.done_at = now
+        if kept.from_tracker:
+            # Both times mean "the Tracker finished it": it counts, but doesn't rule the job out.
+            kept.block.done_at = kept.block.replaced_at = now
     session.commit()
 
 
