@@ -44,7 +44,9 @@
     if (pressed) { reactedAt = cards().indexOf(pressed.closest("article.job")); }
   });
   document.addEventListener("htmx:afterSettle", function () {
-    if (reactedAt >= 0) { focusCard(cards()[reactedAt]); }
+    // Only when the focus was lost with the old card: with a slow reply you may have moved on.
+    var lost = !document.activeElement || document.activeElement === document.body;
+    if (reactedAt >= 0 && lost) { focusCard(cards()[reactedAt]); }
     reactedAt = -1;
   });
 

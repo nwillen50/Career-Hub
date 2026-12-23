@@ -330,3 +330,20 @@ def test_pages_with_job_cards_offer_the_keyboard_shortcuts(
 def test_an_empty_page_has_no_shortcuts(session: Session) -> None:
     client = web(session)
     assert "shortcuts.js" not in client.get("/today").text + client.get("/browse").text
+
+
+@pytest.mark.parametrize("hour, shown", [(18, True), (20, True), (23, True), (30, False)])
+def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bool) -> None:
+    """At 8 p.m. in New York it is already tomorrow in UTC, but still today for the user."""
+    midnight = datetime(2026, 12, 22, 5, tzinfo=UTC)  # in New York
+    dated, undated = add_job(session, 1, 90), add_job(session, 2, 80)
+    dated.posted_on = date(2026, 12, 22)
+    undated.first_seen_at = midnight + timedelta(hours=18, minutes=45)  # 6:45 p.m., so UTC agrees
+    session.commit()
+    query = BrowseQuery.clean({"age": "1"})
+    now = midnight + timedelta(hours=hour, minutes=50)
+    assert len(gather_browse(session, query, now).cards) == (2 if shown else 0)
+    undated.first_seen_at = midnight + timedelta(hours=19, minutes=30)  # 7:30 p.m.: UTC does not
+    session.commit()
+    if hour >= 20:
+        assert len(gather_browse(session, query, now).cards) == (2 if shown else 0)

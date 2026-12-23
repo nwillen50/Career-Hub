@@ -78,3 +78,14 @@ def test_the_card_says_why_it_moved(
     set_deadlines(session, {"a": deadline})
     notes = gather_shortlist(session, now=NOW).entries[0].footnotes
     assert [line for line in notes if "deadline" in line] == ([note] if note else [])
+
+
+def test_a_job_posted_today_says_so_all_evening(session: Session) -> None:
+    """At 9 p.m. in New York the card said "Posted 1 day ago", because UTC was already tomorrow."""
+    seed(session, {"dated": 0, "undated": 0}, {"dated": 80.0, "undated": 70.0})
+    for job in session.scalars(select(Job)):
+        job.first_seen_at = datetime(2026, 12, 22, 15, tzinfo=UTC)
+        job.raw_payload = {"publishedAt": "2026-12-22"} if job.external_id == "dated" else {}
+    session.commit()
+    for entry in gather_shortlist(session, now=NOW).entries:
+        assert entry.footnotes[0] == "Posted today"
