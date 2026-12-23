@@ -14,12 +14,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, String, func, or_, select
 from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
+from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -163,8 +165,14 @@ def _like(text: str) -> str:
     return f"%{escaped}%"
 
 
-#: The day a job was posted as its card says it: the source's date, else the day we first saw it.
-_POSTED = func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at))
+def _posted(now: datetime) -> Any:
+    """Return SQL for the day a job was posted: the source's date, else the user's day we saw it.
+
+    Times are stored in UTC, so the user's offset (as of `now`) is added before taking the day.
+    """
+    offset = now.astimezone(ZoneInfo(load_settings().timezone)).utcoffset() or timedelta()
+    minutes = f"{int(offset.total_seconds() // 60):+d} minutes"
+    return func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at, minutes))
 
 
 def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
@@ -207,7 +215,8 @@ def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
         query = query.where(mode == q.mode)
     if q.age:
         days = 0 if q.age == "1" else int(q.age)
-        query = query.where(_POSTED >= (now.date() - timedelta(days=days)).isoformat())
+        today = now.astimezone(ZoneInfo(load_settings().timezone)).date()
+        query = query.where(_posted(now) >= (today - timedelta(days=days)).isoformat())
     if q.source is not None:
         query = query.where(Job.source_id == q.source)
     if q.reacted:
@@ -224,9 +233,10 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
     pages = max(1, -(-total // PAGE_SIZE))
     page = min(query.page, pages)
     deadline = func.json_extract(Job.structured_fields, "$.fields.deadline")
+    posted = _posted(now)
     order: tuple[Any, ...] = {
-        "score": (Assessment.fit_score.desc().nulls_last(), _POSTED.desc(), Job.id),
-        "newest": (_POSTED.desc(), Job.first_seen_at.desc(), Job.id),
+        "score": (Assessment.fit_score.desc().nulls_last(), posted.desc(), Job.id),
+        "newest": (posted.desc(), Job.first_seen_at.desc(), Job.id),
         "deadline": (deadline.is_(None), deadline, Assessment.fit_score.desc(), Job.id),
         "company": (func.lower(Company.name), Assessment.fit_score.desc(), Job.id),
     }[query.sort]

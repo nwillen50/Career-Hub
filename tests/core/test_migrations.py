@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, inspect
+from sqlalchemy import Engine, func, insert, inspect, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from careerhub.core.migrate import migrate
 from careerhub.core.models import (
+    Assessment,
     Base,
     Company,
     Interaction,
+    Job,
     Person,
     Proposal,
     RunLog,
@@ -228,3 +231,46 @@ def test_downgrade_restores_the_first_revision(tmp_path: Path) -> None:
     with db.connect() as connection:
         assert connection.exec_driver_sql("SELECT domain FROM company").scalar() == "acme.com"
         assert connection.exec_driver_sql("SELECT status FROM proposal").scalar() == "dismissed"
+
+
+def _job_with_children(session: Session, payload: dict[str, object]) -> None:
+    """Add a job and an assessment that uses it, as they were at migration `d196a0de0001`."""
+    session.add(Company(name="Acme", name_key="acme"))
+    source = Source(kind="lever", name="s", url="u", status="approved")
+    session.add(source)
+    session.flush()
+    session.execute(
+        insert(Job).values(
+            company_id=1, source_id=source.id, external_id="1", title="T", url="u",
+            raw_payload=payload, dedupe_key="k", first_seen_at=utcnow(), last_seen_at=utcnow(),
+        )
+    )  # fmt: skip
+    session.add(Assessment(job_id=1, filter_passed=True))
+    session.commit()
+
+
+@pytest.mark.parametrize(
+    "payload, expected",
+    [
+        ({"first_published": "2026-10-01T09:00:00-04:00"}, date(2026, 10, 1)),
+        ({"createdAt": 1_790_000_000_000}, date(2026, 9, 21)),
+        ({"publishedAt": "soon", "updated_at": "2026-10-02"}, date(2026, 10, 2)),
+        ({"first_published": "2999-01-01"}, None),
+        ({}, None),
+    ],
+)
+def test_the_posting_date_is_filled_in_and_can_be_undone_with_real_rows(
+    tmp_path: Path, payload: dict[str, object], expected: date | None
+) -> None:
+    """CH-236: stored jobs kept no posting date, and the downgrade broke on a job in use."""
+    engine = open_engine(tmp_path / "old.db", new_database_key())
+    _run(engine, "upgrade", "d196a0de0001")
+    with session_factory(engine)() as session:
+        _job_with_children(session, payload)
+    migrate(engine)
+    with session_factory(engine)() as session:
+        assert session.scalars(select(Job.posted_on)).one() == expected
+    _run(engine, "downgrade", "d196a0de0001")
+    assert "posted_on" not in {c["name"] for c in inspect(engine).get_columns("job")}
+    with session_factory(engine)() as session:
+        assert session.scalar(select(func.count()).select_from(Assessment)) == 1
