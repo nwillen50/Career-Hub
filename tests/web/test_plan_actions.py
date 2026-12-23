@@ -15,7 +15,7 @@ from test_plan_tab import MONDAY, web
 from test_reactions import csrf, post
 from test_today import add_job
 
-from careerhub.core.models import Person, PlanBlock, utcnow
+from careerhub.core.models import Person, PlanBlock, Source, utcnow
 from careerhub.core.settings import Settings, save_settings
 from careerhub.modules.jobs.applications import track
 from careerhub.modules.jobs.reactions import react
@@ -125,6 +125,13 @@ def test_two_tabs_keep_the_plan_once(session: Session) -> None:
     assert session.query(PlanBlock).count() == 1
 
 
+def add_source(session: Session) -> int:
+    source = Source(kind="lever", name="Other", url="other", status="approved")
+    session.add(source)
+    session.flush()
+    return source.id
+
+
 def know_someone(session: Session, company_id: int) -> None:
     session.add(Person(full_name="Ada Sample", company_id=company_id, how_known="friend"))
     session.commit()
@@ -174,14 +181,22 @@ def test_correcting_the_tracker_brings_the_job_back(session: Session) -> None:
     assert [block.task.job_id for block in suggest(session, MONDAY).blocks] == [job.id]
 
 
-def test_a_finished_job_is_not_planned_again_from_its_copy(session: Session) -> None:
-    job, copy = add_job(session, 1, 60), add_job(session, 2, 60)
-    copy.duplicate_of_id, copy.dedupe_key = job.id, job.dedupe_key
+@pytest.mark.parametrize("same_source", [False, True])
+def test_a_finished_job_is_not_planned_again_from_its_copy(
+    session: Session, same_source: bool
+) -> None:
+    """A copy is another source's posting. At one source, the same title twice is two openings."""
+    job, copy = add_job(session, 1, 60), add_job(session, 2, 50)
+    copy.dedupe_key = job.dedupe_key
+    if not same_source:
+        copy.duplicate_of_id = job.id
+        copy.source_id = add_source(session)
     session.commit()
     keep_plan(session, suggest(session, MONDAY), utcnow())
-    (kept,) = kept_blocks(session, utcnow())
+    kept = next(b for b in kept_blocks(session, utcnow()) if b.block.job_id == job.id)
     set_done(session, kept.block.id, True, utcnow())
     start_over(session, utcnow())
     job.status = "closed"  # so the copy stands in for it
     session.commit()
-    assert suggest(session, MONDAY).blocks == []
+    planned = [block.task.job_id for block in suggest(session, MONDAY).blocks]
+    assert planned == ([copy.id] if same_source else [])
