@@ -39,12 +39,12 @@ NEVER_HOSTS = ("linkedin.com", "handshake.com", "joinhandshake.com")
 
 #: A board's name as the page writes it, up to the end of that part of the address. The whole name
 #: must be one we can read: "fireworks.ai" is not the board "fireworks" (CH-230).
-_TOKEN = r"([^\s\"'<>/?#&\\]{1,200})"
+_TOKEN = r"([^\s\"'<>/?#&\\`(),;{}|\[\]]{1,200})"
 _BOARD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,59}")
 #: Where an embedded board shows up in a page: a link, an iframe, or a script.
 _GREENHOUSE_EMBED = (
     r"(?:job-)?boards\.greenhouse\.io/embed/job_(?:board(?:/js)?|app)"
-    rf"\?(?:[^\s\"'<>]*&)?for={_TOKEN}"
+    rf"\?(?:[^\s\"'<>?]{{0,300}}&)?for={_TOKEN}"
 )
 _BOARD_PATTERNS = (
     ("greenhouse", re.compile(_GREENHOUSE_EMBED)),
@@ -80,7 +80,7 @@ def find_board_in_page(html: str) -> PageResult:
     page = html.replace("\\/", "/").replace("&amp;", "&")  # as written inside scripts and links
     for kind, pattern in _BOARD_PATTERNS:
         for match in pattern.finditer(page):
-            token = unquote(match.group(1))
+            token = unquote(match.group(1)).rstrip(".")
             if _BOARD_NAME.fullmatch(token) and token.lower() not in _NOT_A_BOARD:
                 return PageResult(board=BoardHit(kind, token, True))
     lowered = html.lower()

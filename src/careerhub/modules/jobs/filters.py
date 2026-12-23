@@ -217,7 +217,7 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
     if not believable_pay(low, top):
         listed = " to ".join(f"${pay:,}" for pay in (low, top) if pay is not None)
         return None, f"the listed pay ({listed}) doesn't read as a yearly range"
-    if top is None:
+    if not top:
         if low is None:
             return None, "no salary was listed"
         return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")

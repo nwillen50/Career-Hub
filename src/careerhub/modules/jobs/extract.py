@@ -45,17 +45,27 @@ WorkAuth = Literal[
 _DATES = ("deadline", "graduation_earliest", "graduation_latest", "start_date")
 #: Whole-number fields and the largest value that makes sense.
 _NUMBERS = {"years_experience_min": 40, "salary_min_usd": None, "salary_max_usd": None}
+_LARGEST = 10**12
 _LISTS = {"locations": None, "required_skills": 10, "degree_fields": 10, "preferred_skills": 10}
-_AMOUNT = re.compile(r"\$?\s*(\d[\d,]*(?:\.\d+)?)")
+#: "$85,000" or "85000.50". A comma counts only between thousands: "1,5" is not 15.
+_AMOUNT = re.compile(r"\$?\s*((?:\d{1,3}(?:,\d{3})+|\d{1,12})(?:\.\d+)?)")
+#: A whole date, with or without a time. "2026-12-01 to 2027-06-30" is two dates, not the first.
+_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ]\d{2}:\S*)?")
+#: Words a model writes in a list when the posting didn't say.
+_NOT_STATED = frozenset(
+    ("unknown", "n/a", "na", "none", "null", "not stated", "not specified", "not listed", "-")
+)
 
 
 def _whole(value: object, most: int | None) -> int | None:
     """Return a stated number as a whole one ("$85,000", 85000.5), or None if it can't be."""
     if isinstance(value, str) and (match := _AMOUNT.fullmatch(value.strip())):
         value = float(match[1].replace(",", ""))
-    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return int(value) if value >= 0 and (most is None or value <= most) else None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return int(value) if 0 <= value <= (most or _LARGEST) else None
 
 
 def _date(name: str, value: object) -> str | None:
@@ -63,11 +73,12 @@ def _date(name: str, value: object) -> str | None:
 
     A month alone ("2027-05") is enough for a graduation or start date, never for a deadline.
     """
-    text = str(value).strip()[:10]
+    text = str(value).strip()
     if name != "deadline" and re.fullmatch(r"\d{4}-\d{2}", text):
         text += "-01"
+    match = _DAY.fullmatch(text)
     try:
-        return date.fromisoformat(text).isoformat()
+        return date.fromisoformat(match[1]).isoformat() if match else None
     except ValueError:
         return None
 
@@ -86,7 +97,8 @@ def _repaired(answer: dict[Any, Any]) -> dict[Any, Any]:
         if isinstance(items, str):
             items = [items]
         if items is None or isinstance(items, list):
-            fixed[name] = [i for i in items or [] if isinstance(i, str) and i.strip()][:length]
+            stated = [i for i in items or [] if isinstance(i, str) and i.strip()]
+            fixed[name] = [i for i in stated if i.strip().lower() not in _NOT_STATED][:length]
     # A null choice ("level": null) means the posting didn't say: leave it to the default.
     return {k: v for k, v in fixed.items() if v is not None}
 
