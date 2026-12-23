@@ -64,7 +64,7 @@ def split_how_known(how_known: str | None) -> tuple[str, str]:
     return "; ".join(own), "; ".join(imported)
 
 
-def _matching(text: str) -> Select[tuple[Person]]:
+def _matching(text: str) -> Select[Person]:
     """Return the query for people whose name or company contains `text` (everyone if empty)."""
     query = select(Person).outerjoin(Company, Person.company_id == Company.id)
     if not text.strip():
