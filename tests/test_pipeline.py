@@ -231,6 +231,39 @@ def test_the_budget_stops_paid_scoring_but_not_free_reading(env: Any) -> None:
     assert not any("reading paused" in line for line in report.problems[:1])
 
 
+def test_one_failure_of_a_free_model_does_not_pause_reading_over_budget(env: Any) -> None:
+    engine, _ = env
+    mixed = Settings.model_validate(
+        {
+            "monthly_budget_usd": 0,
+            "providers": [
+                {"name": "free", "kind": "local", "model": "m"},
+                {"name": "paid", "kind": "openai", "model": "m", "trains_on_data": False,
+                 "input_per_mtok": 1, "output_per_mtok": 1},
+            ],
+            "model_routes": {"extract": ["free", "paid"], "score": ["paid"]},
+        }
+    )  # fmt: skip
+    store = InMemoryKeyStore()
+    store.set("api-key-paid", "K")
+    good = handler()
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        # The free model fails on the first posting only.
+        if b"extract structured facts" in request.content and b"ML Engineer 0" in request.content:
+            return httpx.Response(400)
+        return good.send(request)
+
+    jobs = [{**BOARD["jobs"][0], "id": n, "title": f"ML Engineer {n}"} for n in range(4)]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(BOARD, "jobs", jobs)
+        client = httpx.Client(transport=httpx.MockTransport(flaky))
+        report = run_nightly(engine, store, mixed, client, NOW)
+    assert report.extracted == 3
+    assert not any("reading paused" in p and "profile" not in p for p in report.problems)
+    assert "1 jobs could not be understood or scored" in report.problems
+
+
 def test_hub_nightly_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

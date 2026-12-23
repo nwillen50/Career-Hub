@@ -414,6 +414,10 @@ def _understand_and_rank(
             ):
                 report.scored += 1
         except BudgetExceeded:
+            routes = extract_routes if step == "reading" else score_routes
+            if any(_costs_nothing(settings, route) for route in routes):
+                failures += 1  # the free model failed this once; it can still do the next job
+                continue
             paused.add(step)
             report.problems.append(f"monthly budget reached: {step} paused")
         except PrivacyViolation:
