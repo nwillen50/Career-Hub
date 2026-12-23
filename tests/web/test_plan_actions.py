@@ -3,20 +3,23 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 import test_plan_tab
 from a11y import check_page
 from sqlalchemy.orm import Session
 from test_plan_tab import MONDAY, web
-from test_reactions import post
+from test_reactions import csrf, post
 from test_today import add_job
 
-from careerhub.core.models import PlanBlock, utcnow
+from careerhub.core.models import Person, PlanBlock, utcnow
 from careerhub.core.settings import Settings, save_settings
 from careerhub.modules.jobs.applications import track
-from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done
+from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done, start_over
+from careerhub.modules.plan.weekly import PlanTask, build_tasks
 from careerhub.web.plan_view import gather_plan, suggest
 
 session = test_plan_tab.session  # the same empty database
@@ -79,3 +82,43 @@ def test_bad_requests_are_refused(kept: Session) -> None:
     assert post(client, "/plan/blocks/999/done", "").status_code == 303  # an old page: no change
     assert client.get("/plan/keep").status_code == 405
     assert all(b.state == "open" for b in kept_blocks(kept, utcnow()))
+
+
+def test_one_message_covers_every_job_at_a_company(session: Session) -> None:
+    """The plan suggested messaging the same person once per job."""
+    later = add_job(session, 1, 90, deadline="2026-11-20")
+    add_job(session, 2, 80, deadline="2026-10-22")
+    add_job(session, 3, 70)
+    session.add(Person(full_name="Ada Sample", company_id=later.company_id, how_known="friend"))
+    session.commit()
+
+    def messages() -> list[PlanTask]:
+        tasks = build_tasks(session, ZoneInfo("America/New_York"))
+        return [task for task in tasks if task.kind == "outreach"]
+
+    (message,) = messages()
+    assert message.due is not None and message.due.date() == date(2026, 10, 22)  # 11:59 p.m. Oct 21
+    keep_plan(session, suggest(session, MONDAY), utcnow())
+    kept_message = next(b for b in kept_blocks(session, utcnow()) if b.block.kind == "outreach")
+    set_done(session, kept_message.block.id, True, utcnow())
+    assert messages() == []
+
+
+def test_an_application_marked_done_is_not_planned_again(kept: Session) -> None:
+    now = utcnow()
+    done = next(b.block for b in kept_blocks(kept, now) if b.block.job_id == 1)
+    set_done(kept, done.id, True, now)
+    start_over(kept, now)
+    for later in (now, now + timedelta(days=9)):
+        titles = [block.task.title for block in suggest(kept, later).blocks]
+        assert not any("Role <1>" in title for title in titles)
+
+
+def test_two_tabs_keep_the_plan_once(session: Session) -> None:
+    add_job(session, 1, 90)
+    client = web(session)
+    token = csrf(client)
+    with ThreadPoolExecutor(4) as pool:
+        sent = [pool.submit(post, client, "/plan/keep", "", token=token) for _ in range(4)]
+    assert {reply.result().status_code for reply in sent} == {303}
+    assert session.query(PlanBlock).count() == 1

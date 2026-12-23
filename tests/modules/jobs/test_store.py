@@ -165,3 +165,28 @@ def test_a_repost_is_recognized_only_after_the_first_posting_closed(
         # 3 a.m. UTC on Oct 5 is still Oct 4 in New York.
         assert "Reposted: the same job was first seen on Oct 4, 2026" in notes[rows["2"].id]
         assert not any("Reposted" in note for note in notes[rows["5"].id])
+
+
+def test_openings_listed_together_and_retitled_postings_are_not_mistaken_for_reposts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    engine = open_engine(tmp_path / "r.db", new_database_key())
+    migrate(engine)
+    nights = [datetime(2026, 12, day, 7, tzinfo=UTC) for day in range(1, 6)]
+    twin = ("Engineer", "Boston")
+    listings = [
+        [("1", *twin), ("3", "Analyst", "Austin")],
+        [("1", *twin), ("2", *twin), ("3", "Sales Lead", "Austin")],  # 3 was retitled
+        [("2", *twin)],
+        [("2", *twin), ("4", "Sales Lead", "Austin"), ("5", "Analyst", "Austin")],
+    ]
+    with session_factory(engine)() as session:
+        source = Source(kind="greenhouse", name="Acme", url="u", status="approved")
+        session.add(source)
+        session.commit()
+        for night, rows in zip(nights, listings, strict=False):
+            store_jobs(session, source, _listing(*rows), now=night)
+        jobs = {job.external_id: job for job in session.scalars(select(Job))}
+        found = first_listed(session, list(jobs.values()))
+        assert found == {jobs["4"].id: nights[0]}
