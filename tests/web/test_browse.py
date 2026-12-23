@@ -309,3 +309,24 @@ def test_a_card_opens_to_a_short_summary_of_the_job(session: Session, path: str)
     assert "Builds &lt;b&gt;robots&lt;/b&gt; for warehouses." in html
     assert html.count("What the job is") == 1
     assert check_page(html) == []
+
+
+@pytest.mark.parametrize("path, many", [("/today", True), ("/browse", True), ("/jobs/1", False)])
+def test_pages_with_job_cards_offer_the_keyboard_shortcuts(
+    session: Session, path: str, many: bool
+) -> None:
+    """CH-239. The script is bundled; it unhides the help, so without JavaScript nothing shows."""
+    add_job(session, 1, 90)
+    client = web(session)
+    html = client.get(path).text
+    assert '<div id="shortcuts" class="muted" hidden>' in html
+    assert ("<kbd>j</kbd>" in html) is many and "<kbd>x</kbd>" in html
+    assert "Turn keyboard shortcuts off" in html  # WCAG 2.1.4: single keys can be turned off
+    assert check_page(html) == []
+    script = client.get("/static/shortcuts.js")
+    assert script.status_code == 200 and "http" not in script.text
+
+
+def test_an_empty_page_has_no_shortcuts(session: Session) -> None:
+    client = web(session)
+    assert "shortcuts.js" not in client.get("/today").text + client.get("/browse").text

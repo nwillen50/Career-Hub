@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import job_card with context %}
+{% from "macros.html" import job_card, shortcuts with context %}
 {% block content %}
 <form method="get" action="/browse" class="card" role="search">
   <p>
@@ -44,6 +44,7 @@
 <p class="muted" role="status">{{ view.total }} open job{{ "s" if view.total != 1 }}{% if view.query.text %} match “{{ view.query.text }}”{% endif %}{% if view.query.filtered %} (removed by your filters){% endif %}. Page {{ view.query.page }} of {{ view.pages }}.</p>
 <section aria-labelledby="jobs-h">
   <h2 id="jobs-h">Jobs</h2>
+  {% if view.cards %}{{ shortcuts() }}{% endif %}
   {% if view.query.group %}
     {% for country in place_groups %}
     <h3>{{ country.name }} ({{ country.count }})</h3>

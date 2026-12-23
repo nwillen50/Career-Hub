@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import reactions with context %}
+{% from "macros.html" import reactions, shortcuts with context %}
 {% block content %}
 <p><a href="/today">&larr; Today</a></p>
 <article class="card job">
@@ -13,6 +13,7 @@
   {% if job.reaction %}<p>Your reaction: <strong>{{ job.reaction|replace("_", " ") }}</strong></p>{% endif %}
   {{ reactions(job.job_id, csrf, reasons) }}
 </article>
+{{ shortcuts(many=false) }}
 
 <p><a href="/conversation?job={{ job.job_id }}">Ask a question about this job</a></p>
 <form method="post" action="/jobs/{{ job.job_id }}/track" class="inline-form">

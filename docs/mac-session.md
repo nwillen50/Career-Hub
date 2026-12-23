@@ -175,6 +175,13 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After `uv run hub nightly`, look in the summary for "could not be read and were skipped". A few are
   normal; if one company skips most of its postings, its format has changed, so file a bug.
 
+## Keyboard shortcuts (CH-239)
+
+- [ ] On Today, press `j` twice, then `i`. Success: the second card is marked Interested and stays in
+  focus; `j` goes to the next one. `x` opens the reasons, Enter picks the first.
+- [ ] With VoiceOver on, the card is read out when `j` moves to it. If the keys clash with VoiceOver, the
+  "Turn keyboard shortcuts off" button stops them.
+
 ## Copy buttons on Contacts (CH-204)
 
 - [ ] In `hub web`, open Contacts. Point at one email: only its copy icon appears (not the phone's).

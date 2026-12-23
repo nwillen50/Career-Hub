@@ -48,3 +48,10 @@
   </details>
 </article>
 {% endmacro %}
+{% macro shortcuts(many=true) %}
+<div id="shortcuts" class="muted" hidden>
+  <p data-keys>Keys: {% if many %}<kbd>j</kbd> next job, <kbd>k</kbd> previous job, {% endif %}<kbd>i</kbd> interested, <kbd>x</kbd> not interested, <kbd>a</kbd> applied.</p>
+  <p><button type="button">Turn keyboard shortcuts off</button></p>
+</div>
+<script src="/static/shortcuts.js" defer></script>
+{% endmacro %}
