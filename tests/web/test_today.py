@@ -341,7 +341,7 @@ def test_the_exploration_pick_shows_why_and_can_be_reacted_to(session: Session) 
     session.commit()
     client = web(session)
     assert "No pick right now." in client.get("/today").text
-    pick_for(session, date(2026, 12, 23), [], 1, 55)
+    pick_for(session, local_today(), [], 1, 55)
     for path in ("/today", "/today?section=exploration"):
         html = client.get(path).text
         assert "A different field from your top jobs: health &lt;b&gt;data" in html
