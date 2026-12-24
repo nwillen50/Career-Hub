@@ -15,6 +15,7 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs import lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.manual import add_job
@@ -182,3 +183,15 @@ def test_the_upgrade_gives_old_rows_the_new_key(session: Session) -> None:
     assert pilot.dedupe_key == right
     store_jobs(session, search, [item("Acme Robotics", "m7", "Pilot")], partial=True)
     assert shown(session).count(("Pilot", "Acme")) == 1
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_two_openings_stay_two_when_one_was_added_by_link(
+    session: Session, newest_first: bool
+) -> None:
+    add_job(session, LEVER["hostedUrl"], "Acme Robotics", client=boards("lever"))
+    board = source(session, "lever", "Acme Robotics")
+    second = {**LEVER, "id": "bbbb-2", "hostedUrl": "https://jobs.lever.co/acmerobotics/bbbb-2"}
+    listing = [lever.normalize(p, "Acme Robotics") for p in (second, LEVER)]
+    store_jobs(session, board, listing if newest_first else listing[::-1])
+    assert len(shown(session)) == 2

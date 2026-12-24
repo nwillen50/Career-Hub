@@ -210,7 +210,9 @@ def test_the_new_preference_keys_load_and_are_validated() -> None:
 ASSOCIATE = Education(school="Community", degree="Associate of Arts", graduation=date(2025, 5, 1))
 
 
-@pytest.mark.parametrize("degree", ["Computer Science", "Joint Concentration: Physics", "Licence"])
+@pytest.mark.parametrize(
+    "degree", ["Computer Science", "Joint Concentration: Physics", "Economics, minor in Art"]
+)
 def test_a_degree_that_cannot_be_read_may_be_the_highest(degree: str) -> None:
     """A transfer student became "highest: associate" and lost every new-grad job (CH-284)."""
     senior = Education(school="State", degree=degree, graduation=date(2027, 5, 15))
@@ -264,3 +266,29 @@ def test_not_saying_where_you_can_work_hides_nothing() -> None:
     refuses = JobFields(locations=["Boston, MA"], visa_sponsorship="no")
     result = apply_filters(job(), refuses, hide, Eligibility())
     assert result.passed and "set work_rights" in result.uncertain[-1]
+
+
+@pytest.mark.parametrize(
+    ("degree", "level"),
+    [
+        ("B.S. Biology (Pre-Med)", "bachelor"),
+        ("B.S. MSE", "bachelor"),
+        ("B.S. Computer Science, March 2027", "bachelor"),
+        ("M.Arch", "master"),
+        ("B.S. and M.Arch.", "master"),
+        ("M.S.E. in Robotics", "master"),
+        ("BS/MS Computer Science", "master"),
+    ],
+)
+def test_letters_that_are_not_a_degree_do_not_raise_it(degree: str, level: str) -> None:
+    assert degree_level(degree) == level
+
+
+def test_a_resume_that_words_the_same_degree_clearly_settles_it() -> None:
+    vague = Education(school="State", degree="Computer Science", graduation=date(2027, 5, 15))
+    fact = EducationFact(school="state", degree="B.S. in Computer Science", graduation="May 2027")
+    me = eligibility_from(ProfileDoc(name="J", education=[vague]), None, [fact])
+    assert (me.highest_degree, me.graduation) == ("bachelor", date(2027, 5, 15))
+    earlier = fact.model_copy(update={"degree": "Associate of Arts", "graduation": "May 2025"})
+    me = eligibility_from(ProfileDoc(name="J", education=[vague]), None, [earlier])
+    assert me.highest_degree is None  # another degree from the same school settles nothing

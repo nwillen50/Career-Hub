@@ -73,8 +73,8 @@ def build_snapshot(
     }
     snapshot["about_words"] = normalize(about).split()
     snapshot["facts_words"] = normalize(facts).split()
-    if rubric is not None:
-        snapshot["rubric"] = sorted(normalize(item) for item in rubric)
+    if rubric is not None:  # not normalized: "more than 50" and "< 50" must differ, signs and all
+        snapshot["rubric"] = sorted(" ".join(item.split()) for item in rubric)
     return snapshot
 
 

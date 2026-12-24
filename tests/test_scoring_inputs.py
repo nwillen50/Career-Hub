@@ -9,13 +9,13 @@ from typing import Any
 import httpx
 import pytest
 from sqlalchemy import select
-from test_pipeline import BOARD, EXTRACT, NOW, SETTINGS, env
+from test_pipeline import BOARD, EXTRACT, NOW, SETTINGS, env, handler
 
 from careerhub.cli import main
 from careerhub.core.models import Assessment
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import session_factory
-from careerhub.pipeline import run_nightly
+from careerhub.pipeline import run_nightly, run_refresh
 from careerhub.profile.changes import build_snapshot, check
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import MAX_FACTS_CHARS, facts_text
@@ -100,6 +100,14 @@ def test_hundreds_of_projects_and_jobs_still_fit() -> None:
     assert "More skills: skill 0" in text and "Experience: Intern 0" in text
 
 
+def test_facts_use_all_the_room_there_is() -> None:
+    skills = [f"Laboratory instrument skill {n:02}" for n in range(40)]
+    courses = [{"code": f"CS {n}", "title": f"Computing Topic {n}"} for n in range(60)]
+    text = facts_text(ProfileFacts.model_validate({"skills": skills, "courses": courses}), DOC)
+    assert all(skill in text for skill in skills)  # a third of the limit used to be the most
+    assert MAX_FACTS_CHARS - 10 < len(text) <= MAX_FACTS_CHARS  # courses take what is left
+
+
 def test_the_pages_where_facts_are_reviewed_show_all_of_them() -> None:
     text = facts_text(full_life(), DOC, limit=None)
     assert "Computing 39 (A-)" in text and text.count("Point 3") == 5
@@ -115,6 +123,29 @@ def test_a_criterion_edited_without_a_new_version_scores_jobs_again(env: Any) ->
     )
     assert night(engine, "pay", 2) == 1
     assert scores(engine) == [20.0]
+
+
+def test_a_changed_sign_in_a_criterion_scores_jobs_again(env: Any) -> None:
+    engine, data = env
+    rubric = "version: 1\ncriteria:\n  - {name: field, weight: 1, description: '%s 50 people'}\n"
+    (data / "profile" / "rubric.yaml").write_text(rubric % ">")
+    night(engine)
+    (data / "profile" / "rubric.yaml").write_text(rubric % "<")
+    assert night(engine, score=2) == 1
+
+
+def test_a_refresh_does_not_forget_score_all(
+    env: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine, _ = env
+    monkeypatch.setattr("careerhub.cli.open_database", lambda store: engine)
+    night(engine)
+    main(["score", "--all"], InMemoryKeyStore())
+    run_refresh(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    capsys.readouterr()
+    main(["profile", "show"], InMemoryKeyStore())
+    assert "you asked for it" in capsys.readouterr().out
+    assert night(engine, score=3) == 1
 
 
 def test_score_all_asks_the_model_again(
