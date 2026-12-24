@@ -1203,7 +1203,8 @@ def create_app(
             title="A settings file has a problem",
             heading="A settings file has a problem",
             message=(
-                "Career Hub could not read settings.json, preferences.yaml, or profile.md. "
+                "Career Hub could not read settings.json, preferences.yaml, profile.md, or "
+                "rubric.yaml. "
                 "Run `hub profile show` in the terminal to see which line to fix, then reload. "
                 "Nothing was changed."
             ),

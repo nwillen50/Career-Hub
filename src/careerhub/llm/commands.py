@@ -22,8 +22,10 @@ from careerhub.llm.catalog import (
     Preset,
     load_catalog,
     ollama_is_running,
+    shown_route,
     stale_warning,
     with_catalog,
+    without_key,
 )
 from careerhub.llm.providers import ProviderError, UnusableReply, api_key_name
 
@@ -197,9 +199,9 @@ def models_routes(
 ) -> int:
     """Print the model each task will try, in order, and why."""
     setup = with_catalog(settings, store, local_running)
+    keyless = without_key(setup.settings, store)
     for task in (*PUBLIC_TASKS, *PERSONAL_TASKS):
-        route = setup.settings.model_routes.get(task)
-        shown = " -> ".join(route) if route else "(no route)"
+        shown = shown_route(setup, task, keyless)
         print(f"{task:<16} {shown}   [{setup.reasons.get(task, '')}]")
     return 0
 

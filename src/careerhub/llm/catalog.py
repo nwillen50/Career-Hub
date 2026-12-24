@@ -147,6 +147,31 @@ def _default_route(task: str, providers: list[ProviderSetting]) -> tuple[list[st
     return names, rule
 
 
+def without_key(settings: Settings, store: KeyStore) -> frozenset[str]:
+    """Return the names of the cloud providers in `settings` that have no saved key."""
+    return frozenset(
+        p.name
+        for p in settings.providers
+        if p.kind != "local" and not store.get(api_key_name(p.name))
+    )
+
+
+def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
+    """Describe the models `task` tries, in order, marking those that can't answer yet."""
+    known = {p.name for p in setup.settings.providers}
+    names = [
+        f"{name} (no key)" if name in keyless or name not in known else name
+        for name in setup.settings.model_routes.get(task, ())
+    ]
+    return " -> ".join(names) or "(no route)"
+
+
+def can_answer(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> bool:
+    """Say whether any model on the route of `task` is set up, with a key if it needs one."""
+    ready = {p.name for p in setup.settings.providers} - keyless
+    return any(name in ready for name in setup.settings.model_routes.get(task, ()))
+
+
 def with_catalog(
     settings: Settings, store: KeyStore, local_running: Callable[[], bool] = ollama_is_running
 ) -> CatalogSetup:

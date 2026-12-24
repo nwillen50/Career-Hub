@@ -118,11 +118,16 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
             "Locations: list where you would work under locations in preferences.yaml "
             "(work modes such as remote default to all allowed)"
         )
-    if load_rubric() is None:
-        missing.append(
-            "Rubric: rubric.yaml is missing. It lists what makes a job a good fit, and scoring "
-            "needs it. Copy docs/examples/rubric.yaml to start"
-        )
+    try:
+        has_rubric = load_rubric() is not None
+    except ProfileFileError as error:  # one typo must not take the pages down (CH-286)
+        missing.append(f"Rubric: {error}")
+    else:
+        if not has_rubric:
+            missing.append(
+                "Rubric: rubric.yaml is missing. It lists what makes a job a good fit, and scoring "
+                "needs it. Copy docs/examples/rubric.yaml to start"
+            )
     return missing
 
 

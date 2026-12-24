@@ -26,6 +26,9 @@ from careerhub.web.status_view import gather_status
 #: Steps 1 to this number must be done before the page stops opening first.
 REQUIRED_STEPS = 7
 
+#: Tasks a shortlist can't be made without, and what each does.
+NEEDED_TASKS = {"extract": "reading postings", "score": "scoring jobs"}
+
 
 @dataclass(frozen=True)
 class SetupStep:
@@ -88,14 +91,16 @@ def gather_setup(
                   "The encrypted database opened, so its key is in place.",
                   "Nothing to do."),
     ]  # fmt: skip
-    with_model = [task for task, route, _ in status.routes if route != "(no route)"]
+    lacking = [task for task in NEEDED_TASKS if task not in status.tasks_ready]
+    ready = f"{len(status.tasks_ready)} of {len(status.routes)} tasks have a model."
+    if lacking:
+        ready += f" Still without one: {' and '.join(NEEDED_TASKS[task] for task in lacking)}."
     steps.append(
         SetupStep(
             2,
             "A model key, and a model for each task",
-            bool(status.models_on) and not status.models_problem,
-            status.models_problem
-            or f"{len(with_model)} of {len(status.routes)} tasks have a model.",
+            not lacking and not status.models_problem,
+            status.models_problem or ready,
             "`hub models add anthropic` (or `gemini`, `openai`, `local`), then `hub models check`.",
             ("/status", "System status"),
         )

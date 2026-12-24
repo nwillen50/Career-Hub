@@ -427,8 +427,12 @@ def _understand_and_rank(
             paused.add(step)
             report.problems.append(f"monthly budget reached: {step} paused")
         except PrivacyViolation:
-            report.problems.append("a provider is not allowed to see this data; check model_routes")
-            return
+            # the other step may use a model that is allowed (CH-286)
+            paused.add(step)
+            task = "extract" if step == "reading" else "score"
+            report.problems.append(
+                f"{step} skipped: a {task!r} provider may not see this data; check model_routes"
+            )
         except (ValidationFailed, ScoringError, ProviderError):
             failures += 1
         except Exception as caught:  # one job's surprise must not cost the rest (CH-229)

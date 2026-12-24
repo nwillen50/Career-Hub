@@ -519,3 +519,36 @@ def test_a_confirmed_interest_is_used_in_scoring_like_a_stated_one(env: Any) -> 
     run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, NOW)
     assert any("Interests: marine robotics" in prompt for prompt in prompts)
     assert not any("ad tech" in prompt for prompt in prompts)
+
+
+def test_a_score_model_that_may_not_see_the_data_does_not_stop_reading(env: Any) -> None:
+    """CH-286: the whole night used to end at the first posting."""
+    engine, _ = env
+    trains = {"name": "free", "kind": "openai", "model": "x", "trains_on_data": True}
+    settings = Settings.model_validate(
+        {
+            "providers": [
+                {"name": "local", "kind": "local", "model": "m"},
+                {**trains, "input_per_mtok": 0, "output_per_mtok": 0},
+            ],
+            "model_routes": {"extract": ["local"], "score": ["free"]},
+        }
+    )
+    store = InMemoryKeyStore()
+    store.set("api-key-free", "k")
+    postings = [
+        {**BOARD["jobs"][0], "id": n, "title": f"ML Engineer {n}", "content": f"Build {n}."}
+        for n in range(1, 5)
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json={"jobs": postings})
+        return httpx.Response(200, json={"choices": [{"message": {"content": EXTRACT}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    report = run_nightly(engine, store, settings, client, NOW)
+    assert (report.extracted, report.scored) == (4, 0)
+    assert [p for p in report.problems if "check model_routes" in p] == [
+        "scoring skipped: a 'score' provider may not see this data; check model_routes"
+    ]

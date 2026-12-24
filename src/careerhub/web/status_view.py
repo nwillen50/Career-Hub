@@ -21,7 +21,15 @@ from careerhub.core.models import LLMUsage, RunLog, Source, utcnow
 from careerhub.core.runlog import CUT_OFF, ended_runs
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import load_settings
-from careerhub.llm.catalog import PERSONAL_TASKS, PUBLIC_TASKS, ollama_is_running, with_catalog
+from careerhub.llm.catalog import (
+    PERSONAL_TASKS,
+    PUBLIC_TASKS,
+    can_answer,
+    ollama_is_running,
+    shown_route,
+    with_catalog,
+    without_key,
+)
 from careerhub.llm.cost import month_start
 from careerhub.profile.readiness import current_readiness
 from careerhub.web.localtime import local_stamp
@@ -66,6 +74,8 @@ class StatusView:
     budget: float = 0.0
     models_on: list[str] = field(default_factory=list)
     routes: list[tuple[str, str, str]] = field(default_factory=list)  # task, route, why
+    #: The tasks for which some model is set up, with a key if it needs one.
+    tasks_ready: frozenset[str] = frozenset()
     models_problem: str | None = None
     scoring_on: bool = False
     scoring_since: str | None = None
@@ -142,13 +152,17 @@ def gather_status(
     )
     models_on: list[str] = []
     routes: list[tuple[str, str, str]] = []
+    tasks_ready: set[str] = set()
     models_problem: str | None = None
     try:
-        setup = with_catalog(settings, store or KeychainKeyStore(), local_running)
-        models_on = [p.name for p in setup.settings.providers]
+        keys = store or KeychainKeyStore()
+        setup = with_catalog(settings, keys, local_running)
+        keyless = without_key(setup.settings, keys)
+        models_on = [p.name for p in setup.settings.providers if p.name not in keyless]
         for task in (*PUBLIC_TASKS, *PERSONAL_TASKS):
-            route = " -> ".join(setup.settings.model_routes.get(task, ())) or "(no route)"
-            routes.append((task, route, setup.reasons.get(task, "")))
+            routes.append((task, shown_route(setup, task, keyless), setup.reasons.get(task, "")))
+            if can_answer(setup, task, keyless):
+                tasks_ready.add(task)
     except Exception as error:  # the Keychain or settings may be unavailable; say so, don't fail
         models_problem = f"Models could not be read ({type(error).__name__})."
     last = next(iter(ended_runs(session, steps, now)), None)
@@ -171,5 +185,6 @@ def gather_status(
         notes=list(last.notes or []) if last else [],
         models_on=models_on,
         routes=routes,
+        tasks_ready=frozenset(tasks_ready),
         models_problem=models_problem,
     )
