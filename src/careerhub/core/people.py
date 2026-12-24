@@ -35,7 +35,7 @@ def profile_key(url: str | None) -> str:
     """Return the part of a profile link that says whose it is, or "" without a link.
 
     "https://www.LinkedIn.com/in/ada/?trk=x", "linkedin.com/in/ada/en" and "linkedin.com/in/ada"
-    give the same key. Other sites may name the person after "?" ("/profile?id=1"), so there it stays.
+    give the same key. Other sites may name the person after "?" ("/profile?id=1"), so it stays.
     """
     text = unicodedata.normalize("NFC", unquote((url or "").strip())).lower()
     text = re.sub(r"^https?://", "", text).removeprefix("www.")
