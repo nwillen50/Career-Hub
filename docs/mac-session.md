@@ -232,3 +232,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   (never the text).
 - [ ] After 8 p.m., with an all-day busy event today, run `uv run hub plan`. Success: nothing is suggested
   for tonight.
+
+## Calendar names and two tabs (CH-287, CH-288)
+
+- [ ] With `use_apple_calendar` on, put a name that doesn't exist in `apple_calendars` and open Plan. Success:
+  a warning names it. Put the right name back: the warning goes and your events are avoided.
+- [ ] Open the Tracker in two tabs. Change a status in one, then save a next step in the other. Success: both
+  changes are kept.

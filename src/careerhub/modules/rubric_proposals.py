@@ -30,6 +30,8 @@ from careerhub.modules.proposals import (
 from careerhub.profile.files import ProfileFileError, parse_yaml
 from careerhub.profile.rubric import Rubric, rubric_path
 
+ALREADY = "Your rubric already says that, so there is nothing to change."
+
 
 def _current() -> dict[str, Any]:
     path = rubric_path()
@@ -99,7 +101,9 @@ def render_rubric_diff(old: dict[str, Any], new: dict[str, Any], name: str) -> s
     )
 
 
-def _check(new: dict[str, Any]) -> None:
+def _check(old: dict[str, Any], new: dict[str, Any]) -> None:
+    if _criteria(old) == _criteria(new):  # a new version alone would score every job again
+        raise ProposalError(ALREADY)
     try:
         Rubric.model_validate(new)
     except ValidationError:
@@ -114,7 +118,7 @@ def propose_rubric_change(
     try:
         current = _current()
         new = apply_rubric_change(current, change)
-        _check(new)
+        _check(current, new)
         diff = render_rubric_diff(current, new, change.name)
     except ProfileFileError as problem:
         raise ProposalError(str(problem)) from None
@@ -125,6 +129,7 @@ def propose_rubric_change(
     if pending is not None:
         # The file may have changed since; an out-of-date before/after could never be accepted
         # (CH-269).
+        pending.body, pending.title = body, change.title()  # it may be spelled differently now
         pending.diff = diff
         session.commit()
         return pending
@@ -147,7 +152,7 @@ def rubric_diff_now(proposal: Proposal) -> str:
         change = RubricChange.model_validate_json(proposal.body or "{}")
         current = _current()
         new = apply_rubric_change(current, change)
-        _check(new)
+        _check(current, new)
         return render_rubric_diff(current, new, change.name)
     except (ProfileFileError, ValidationError):
         raise ProposalError("rubric.yaml or that suggestion has a problem.") from None
@@ -159,9 +164,11 @@ def accept_rubric(session: Session, proposal: Proposal, when: datetime) -> Propo
         change = RubricChange.model_validate_json(proposal.body or "{}")
         current = _current()
         new = apply_rubric_change(current, change)
-        _check(new)
+        _check(current, new)
         diff = render_rubric_diff(current, new, change.name)
-    except (ProfileFileError, ProposalError, ValueError):
+    except (ProfileFileError, ProposalError, ValueError) as problem:
+        if str(problem) == ALREADY:
+            raise ProposalError(ALREADY) from None
         raise ProposalError(
             "rubric.yaml has changed or has a problem, so the change was not applied."
         ) from None

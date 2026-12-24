@@ -284,3 +284,17 @@ def test_a_reopened_rubric_change_can_be_accepted(session: Session) -> None:
     accept(session, reopen(session, first.id).id)
     rubric = load_rubric()
     assert rubric and {c.name: c.weight for c in rubric.criteria} == {"field": 1, "location": 5}
+
+
+def test_a_change_already_made_by_hand_does_not_score_every_job_again(session: Session) -> None:
+    """A new version alone would, and that costs money (CH-289)."""
+    waiting = propose_rubric_change(session, REWEIGH)
+    path = rubric_path()
+    path.write_text(path.read_text().replace("weight: 2", "weight: 5"))
+    before = load_rubric()
+    for _ in range(2):
+        with pytest.raises(ProposalError, match="already says that"):
+            accept(session, waiting.id)
+    with pytest.raises(ProposalError, match="already says that"):
+        propose_rubric_change(session, REWEIGH)
+    assert load_rubric() == before

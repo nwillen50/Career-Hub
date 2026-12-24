@@ -245,9 +245,25 @@ def test_a_corrected_applied_is_dated_when_you_really_apply(session: Session) ->
     assert tracker_rows(session, "applied_no_reply", now=NOW) == []
 
 
-def test_an_old_applied_date_survives_a_slip_back(session: Session) -> None:
+def test_an_applied_date_survives_a_slip_back(session: Session) -> None:
     row = job(session, 1)
-    long_ago = NOW - timedelta(days=30)
+    long_ago = NOW - timedelta(days=3)
     track(session, row.id, "applied", long_ago)
     track(session, row.id, "interested", NOW)  # the wrong row, say
     assert track(session, row.id, "applied", NOW).applied_at == long_ago
+
+
+def test_reaching_out_after_applying_keeps_the_date(session: Session) -> None:
+    row = job(session, 1)
+    applied = NOW - timedelta(minutes=5)
+    track(session, row.id, "applied", applied)
+    track(session, row.id, "reached_out", NOW)
+    assert track(session, row.id, "interviewing", NOW).applied_at == applied
+
+
+def test_applying_long_after_a_late_correction_is_dated_then(session: Session) -> None:
+    row = job(session, 1)
+    track(session, row.id, "applied", NOW - timedelta(days=3))
+    track(session, row.id, "interested", NOW)  # noticed days later
+    really = utcnow() + timedelta(days=9)
+    assert track(session, row.id, "applied", really).applied_at == really

@@ -61,7 +61,9 @@ CLOSED_STATUSES = frozenset({"rejected", "withdrawn", "ghosted"})
 #: Statuses where the user has not applied yet, so applying is still worth planning.
 TO_APPLY_STATUSES = frozenset({"interested", "reached_out"})
 #: "Applied" taken back within this time was a mistake, not an application.
-CORRECTION_TIME = timedelta(days=7)
+CORRECTION_TIME = timedelta(hours=1)
+#: "Interested" for longer than this after "Applied" was meant, not a slip in the menu.
+SLIP_TIME = timedelta(days=1)
 
 
 class TrackerError(ValueError):
@@ -94,9 +96,9 @@ def track(
 ) -> Application:
     """Start tracking a job, or change its status. "Applied" stamps the date the first time.
 
-    Going back to a status before applying within `CORRECTION_TIME` means "Applied" was a mistake,
-    so its date goes too: the day you really apply is stamped then (CH-289). An older date stays, in
-    case going back is the mistake.
+    "Applied" can be a mistake, and so can going back from it (CH-289). Back to Interested within
+    `CORRECTION_TIME` removes the date. An older date stays, and holds if Applied is chosen again
+    soon; after more than `SLIP_TIME` as Interested, you applied now and not then.
 
     With `forward_only` (a reaction on a card) the status never moves back: clicking Interested on
     a job you are interviewing for leaves it Interviewing.
@@ -110,10 +112,14 @@ def track(
     if application is None:
         application = Application(job_id=job_id, status=status)
         session.add(application)
+    was = application.status
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
     stamped = application.applied_at
-    if application.status in TO_APPLY_STATUSES and stamped and now - stamped < CORRECTION_TIME:
+    if stamped and was == "interested" and application.status == "applied":
+        if now - application.updated_at > SLIP_TIME:
+            application.applied_at = None
+    elif stamped and application.status == "interested" and now - stamped < CORRECTION_TIME:
         application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
         application.applied_at = now

@@ -314,3 +314,10 @@ def test_a_declined_change_is_not_suggested_again_in_other_letters(session: Sess
     reject(session, propose(session, SALES).id)
     with pytest.raises(ProposalError, match="declined that change"):
         propose(session, SALES.model_copy(update={"value": "Sales"}))
+
+
+def test_asking_again_in_other_letters_keeps_the_suggestion_acceptable(session: Session) -> None:
+    first = propose(session, SALES)
+    again = propose(session, SALES.model_copy(update={"value": "Sales"}))
+    assert again.id == first.id and "Sales" in again.title
+    assert accept(session, again.id).status == "accepted"
