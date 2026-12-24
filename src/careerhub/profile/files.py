@@ -20,6 +20,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from careerhub.core.paths import data_dir
+from careerhub.core.yamlfile import load_yaml
 from careerhub.profile.models import Preferences, ProfileDoc
 
 PROFILE_DIRNAME = "profile"
@@ -79,7 +80,7 @@ def load_preferences(path: Path | None = None) -> Preferences | None:
 def parse_yaml(text: str, filename: str) -> dict[str, Any]:
     """Parse YAML safely into a dict (an empty file is an empty dict)."""
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as error:
         line = getattr(getattr(error, "problem_mark", None), "line", None)
         where = f" (line {line + 1})" if isinstance(line, int) else ""

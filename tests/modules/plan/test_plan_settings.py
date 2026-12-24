@@ -138,3 +138,24 @@ def test_hub_plan_says_which_values_are_yours(
     out = capsys.readouterr().out
     assert "apply minutes 45 (yours)" in out and "outreach minutes 30 (default)" in out
     assert "hours 09:00-21:00 (default)" in out
+
+
+def test_working_hours_need_no_quotes_and_keep_the_file_as_written(tmp_path: Path) -> None:
+    """YAML reads a bare 17:00 as the number 1020, which refused the whole file (CH-272)."""
+    from careerhub.core.yamlfile import edit_yaml_text, load_yaml
+
+    text = (
+        "plan:  # my week\n  apply_minutes: 1030\n  working_hours:\n    start: 10:30\n"
+        "    end: 17:00\n    weekdays:\n      sat: {start: 11:00, end: 16:00}\n      sun: off\n"
+    )
+    path = tmp_path / "preferences.yaml"
+    path.write_text(text.replace("1030", "60"), encoding="utf-8")
+    prefs = load_preferences(path)
+    assert prefs is not None
+    hours = prefs.plan.working_hours
+    assert (hours.start, hours.end) == ("10:30", "17:00")
+    assert hours.for_day("sat") == (time(11), time(16)) and hours.for_day("sun") is None
+    data = load_yaml(text)
+    assert data["plan"]["apply_minutes"] == 1030  # a plain number is still a number
+    data["plan"]["tasks_per_plan"] = 3
+    assert "# my week" in edit_yaml_text(text, data)

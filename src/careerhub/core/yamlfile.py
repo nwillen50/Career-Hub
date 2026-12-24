@@ -4,7 +4,7 @@ Career Hub changes `preferences.yaml` and `rubric.yaml` only when the user accep
 Rewriting the file from parsed data would drop comments, blank lines, quoting, and grouping.
 `edit_yaml_text` instead loads the original text in ruamel.yaml's round-trip mode, changes only
 the keys and items that differ from the new data, and writes it back. Reading stays with PyYAML
-(`profile/files.py`); ruamel is used only here, for writing.
+(`load_yaml`); ruamel is used only here, for writing.
 
 Safety net: the edited text is parsed again and must equal the new data exactly. If it does not
 (or the original cannot be round-tripped), the caller gets a plain dump of the new data instead,
@@ -17,12 +17,39 @@ import difflib
 import io
 import json
 import re
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
+
+
+class _Loader(yaml.SafeLoader):
+    """PyYAML's safe loader, except that a time stays text.
+
+    YAML 1.1 reads 17:00 without quotes as 17 x 60 = 1020 (but leaves 09:00 alone), so one missing
+    pair of quotes made preferences.yaml unreadable (CH-272).
+    """
+
+
+def _number_or_time(kind: str) -> Callable[[_Loader, yaml.ScalarNode], Any]:
+    """Read a number as PyYAML does, but keep anything with a colon in it as text."""
+    read = yaml.SafeLoader.yaml_constructors[f"tag:yaml.org,2002:{kind}"]
+
+    def construct(loader: _Loader, node: yaml.ScalarNode) -> Any:
+        return node.value if ":" in node.value else read(loader, node)
+
+    return construct
+
+
+for _kind in ("int", "float"):
+    _Loader.add_constructor(f"tag:yaml.org,2002:{_kind}", _number_or_time(_kind))
+
+
+def load_yaml(text: str) -> Any:
+    """Read YAML the user wrote. Raises `yaml.YAMLError` if it isn't valid."""
+    return yaml.load(text, Loader=_Loader)  # a SafeLoader: it builds plain data only
 
 
 def _indent_style(text: str) -> tuple[int, int, int]:
@@ -118,7 +145,7 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
         out = io.StringIO()
         engine.dump(document, out)
         text = out.getvalue()
-        if yaml.safe_load(text) != yaml.safe_load(_plain_dump(new)):
+        if load_yaml(text) != load_yaml(_plain_dump(new)):
             return _plain_dump(new)
     except (YAMLError, yaml.YAMLError, ValueError, TypeError):
         return _plain_dump(new)
