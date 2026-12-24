@@ -33,6 +33,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.backup import backup_database
+from careerhub.core.companies import names_of
 from careerhub.core.models import Job, utcnow
 from careerhub.core.names import company_key
 from careerhub.core.runlock import only_run
@@ -299,7 +300,7 @@ def extraction_order(jobs: list[Job], targets: set[str], aliases: dict[str, str]
     return sorted(
         jobs,
         key=lambda j: (
-            company_key(j.company.name, aliases) not in targets,
+            not targets & {company_key(j.company.name, aliases), *names_of(j.company)},
             -j.first_seen_at.timestamp(),
             j.id,
         ),

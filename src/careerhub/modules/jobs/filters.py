@@ -19,6 +19,7 @@ from datetime import date
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.believable import believable_pay, believable_window
@@ -295,6 +296,9 @@ def apply_filters(
     excluded = {company_key(name, aliases) for name in constraints.excluded_companies}
     if company_key(job.company.name, aliases) in excluded:
         reasons.append(f"company {job.company.name} is on your excluded list")
+    elif merged := names_of(job.company) & excluded:  # merging said they are one employer (CH-280)
+        old = ", ".join(sorted(merged))
+        reasons.append(f"company {job.company.name} includes '{old}', on your excluded list")
     bad_words, loose_hits = _title_matches(constraints.excluded_title_words, job.title)
     if bad_words:
         reasons.append(f"title contains excluded word(s): {', '.join(bad_words)}")

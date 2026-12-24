@@ -143,6 +143,7 @@ def store_jobs(
         # A cut-off listing: what is missing from it has not ended.
         here |= {i for i, job in existing.items() if job.status != "closed"}
     by_role = _added_without_a_place(session, jobs) if own_board else {}
+    by_link = _added_by_link(session, here) if own_board else {}
     for item in jobs:
         if item.external_id in listed:
             continue  # a source (a search spanning pages) listed the same posting twice
@@ -158,8 +159,14 @@ def store_jobs(
             if job.status == "closed":
                 job.status = "new"
             continue
-        key = dedupe_key(item.company_name, item.title, item.location, aliases)
         company = _company(session, item.company_name, aliases)
+        # From the company's name, not the posting's: after a merge a source still says the old one,
+        # and its copy would not be recognized (CH-280).
+        key = dedupe_key(company.name, item.title, item.location, aliases)
+        if (mine := by_link.get(item.external_id)) is not None and mine.url == item.url:
+            # The user added this very posting by link. Its company was guessed from the address, so
+            # the board's name replaces it, and the two are found to be one job below.
+            mine.company, mine.dedupe_key = company, key
         original = _original(session, key, source, here) or by_role.get(
             (company.id, squash(item.title))
         )
@@ -234,6 +241,16 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
                 continue
         return original
     return None
+
+
+def _added_by_link(session: Session, ids: Collection[str]) -> dict[str, Job]:
+    """Return the open jobs the user added by link whose posting id is one of `ids`."""
+    rows = session.scalars(
+        select(Job)
+        .join(Source, Source.id == Job.source_id)
+        .where(Source.kind == "manual", Job.status != "closed", Job.duplicate_of_id.is_(None))
+    )
+    return {job.external_id: job for job in rows if job.external_id in ids}
 
 
 def _added_without_a_place(

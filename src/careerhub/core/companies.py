@@ -25,7 +25,7 @@ def get_or_create_company(
     key = company_key(name, aliases)
     if not key:
         return None
-    company = _by_key(session, key)
+    company = company_by_key(session, key)
     if company is None:
         company = Company(name=" ".join(name.split()), name_key=key)
         session.add(company)
@@ -33,7 +33,12 @@ def get_or_create_company(
     return company
 
 
-def _by_key(session: Session, key: str) -> Company | None:
+def names_of(company: Company) -> set[str]:
+    """Return every key `company` goes by: its own, and those of the companies merged into it."""
+    return {company.name_key, *(company.merged_keys or [])}
+
+
+def company_by_key(session: Session, key: str) -> Company | None:
     """Return the company with this key, or the one a company of this key was merged into."""
     found = session.scalars(select(Company).where(Company.name_key == key)).first()
     if found is not None:
@@ -55,7 +60,7 @@ def find_companies(
     key = company_key(text, aliases)
     if not key:
         return []
-    exact = _by_key(session, key)
+    exact = company_by_key(session, key)
     if exact is not None:
         return [exact]
     word = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")

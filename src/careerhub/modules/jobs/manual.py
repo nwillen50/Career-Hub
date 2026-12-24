@@ -26,13 +26,15 @@ import httpx
 from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Company, Job, Source
+from careerhub.core.companies import company_by_key, names_of
+from careerhub.core.models import Job, Source
 from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
 from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
+from careerhub.modules.jobs.targets import TargetsError, load_targets
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
@@ -178,12 +180,15 @@ def _listed() -> ColumnElement[bool]:
 def find_known(
     session: Session, company: str, title: str, aliases: Mapping[str, str] | None = None
 ) -> Job | None:
-    """Return a stored, open job at `company` with this title (ignoring case and punctuation)."""
+    """Return a stored, open job at `company` with this title (ignoring case and punctuation).
+
+    `company` may be the old name of one that was merged into another.
+    """
+    employer = company_by_key(session, company_key(company, aliases))
+    if employer is None:
+        return None
     rows = session.scalars(
-        select(Job)
-        .join(Company, Job.company_id == Company.id)
-        .where(Company.name_key == company_key(company, aliases), _listed())
-        .order_by(Job.id)
+        select(Job).where(Job.company_id == employer.id, _listed()).order_by(Job.id)
     )
     return next((job for job in rows if squash(job.title) == squash(title)), None)
 
@@ -210,6 +215,28 @@ def find_posting(session: Session, ref: PostingRef) -> Job | None:
     return None
 
 
+def _name_of_board(session: Session, ref: PostingRef) -> str | None:
+    """Return the company whose job board this is, if it is one of the user's sources or targets.
+
+    Lever and Ashby don't say whose board it is, and a guess from the address ("Acmerobotics") would
+    be a second company beside the real one (CH-280).
+    """
+    board = ref.board.lower()
+    for source in session.scalars(
+        select(Source).where(Source.kind == ref.kind).order_by(Source.id)
+    ):
+        if str((source.config or {}).get("board", "")).lower() == board:
+            return source.name
+    try:
+        targets = load_targets()
+    except TargetsError:
+        return None
+    return next(
+        (t.name for t in targets if t.board_kind == ref.kind and (t.board or "").lower() == board),
+        None,
+    )
+
+
 def _from_company_board(
     session: Session,
     company: str,
@@ -218,10 +245,11 @@ def _from_company_board(
     aliases: Mapping[str, str] | None = None,
 ) -> Job | None:
     """Refresh the company's own approved board sources, then look for the job again."""
+    wanted = company_key(company, aliases)
+    employer = company_by_key(session, wanted)
+    names = names_of(employer) if employer is not None else {wanted}
     for source in session.scalars(select(Source).where(Source.status == "approved")):
-        if source.kind in ADAPTERS and company_key(source.name, aliases) == company_key(
-            company, aliases
-        ):
+        if source.kind in ADAPTERS and company_key(source.name, aliases) in names:
             try:
                 ADAPTERS[source.kind](session, source, client, aliases=aliases)
             except FetchError:
@@ -266,7 +294,7 @@ def add_job(
         if saved is not None:
             return AddResult(saved, "already in your list", listed=True)
         try:
-            item = fetch_posting(ref, company, client)
+            item = fetch_posting(ref, company or _name_of_board(session, ref), client)
             return AddResult(_store(session, item, aliases), f"fetched from {ref.kind}")
         except ManualJobError:
             if not (text and text.strip() and company and title):
