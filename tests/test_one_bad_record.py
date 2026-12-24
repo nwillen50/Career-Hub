@@ -15,7 +15,7 @@ import careerhub.pipeline as pipeline
 from careerhub.cli import main
 from careerhub.core.backup import list_backups
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Job, RunLog
+from careerhub.core.models import Job, RunLog, utcnow
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_database, open_engine, session_factory
@@ -25,6 +25,7 @@ from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError
 from careerhub.pipeline import NightlyReport, run_nightly
 from careerhub.profile.files import ProfileFileError, load_preferences
+from careerhub.web.shortlist import write_shortlist
 
 GOOD = {
     "greenhouse": {"id": 1, "title": "Engineer", "absolute_url": "https://example.com/1"},
@@ -264,3 +265,33 @@ def test_a_date_that_does_not_exist_is_a_clear_file_error(tmp_path: Path) -> Non
     path.write_text("timeline: {latest_start: 2027-06-31}\n")
     with pytest.raises(ProfileFileError, match="a date that doesn't exist"):
         load_preferences(path)
+
+
+def test_a_posting_with_a_broken_link_does_not_stop_the_pages(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job is shown without a link; Today, Browse and the nightly page still work (CH-265)."""
+    from fastapi.testclient import TestClient
+
+    from careerhub.core.models import Assessment
+    from careerhub.web.app import create_app
+
+    env.approve("greenhouse")
+    records = [GOOD["greenhouse"], {**GOOD["greenhouse"], "id": 2, "title": "Analyst"}]
+    records[1]["absolute_url"] = "https://[broken"
+    env.run(client("greenhouse", records))
+    with env.sessions() as session:
+        for job in session.scalars(select(Job)):
+            found = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
+            found = found or Assessment(job_id=job.id)
+            found.filter_passed, found.fit_score, found.explanation = True, 80, "Fits."
+            session.add(found)
+        session.commit()
+    assert write_shortlist(env.sessions(), utcnow()).exists()
+    app = create_app("t", 8765, lambda: True, env.sessions)
+    web = TestClient(app, base_url="http://127.0.0.1:8765")
+    web.get("/?t=t")
+    for path in ("/today", "/browse", "/jobs/2"):
+        page = web.get(path)
+        assert page.status_code == 200 and "Analyst" in page.text
+        assert "[broken" not in page.text

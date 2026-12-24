@@ -263,8 +263,14 @@ def _notes(assessment: Assessment) -> dict[str, list[str]] | None:
 
 
 def _safe_link(url: str) -> str | None:
-    """Return `url` only if it is an http or https address."""
-    parsed = urlparse(url.strip())
+    """Return `url` only if it is an http or https address.
+
+    A source can list a broken one ("https://[abc"), and one posting must not break a page (CH-265).
+    """
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
     return url.strip() if parsed.scheme in ("http", "https") and parsed.netloc else None
 
 
