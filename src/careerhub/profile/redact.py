@@ -93,11 +93,11 @@ _STATES = (
 _STATE_ZIP = re.compile(
     r"\b(?:"
     + "|".join(
-        rf"(?:{states.replace(' ', '|')})\s+{digit}"
+        rf"(?:{states.replace(' ', '|')})\s+{digit}\d{{4}}"
         for digit, states in enumerate(_STATES.split("|"))
     )
-    + r"|TX\s+88(?=5)|NY\s+(?:00(?=5)|06(?=3)))"  # a few codes that break the rule
-    r"\d{3,4}(?:-\d{4})?\b"
+    + r"|TX\s+885\d\d|NY\s+(?:005|063)\d\d"  # a few codes that break the rule
+    r")(?:-\d{4})?\b"
 )
 
 
