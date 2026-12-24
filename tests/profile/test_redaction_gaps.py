@@ -137,6 +137,8 @@ def test_common_transcript_identifiers_are_removed(text: str) -> None:
         "Hidden sizes 256 / 512 / 1024",
         "Analyzed 500 wall street earnings calls",
         "CS 18000 Problem Solving A",
+        "VA 2100 Drawing I A 4.0",
+        "ME 0400 Thermodynamics A 4.0",
         "MA 16100 Plane Analytic Geometry B+",
         "Term GPA 4.0 4.0 3.9 3.9 3.8",
     ],
