@@ -62,6 +62,15 @@ def squash(text: str | None) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
 
 
+def first_place(location: str | None) -> str:
+    """Return the first place of a job, ready to compare.
+
+    A job's other offices come and go, and sources list more or fewer of them, so only the first
+    tells whether two postings are one job (CH-278).
+    """
+    return squash((location or "").split(";")[0])
+
+
 def dedupe_key(
     company_name: str,
     title: str,
@@ -69,7 +78,7 @@ def dedupe_key(
     aliases: Mapping[str, str] | None = None,
 ) -> str:
     """Return the hash that two postings of the same job share, whatever their source."""
-    parts = "|".join((company_key(company_name, aliases), squash(title), squash(location)))
+    parts = "|".join((company_key(company_name, aliases), squash(title), first_place(location)))
     return hashlib.sha256(parts.encode()).hexdigest()
 
 
@@ -315,7 +324,7 @@ def first_listed(session: Session, jobs: Sequence[Job]) -> dict[int, datetime]:
     """
 
     def role(source: int, company: int, title: str, place: str | None) -> tuple[int, int, str, str]:
-        return source, company, squash(title), squash(place)
+        return source, company, squash(title), first_place(place)
 
     earlier: dict[tuple[int, int, str, str], list[tuple[datetime, datetime]]] = {}
     closed = select(
