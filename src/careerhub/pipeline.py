@@ -336,7 +336,12 @@ def _understand_and_rank(
     report: NightlyReport,
     light: bool = False,
 ) -> None:
-    doc, rubric = load_profile_doc(), load_rubric()
+    doc = load_profile_doc()
+    no_scoring = "profile.md or rubric.yaml is missing"
+    try:
+        rubric = load_rubric()
+    except ProfileFileError as error:  # reading and filtering don't need it (CH-286)
+        rubric, no_scoring = None, str(error)
     if doc is not None:
         doc = with_confirmed(session, doc)
     preferences = load_preferences()
@@ -346,7 +351,7 @@ def _understand_and_rank(
         eligibility_from(doc, preferences, _accepted_education(session)) if doc else Eligibility()
     )
     if not light and (doc is None or rubric is None) and current_readiness(session).on:
-        report.problems.append("scoring skipped: profile.md or rubric.yaml is missing")
+        report.problems.append(f"scoring skipped: {no_scoring}")
     try:
         extract_routes = routes_for(settings, "extract", setup.built)
         if light:
@@ -373,7 +378,9 @@ def _understand_and_rank(
     paused: set[str] = set()
     step = "reading"
     failures = 0
-    epoch = profile_epoch(session, settings, doc, preferences) if readiness.on else None
+    # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
+    scoring = readiness.on and not light
+    epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
     for job in jobs:
         step = "reading"
         try:
