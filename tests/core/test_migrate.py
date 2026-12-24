@@ -88,3 +88,49 @@ def test_generated_migrations_pass_lint_and_format(scripts: Path) -> None:
             check=False,
         )
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_several_threads_can_check_the_database_at_once(tmp_path: Path) -> None:
+    """Two browser tabs opening at once each check it; none may fail (CH-264)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    key, path = new_database_key(), tmp_path / "shared.db"
+    head = migrate(open_engine(path, key, one_connection_per_use=True))
+
+    def check(_: int) -> str | None:
+        return migrate(open_engine(path, key, one_connection_per_use=True))
+
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(check, range(24))) == [head] * 24
+
+
+@pytest.mark.parametrize("stop_at", range(1, 8))
+def test_an_upgrade_cut_off_partway_changes_nothing_and_can_be_done_again(
+    engine: Engine, monkeypatch: pytest.MonkeyPatch, stop_at: int
+) -> None:
+    """A crash, a full disk or a shutdown during an upgrade must not lock the user out (CH-264)."""
+    from alembic.ddl.impl import DefaultImpl
+
+    create_table, made = DefaultImpl.create_table, []
+
+    def cut_off(self: DefaultImpl, table: object, **options: object) -> None:
+        made.append(table)
+        if len(made) == stop_at:
+            raise KeyboardInterrupt
+        create_table(self, table, **options)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DefaultImpl, "create_table", cut_off)
+        with pytest.raises(KeyboardInterrupt):
+            migrate(engine)
+    assert inspect(engine).get_table_names() == []
+    assert migrate(engine) == head_revision()
+
+
+def test_an_up_to_date_database_is_checked_while_another_program_is_writing(tmp_path: Path) -> None:
+    key, path = new_database_key(), tmp_path / "careerhub.db"
+    writer, reader = open_engine(path, key), open_engine(path, key)
+    migrate(writer)
+    with writer.begin() as connection:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        assert migrate(reader) == head_revision()

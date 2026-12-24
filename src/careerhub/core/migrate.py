@@ -14,6 +14,7 @@ from __future__ import annotations
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from alembic import command
@@ -27,6 +28,10 @@ from careerhub.core.storage import open_engine
 
 #: Folder holding env.py and the versions/ folder.
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
+
+#: Alembic keeps the migration it is running in module-level state, so only one thread may use it at
+#: a time. The web app checks the database from whichever worker thread gets a page first (CH-264).
+_ONE_AT_A_TIME = threading.Lock()
 
 
 def _config(script_location: Path | None = None) -> Config:
@@ -72,11 +77,23 @@ def current_revision(engine: Engine) -> str | None:
 
 
 def migrate(engine: Engine, script_location: Path | None = None) -> str | None:
-    """Apply all pending migrations and return the database's revision afterward."""
-    config = _config(script_location)
-    with engine.begin() as connection:
-        config.attributes["connection"] = connection
-        command.upgrade(config, "head")
+    """Apply all pending migrations and return the database's revision afterward.
+
+    All or nothing: an upgrade that is cut off (a crash, a full disk, the Mac shutting down) leaves
+    the database exactly as it was, and the next start does the whole upgrade again.
+    """
+    with _ONE_AT_A_TIME:
+        head = head_revision(script_location)
+        if head is not None and current_revision(engine) == head:
+            return head  # the usual case: nothing to write, so never wait for a running job
+        config = _config(script_location)
+        with engine.begin() as connection:
+            # SQLite's driver starts no transaction for CREATE or ALTER, so each one was saved by
+            # itself and a cut-off upgrade could never be finished ("table already exists").
+            # IMMEDIATE also makes a second program wait, then see that the work is done (CH-264).
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            config.attributes["connection"] = connection
+            command.upgrade(config, "head")
     return current_revision(engine)
 
 
