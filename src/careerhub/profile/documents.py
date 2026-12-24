@@ -30,7 +30,9 @@ TEXTUTIL_FORMATS = {".doc", ".rtf", ".odt"}
 SUPPORTED = (".tex", ".pdf", ".docx", ".txt", ".md", *sorted(TEXTUTIL_FORMATS))
 
 
-_COMMENT = re.compile(r"(?<!\\)%.*")
+_COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
+#: A line break, "\\" or "\\[2pt]". Read before commands: in "\\Python" there is no command "\Python".
+_LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]*\])?")
 _ENVIRONMENT = re.compile(r"\\(?:begin|end)\{[^}]*\}")
 _COMMAND_WITH_ARG = re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}")
 _BARE_COMMAND = re.compile(r"\\[a-zA-Z]+\*?")
@@ -46,6 +48,14 @@ _ACCENT = re.compile(r"\\(?:([`'^~=.\"])\s*\{?\\?([A-Za-z])\}?|([uvHcrk])\s*\{([
 _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\ae": "æ", r"\AE": "Æ", r"\l": "ł"}
 
 
+#: The end of one argument and the start of the next, or of another command: "}{", "}\\textbf". They
+#: print apart, so they are kept apart; joined ("JordanSample"), a name or a phone number could not
+#: be recognized and removed before a model reads the text (CH-266).
+_NEXT_ARGUMENT = re.compile(r"\}[ \t]*(?=\{|\\[A-Za-z])")
+_SPACES = re.compile(r"(?<!\\)~|\\[,;: ]")  # "~" and "\," print as a space
+_INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar print as nothing
+
+
 def _accented(match: re.Match[str]) -> str:
     """Turn a LaTeX accent command (acute e, cedilla c...) into the accented letter."""
     mark = match.group(1) or match.group(3)
@@ -55,14 +65,17 @@ def _accented(match: re.Match[str]) -> str:
 
 def latex_to_text(source: str) -> str:
     """Reduce LaTeX source to readable text: comments, commands, and braces removed."""
-    text = _ESCAPED.sub(r"\1", _COMMENT.sub("", source))
+    text = _LINE_BREAK.sub("\n", _COMMENT.sub(r"\1", source))
+    text = _ESCAPED.sub(r"\1", text)
     text = _ACCENT.sub(_accented, text)
     for command, letter in _SPECIAL.items():
         text = re.sub(re.escape(command) + r"(?![A-Za-z])\s?", letter, text)
+    text = _INVISIBLE.sub("", _SPACES.sub(" ", text))
     text = _ENVIRONMENT.sub("\n", text)
+    text = _NEXT_ARGUMENT.sub("} ", text)
     for _ in range(5):  # unwrap nested \textbf{\emph{...}}
         text = _COMMAND_WITH_ARG.sub(r"\1", text)
-    text = _BARE_COMMAND.sub(" ", text).replace("\\\\", "\n")
+    text = _BARE_COMMAND.sub(" ", text)
     text = re.sub(r"[{}]", "", text)
     lines = (" ".join(line.split()) for line in text.splitlines())
     return "\n".join(line for line in lines if line)

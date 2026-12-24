@@ -42,20 +42,53 @@ _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.
 _NOT_LINKS = frozenset({"asp.net", "vb.net", "socket.io", "node.js", "next.js", "vue.js"})
 # A phone number: optional country code, then 3-3-4 digits (or 3 digits in parentheses).
 _PHONE = re.compile(
-    r"(?<!\d)(?:\+\d{1,3}[\s./-]?)?(?:\(\d{3}\)|\d{3})[\s./-]?\d{3}[\s./-]?\d{4}(?!\d)"
+    r"(?<!\d)(?:\+\d{1,3}[\s./-]{0,3})?(?:\(\d{3}\)|\d{3})[\s./-]{0,3}\d{3}[\s./-]{0,3}\d{4}(?!\d)"
 )
-# An international number written with country code and groups, like "+44 (0)20 7946 0958".
-_INTERNATIONAL = re.compile(r"(?<!\w)\+\d{1,3}(?:[\s.-]?\(0\))?(?:[\s.-]?\d{2,4}){2,4}(?!\d)")
+# An international number written with country code and groups, like "+44 (0)20 7946 0958" or
+# "+33 1 42 68 53 00" (the area code can be one digit).
+_INTERNATIONAL = re.compile(
+    r"(?<!\w)\+\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
+)
 # A UK-style national number ("07911 123456") and digits typed one by one ("6 1 7 5 5 5 0 1 4 2").
 _NATIONAL = re.compile(r"(?<!\d)0\d{3,4}\s\d{5,6}(?!\d)")
-_SPACED_DIGITS = re.compile(r"(?<!\d)(?:\d[\s.-]){8,}\d(?!\d)")
+# The same separator every time: "4.0 4.0 3.9 3.9 3.8" is a row of GPAs.
+_SPACED_DIGITS = re.compile(r"(?<!\d)\d([\s.-])(?:\d\1){7,}\d(?!\d)")
+_UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
 # A home address: a number, capitalized words, then a street-type word; or a state and ZIP code.
 _STREET = re.compile(
-    r"\b\d{1,6}\s+(?:[A-Z][\w.'-]*\s+){1,4}"
+    r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,4}"
     r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl|"
-    r"terrace|ter|circle|cir|highway|hwy)\b\.?(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
+    r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy|square|sq|plaza)\b\.?" + _UNIT
 )
-_STATE_ZIP = re.compile(r"\b[A-Z]{2}\s+\d{5}(?:-\d{4})?\b")
+# A numbered street: "350 5th Avenue", "200 W 42nd St". "Place" and "Way" are left out, so an award
+# ("2024 1st Place") stays.
+_NUMBERED_STREET = re.compile(
+    r"\b\d{1,6}[A-Za-z]?\s+(?:(?:[NSEW]|[NS][EW]|north|south|east|west)\.?\s+)?"
+    r"\d{1,3}(?:st|nd|rd|th)\s+"
+    r"(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|terrace)\b\.?" + _UNIT,
+    re.IGNORECASE,
+)
+# The same with no capitals ("12 main street"), only for words that rarely mean anything else.
+_LOWER_STREET = re.compile(
+    r"\b\d{1,6}[a-z]?\s+(?:[a-z]+\s+){1,2}(?:street|avenue|ave|boulevard|blvd|parkway|pkwy)\b\.?"
+    + _UNIT
+)
+#: A prize, not a place to live: "2025 Regional Hackathon First Place".
+_PRIZE = re.compile(r"\b(?:first|second|third|1st|2nd|3rd|\d{1,2}th)\s+place\b", re.IGNORECASE)
+# A state and its ZIP code. Each state's codes start with one digit, which tells "MA 02134" from a
+# course such as "CS 18000" or "MA 16100".
+_STATES = (
+    "CT MA ME NH NJ RI VT PR VI|DE NY PA|DC MD NC SC VA WV|AL FL GA MS TN|IN KY MI OH|"
+    "IA MN MT ND SD WI|IL KS MO NE|AR LA OK TX|AZ CO ID NM NV UT WY|AK CA HI OR WA GU"
+)
+_STATE_ZIP = re.compile(
+    r"\b(?:"
+    + "|".join(
+        rf"(?:{states.replace(' ', '|')})\s+{digit}"
+        for digit, states in enumerate(_STATES.split("|"))
+    )
+    + r")\d{4}(?:-\d{4})?\b"
+)
 
 
 def normalize(text: str) -> str:
@@ -70,7 +103,11 @@ def _link_or_keep(match: re.Match[str]) -> str:
 
 def redact_address(text: str) -> str:
     """Remove street addresses and state-plus-ZIP endings."""
-    return _STATE_ZIP.sub("[address]", _STREET.sub("[address]", text))
+    for pattern in (_NUMBERED_STREET, _STREET, _LOWER_STREET, _STATE_ZIP):
+        text = pattern.sub(
+            lambda found: found.group(0) if _PRIZE.search(found.group(0)) else "[address]", text
+        )
+    return text
 
 
 # --- Transcripts: identity numbers and birth dates (CH-109) --------------------------------------
@@ -80,11 +117,16 @@ _ID_LABEL = (
     r"(?:id(?:entification)?|sid|uid|ssn|social security)(?:\s*(?:no\.?|number|#|code))?"
     r"|student\s+(?:number|no\.?)|banner(?:\s+id)?)"  # "Student Number: 123456", "Banner: 900123"
 )
-_LABELLED_ID = re.compile(rf"(?i)\b({_ID_LABEL})\s*[:#]?\s*[A-Za-z]{{0,3}}[\w-]*\d[\w-]*")
+# The value may be hidden in part ("***-**-6789") or written in groups ("900 12 3456").
+_LABELLED_ID = re.compile(
+    rf"(?i)\b({_ID_LABEL})\s*[:#]?\s*(?:[*\u2022x]{{2,}}[ -]?){{0,3}}[A-Za-z]{{0,3}}[\w-]*\d[\w-]*"
+    r"(?:[ \t]\d{2,9}(?![\w.,/-])){0,3}"
+)
+_MASKED_SSN = re.compile(r"(?i)[*\u2022x]{3}[- ]?[*\u2022x]{2}[- ]?\d{4}(?!\d)")
 _DATE = (
     r"(?:\d{1,2}[/.\- ]\d{1,2}[/.\- ]\d{2,4}|\d{4}[/.\-]\d{1,2}[/.\-]\d{1,2}"
-    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s/.\-]+[A-Za-z]{3,9}\.?,?[\s/.\-]+(?:\d{4}|\d{2})"
-    r"|[A-Za-z]{3,9}\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4})"
+    r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s/.\-]*[A-Za-z]{3,9}\.?,?[\s/.\-]*(?:\d{4}|\d{2})"
+    r"|[A-Za-z]{3,9}\.?[\s/.\-]*\d{1,2}(?:st|nd|rd|th)?,?[\s/.\-]*\d{4})"
 )
 _LABELLED_DOB = re.compile(
     rf"(?i)\b(date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\b\.?[^\d.!?]{{0,30}}?{_DATE}"
@@ -100,7 +142,7 @@ def redact_identity_numbers(text: str) -> str:
     text = _LABELLED_ID.sub(lambda m: f"{m.group(1).strip()}: [id]", text)
     text = _LABELLED_DOB.sub(lambda m: f"{m.group(1)}: [birth date]", text)
     text = _BORN_YEAR.sub("born: [birth date]", text)
-    text = _SSN.sub("[id]", text)
+    text = _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
     text = _LONG_NUMBER.sub("[id]", text)
     return redact_address(text)
 
