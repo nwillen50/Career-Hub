@@ -27,6 +27,7 @@ from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import datetime
 from importlib import resources
+from threading import Lock
 from typing import Annotated, Any
 from urllib.parse import parse_qs, urlencode, urlsplit
 from zoneinfo import ZoneInfo
@@ -177,6 +178,8 @@ TABS = (
     ("/profile", "Profile"),
     ("/status", "System status"),
 )
+#: Held while a model answers a question (the other pages don't wait for it).
+_ASKING = Lock()
 PAGES = {
     "/today": ("Today", "Your top jobs, follow-ups, and deadlines will appear here."),
     "/browse": ("Browse", "Every open job will appear here."),
@@ -1064,7 +1067,8 @@ def create_app(
         question: str,
         job_id: int | None,
     ) -> Response:
-        with open_session() as session:
+        # One at a time: the second of two clicks then finds the first one's answer in the cache.
+        with _ASKING, open_session() as session:
             if open_router is None:
                 return conversation_page(
                     request, session, job_id, "No model is set up yet.", question

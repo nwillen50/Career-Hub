@@ -154,8 +154,9 @@ def store_jobs(
     by_role = _added_without_a_place(session, jobs) if own_board else {}
     by_link = _added_by_link(session, here) if own_board else {}
     # Postings the user added by link go first: each finds its own copy there, so that another
-    # opening with the same title doesn't take it (CH-280).
-    for item in sorted(jobs, key=lambda item: item.external_id not in by_link):
+    # opening with the same title doesn't take it, or the job it is linked to (CH-280).
+    added = _ids_added_by_link(session) if own_board else set()
+    for item in sorted(jobs, key=lambda item: item.external_id not in added):
         if item.external_id in listed:
             continue  # a source (a search spanning pages) listed the same posting twice
         listed.add(item.external_id)
@@ -277,6 +278,16 @@ def _added_by_link(session: Session, ids: Collection[str]) -> dict[str, Job]:
         .where(Source.kind == "manual", Job.status != "closed", Job.duplicate_of_id.is_(None))
     )
     return {job.external_id: job for job in rows if job.external_id in ids}
+
+
+def _ids_added_by_link(session: Session) -> set[str]:
+    """Return the posting ids of the open jobs the user added, also those linked to another."""
+    rows = session.scalars(
+        select(Job.external_id)
+        .join(Source, Source.id == Job.source_id)
+        .where(Source.kind == "manual", Job.status != "closed")
+    )
+    return {external_id for external_id in rows if external_id}
 
 
 def _added_without_a_place(
