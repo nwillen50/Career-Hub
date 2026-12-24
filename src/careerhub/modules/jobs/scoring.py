@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Assessment, Job, utcnow
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
+from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days, days_left
 from careerhub.modules.jobs.believable import believable_facts
@@ -47,10 +48,8 @@ class ScoringError(ValueError):
     safe_message = True
 
 
-class CriterionScore(BaseModel):
+class CriterionScore(LenientAnswer):
     """The model's rating of one criterion."""
-
-    model_config = ConfigDict(extra="ignore")
 
     name: str
     score: int = Field(ge=0, le=10)

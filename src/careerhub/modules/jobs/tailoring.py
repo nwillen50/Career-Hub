@@ -16,12 +16,13 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Sequence
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Job
 from careerhub.llm import LLMRequest, PrivacyTier, Router
+from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.scoring import profile_text
 from careerhub.profile.extract import ProfileFacts
@@ -36,10 +37,8 @@ MAX_RESUME_CHARS = 8_000
 MAX_POSTING_CHARS = 6_000
 
 
-class TailoringNotes(BaseModel):
+class TailoringNotes(LenientAnswer):
     """The model's advice: three short lists."""
-
-    model_config = ConfigDict(extra="ignore")
 
     lead_with: list[str] = Field(default_factory=list, max_length=5)
     gaps: list[str] = Field(default_factory=list, max_length=5)

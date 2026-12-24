@@ -10,6 +10,7 @@ See [ADR-0003](../../../docs/decisions/0003-router-contract.md).
 | `router` | Privacy check, then the call; raises `PrivacyViolation` | CH-48 | Built |
 | `fake` | Scripted provider for tests | CH-48 | Built |
 | `validated` | `complete_validated`: Pydantic-checked output, one retry, then escalate | CH-49 | Built |
+| `lenient` | `LenientAnswer`: repairs small flaws in an answer (null for a list, one item too many) | CH-283 | Built |
 | `cache` | Response cache in the encrypted database | CH-50 | Built |
 | `cost` | Cost log and the monthly budget | CH-51 | Built |
 | `setup` | `build_router(settings, store, sessions)` and `routes_for` | CH-64 | Built |
