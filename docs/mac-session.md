@@ -71,7 +71,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After the nightly run, `uv run hub backup list` shows a backup. Then
   `uv run hub backup restore <that file> --to ~/Desktop/ch-restore-test`. Success: it says the
   integrity check passed and the row counts match, and your live data is untouched. Don't run the
-  three commands it prints; they are for a real restore. Delete the test folder afterwards. This is the once-per-release restore test in CONTRIBUTING.md.
+  three commands it prints; they are for a real restore. Delete the test folder afterwards. This is
+  the once-per-release restore test in CONTRIBUTING.md.
 
 ## 6. The local web app and attention (CH-138 to CH-147)
 
