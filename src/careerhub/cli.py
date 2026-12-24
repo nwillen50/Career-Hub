@@ -67,7 +67,7 @@ from careerhub.modules.jobs import (
 )
 from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import track_company
-from careerhub.modules.jobs.find_boards import find_boards
+from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
 from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.manual import (
     ManualJobError,
@@ -79,6 +79,7 @@ from careerhub.modules.jobs.manual import (
     with_scheme,
 )
 from careerhub.modules.jobs.scoring import profile_snapshot
+from careerhub.modules.jobs.sources import approval_note
 from careerhub.modules.jobs.targets import (
     TargetsError,
     copy_targets,
@@ -927,9 +928,8 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
         print(error)
         return 1
     for name, hit in report.found:
-        print(
-            f"Found {name}: {hit.kind} board {hit.token!r} (proposed; approve it with hub sources)."
-        )
+        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        print(f"Found {name}: {hit.kind} board {hit.token!r} ({note}).")
     for name, hit in report.uncertain:
         print(
             f"Unsure about {name}: a {hit.kind} board {hit.token!r} answered, "

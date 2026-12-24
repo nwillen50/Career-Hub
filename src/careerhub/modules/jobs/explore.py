@@ -33,6 +33,19 @@ _COMMON = frozenset(
     "and the for with new general other software engineer engineering developer development "
     "systems system technology technical team work role applied tools data".split()
 )
+#: Fields that are usually shortened: "applied ML" is about machine learning (CH-297).
+_SHORT_FOR = {
+    "ai": "artificial intelligence",
+    "bi": "business intelligence",
+    "cv": "computer vision",
+    "hci": "human computer interaction",
+    "ml": "machine learning",
+    "nlp": "natural language processing",
+    "llm": "language models",
+    "llms": "language models",
+    "rl": "reinforcement learning",
+    "ux": "user experience",
+}
 
 
 def topic_words(text: object) -> set[str]:
@@ -41,7 +54,8 @@ def topic_words(text: object) -> set[str]:
         return set()
     return {
         word
-        for word in re.findall(r"[a-z0-9+#]+", drop_accents(text))
+        for token in re.findall(r"[a-z0-9+#]+", drop_accents(text))
+        for word in _SHORT_FOR.get(token, token).split()
         if len(word) > 1 and word not in _COMMON
     }
 

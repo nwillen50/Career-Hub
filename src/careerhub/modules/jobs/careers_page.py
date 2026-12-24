@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.find_boards import BOARD_URLS, BoardHit, find_boards
 from careerhub.modules.jobs.never import is_never_requested, request_host
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.sources import approval_note, propose_source
 from careerhub.modules.jobs.targets import Target
 
 USER_AGENT = "CareerHub/1.0 (personal job search tool; reads one careers page)"
@@ -263,8 +263,8 @@ def track_company(
                 session, hit.kind, target.name, BOARD_URLS[hit.kind].format(token=hit.token),
                 {"board": hit.token},
             )  # fmt: skip
-            return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page "
-                    "(proposed; approve it with hub sources)."]  # fmt: skip
+            note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+            return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page ({note})."]
         if result.unsupported:
             target.unsupported_ats = result.unsupported
             return [*lines, f"Board not supported: {result.unsupported}. You can still paste "
@@ -275,9 +275,8 @@ def track_company(
     others = [(t.board_kind, t.board) for t in targets if t is not target and t.board]
     report = find_boards(session, [target], http, taken=others, **kwargs)
     for _, hit in report.found:
-        lines.append(
-            f"Found a {hit.kind} board {hit.token!r} (proposed; approve it with hub sources)."
-        )
+        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        lines.append(f"Found a {hit.kind} board {hit.token!r} ({note}).")
     for _, hit in report.uncertain:
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")
     if report.missed:

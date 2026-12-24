@@ -346,3 +346,22 @@ def test_following_a_company_by_hand_clears_the_enable_matching_mark(session: Se
     )
     track_company(session, [held], "Acme", None, client({}))
     assert held.matched_on is None and held.enabled
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        ("approved", "it is already one of your sources"),
+        ("disabled", "you switched it off"),
+        ("proposed", "proposed; approve it"),
+    ],
+)
+def test_a_board_that_is_saved_already_is_described_as_it_is(
+    session: Session, status: str, said: str
+) -> None:
+    url = "https://orchard.example/careers"
+    web = client({url: page("greenhouse_iframe.html")})
+    track_company(session, [], "Orchard Bio", url, web)
+    session.query(Source).one().status = status
+    session.commit()
+    assert said in track_company(session, [], "Orchard Bio", url, web)[-1]

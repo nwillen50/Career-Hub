@@ -124,7 +124,12 @@ def test_a_pick_leaves_today_once_it_is_handled_or_gone(usual: Session, how: str
 
 
 def test_topic_words_ignore_filler_and_odd_values() -> None:
-    assert topic_words("Applied ML, Computer Vision systems") == {"ml", "computer", "vision"}
+    assert topic_words("Applied ML, Computer Vision systems") == {
+        "computer",
+        "vision",
+        "machine",
+        "learning",
+    }
     assert topic_words(None) == topic_words(["x"]) == topic_words("engineering") == set()
 
 
@@ -164,3 +169,16 @@ def test_a_company_in_the_tracker_is_not_a_new_one(usual: Session) -> None:
     track(usual, tracked.id, "applied")
     add(usual, "Second role", 79, "robotics", "Bolt")
     assert chosen(usual) == []
+
+
+@pytest.mark.parametrize(
+    ("interest", "focus"),
+    [("machine learning", "applied ML"), ("NLP", "natural language processing")],
+)
+def test_a_shortened_interest_is_not_a_different_field(
+    usual: Session, interest: str, focus: str
+) -> None:
+    assert topic_words(interest) & topic_words(focus)
+    add(usual, "Known", 85, focus)
+    add(usual, "New", 80, "marine biology")
+    assert chosen(usual, interests=(interest,)) == ["New"]

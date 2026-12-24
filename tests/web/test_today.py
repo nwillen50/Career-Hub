@@ -362,3 +362,17 @@ def test_a_tracked_jobs_deadline_shows_without_a_score(session: Session) -> None
             track(session, job.id, status)
     block = web(session).get("/today").text.split("Deadlines this week", 1)[1]
     assert "Role 1" in block and "Role 2" not in block and "Role 3" not in block
+
+
+def test_follow_ups_only_due_today_are_not_called_overdue(session: Session) -> None:
+    person = Person(full_name="Ben Example")
+    session.add(person)
+    session.flush()
+    now = utcnow()
+    for _ in range(MAX_FOLLOW_UPS + 2):
+        session.add(
+            Interaction(person_id=person.id, occurred_at=now, channel="call", follow_up_due=now)
+        )
+    session.commit()
+    html = web(session).get("/today").text
+    assert "+2 more due<" in html and "more overdue" not in html
