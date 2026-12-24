@@ -32,7 +32,7 @@ SUPPORTED = (".tex", ".pdf", ".docx", ".txt", ".md", *sorted(TEXTUTIL_FORMATS))
 
 _COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
 #: A line break: "\\" or "\\[2pt]". Read first, since "\\Python" holds no command "\Python".
-_LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]*\])?")
+_LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]{0,40}\])?")
 _ENVIRONMENT = re.compile(r"\\(?:begin|end)\{[^}]*\}")
 _COMMAND_WITH_ARG = re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}")
 _BARE_COMMAND = re.compile(r"\\[a-zA-Z]+\*?")
@@ -52,7 +52,8 @@ _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\ae": "æ", r"\AE": "Æ", 
 #: print apart, so they are kept apart; joined ("JordanSample"), a name or a phone number could not
 #: be recognized and removed before a model reads the text (CH-266).
 _NEXT_ARGUMENT = re.compile(r"\}[ \t]*(?=\{|\\[A-Za-z])")
-_SPACES = re.compile(r"(?<!\\)~|\\[,;: ]")  # "~" and "\," print as a space
+# "~" and "\," print as a space, but "/~name" is a home page: split, its name would be left behind.
+_SPACES = re.compile(r"(?<![\\/])~|\\[,;: ]")
 _INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar print as nothing
 
 
