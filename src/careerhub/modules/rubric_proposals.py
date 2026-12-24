@@ -133,6 +133,10 @@ def propose_rubric_change(
         )
     ).first()
     if pending is not None:
+        # The file may have changed since; an out-of-date before/after could never be accepted
+        # (CH-269).
+        pending.diff = diff
+        session.commit()
         return pending
     proposal = Proposal(
         kind=RUBRIC_KIND,

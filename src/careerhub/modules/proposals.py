@@ -258,6 +258,10 @@ def propose(session: Session, change: PreferenceChange, now: datetime | None = N
         )
     ).first()
     if pending is not None:
+        # The file may have changed since; an out-of-date before/after could never be accepted
+        # (CH-269).
+        pending.diff = render_diff(current, new, change.key)
+        session.commit()
         return pending
     proposal = Proposal(
         kind=KIND,

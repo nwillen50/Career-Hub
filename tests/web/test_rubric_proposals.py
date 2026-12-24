@@ -261,3 +261,16 @@ def test_accepting_a_rubric_change_keeps_the_users_comments_and_layout(session: 
     assert "# most important" in text and "# city" in text and "# bump on change" in text
     # ruamel.yaml drops a blank line that follows a one-line {...} list item (ADR 0047).
     assert "weight: 5" in text and "version: 4" in text
+
+
+def test_asking_again_refreshes_a_suggestion_that_went_out_of_date(session: Session) -> None:
+    """Every accepted rubric change raises the version, which stranded the others (CH-269)."""
+    field = RubricChange(action="reweigh", name="field", weight=1)
+    first, second = propose_rubric_change(session, REWEIGH), propose_rubric_change(session, field)
+    accept(session, first.id)
+    with pytest.raises(ProposalError, match="Ask again"):
+        accept(session, second.id)
+    accept(session, propose_rubric_change(session, field).id)
+    rubric = load_rubric()
+    assert rubric and rubric.version == 5
+    assert {c.name: c.weight for c in rubric.criteria} == {"field": 1, "location": 5}

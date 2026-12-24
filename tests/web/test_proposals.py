@@ -272,3 +272,17 @@ def test_accept_and_reject_buttons_name_their_suggestion(session: Session) -> No
     propose(session, SALES)
     page = web(session, reply("ok")).get("/conversation").text
     assert 'aria-label="Accept: Add &#39;sales&#39; to excluded title words"' in page
+
+
+def test_asking_again_refreshes_a_suggestion_that_went_out_of_date(session: Session) -> None:
+    """Accepting one change made the other impossible to accept, for good (CH-269)."""
+    senior = PreferenceChange(key="excluded_title_words", action="add", value="senior")
+    first, second = propose(session, SALES), propose(session, senior)
+    accept(session, first.id)
+    with pytest.raises(ProposalError, match="Ask again"):
+        accept(session, second.id)
+    again = propose(session, senior)
+    assert again.id == second.id and "sales" in (again.diff or "")
+    accept(session, again.id)
+    saved = load_preferences()
+    assert saved and saved.hard_constraints.excluded_title_words == ["intern", "sales", "senior"]
