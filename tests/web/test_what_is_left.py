@@ -19,6 +19,7 @@ from careerhub.core.settings import Settings
 from careerhub.modules.conversation import build_context
 from careerhub.modules.jobs.explore import choose
 from careerhub.modules.jobs.reactions import react
+from careerhub.modules.jobs.todo import jobs_to_prepare
 from careerhub.modules.plan.kept import keep_plan, kept_blocks, set_done, start_over
 from careerhub.profile.models import ProfileDoc
 from careerhub.web.plan_view import suggest
@@ -102,3 +103,16 @@ def test_hub_plan_has_what_is_left_of_the_week(
     left = suggest(session, now).budget_minutes / 60
     assert _plan(session) == 0
     assert f"of {left:g}h left; " in capsys.readouterr().out
+
+
+def test_a_chosen_job_far_down_the_list_gets_notes(session: Session) -> None:
+    found = [add_job(session, n, 95 - n) for n in range(1, 31)]
+    react(session, found[24].id, "interested")
+    assert jobs_to_prepare(session, 5)[0][0].id == found[24].id
+
+
+def test_a_deadline_tonight_shows_behind_hundreds_of_better_jobs(session: Session) -> None:
+    add_job(session, 1, 10, deadline=local_today().isoformat())
+    for n in range(2, 210):
+        add_job(session, n, 60)
+    assert [item.title for item in gather_today(session).deadlines] == ["Role 1"]

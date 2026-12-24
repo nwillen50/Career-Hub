@@ -14,6 +14,9 @@ from careerhub.core.models import Assessment, Job
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 
+#: More than any list holds.
+_EVERY_JOB = 1_000_000
+
 
 def undecided_jobs(
     session: Session, limit: int, now: datetime | None = None
@@ -30,6 +33,7 @@ def jobs_to_prepare(session: Session, limit: int) -> list[tuple[Job, Assessment]
     Up to `limit` that are Interested or Reached out, then up to `limit` still on Today.
     """
     handled, settled = handled_job_ids(session), settled_job_ids(session)
-    ranked = ranked_jobs(session, 2 * limit + len(handled), **current_rank_adjustments())
+    # All of them: a job you marked Interested in Browse may be far down the list.
+    ranked = ranked_jobs(session, _EVERY_JOB, **current_rank_adjustments())
     chosen = [row for row in ranked if row[0].id in handled - settled]
     return chosen[:limit] + [row for row in ranked if row[0].id not in handled][:limit]

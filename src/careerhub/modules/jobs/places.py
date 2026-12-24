@@ -309,6 +309,17 @@ def place_key(text: str) -> str:
     return " ".join(spelled.split()).replace(" ,", ",")
 
 
+def city_country(city: str | None) -> str | None:
+    """Return the country of a well-known city, or None."""
+    key = place_key(city or "")
+    return "US" if key in US_CITIES else FOREIGN_CITIES.get(key)
+
+
+def state_code(region: str | None) -> str | None:
+    """Return a US state's code for "MA" or "Massachusetts", and any other region as it is."""
+    return (_state_code(region) or region) if region else None
+
+
 def may_be_in(place: Place, country: str) -> bool:
     """Say whether `place` could be in `country`, as far as its text tells.
 
@@ -319,8 +330,7 @@ def may_be_in(place: Place, country: str) -> bool:
         return place.country == country
     if place.region is not None and place.region in _REGION_MEMBERS:
         return country in _REGION_MEMBERS[place.region]
-    city = place_key(place.city or "")
-    known = "US" if city in US_CITIES else FOREIGN_CITIES.get(city)
+    known = city_country(place.city)
     return known is None or known == country
 
 

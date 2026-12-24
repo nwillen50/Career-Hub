@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Interaction, Job, Person, utcnow
@@ -20,6 +20,7 @@ from careerhub.modules.jobs.applications import CLOSED_STATUSES, TO_APPLY_STATUS
 from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
+from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
@@ -31,8 +32,6 @@ from careerhub.web.shortlist import (
 
 MAX_TOP_JOBS = 5
 MAX_FOLLOW_UPS = 5
-#: How many ranked jobs are checked for a deadline this week.
-MAX_DEADLINE_SCAN = 200
 #: Section names a visitor can show one at a time (the wireframe's chips), "all" shows every one.
 SECTIONS = ("all", "top", "exploration", "followups", "deadlines")
 
@@ -192,12 +191,26 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
     """
     last = today + timedelta(days=6)
     found = []
-    ranked = [job for job, _assessment in ranked_jobs(session, MAX_DEADLINE_SCAN)]
+    # Asked of the database, so that ten thousand postings aren't loaded to find a few dates.
+    stated = func.substr(func.json_extract(Job.structured_fields, "$.fields.deadline"), 1, 10)
+    this_week = stated.between(today.isoformat(), last.isoformat())
+    ranked = session.scalars(
+        only_visible_copies(
+            select(Job)
+            .join(Assessment, Assessment.job_id == Job.id)
+            .where(
+                Assessment.filter_passed.is_(True),
+                Assessment.fit_score.is_not(None),
+                Job.status != "closed",
+                this_week,
+            )
+        )
+    ).all()
     # Jobs the user tracks count too when they have no score yet or no longer pass the filters.
     tracked = session.scalars(
         select(Job)
         .join(Application, Application.job_id == Job.id)
-        .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed")
+        .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed", this_week)
         .order_by(Job.id)
     )
     seen: set[str] = {job.dedupe_key for job in ranked}

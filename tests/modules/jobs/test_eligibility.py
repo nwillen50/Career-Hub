@@ -283,6 +283,12 @@ def test_not_saying_where_you_can_work_hides_nothing() -> None:
         ("B.S.E., MSE", "master"),
         ("BA English, MEd Curriculum", "master"),
         ("B.S. in MSE", "bachelor"),
+        ("BSE in MSE", "bachelor"),
+        ("B.Eng. MSE", "bachelor"),
+        ("Bachelor of Science in MSE", "bachelor"),
+        ("Bachelor's in MSE", "bachelor"),
+        ("BS BIOLOGY, PRE MED", "bachelor"),
+        ("BS MED TECH", "bachelor"),
         ("BS Medical Laboratory Science (Med Tech)", "bachelor"),
         ("B.S. Materials Science and Engineering (MSE)", "bachelor"),
         ("BArch, March 2027", "bachelor"),
@@ -317,3 +323,10 @@ def test_a_resume_degree_profile_md_has_too_settles_no_other_one() -> None:
     fact = EducationFact(school="Tufts", degree="B.S. Computer Science", graduation="May 2024")
     me = eligibility_from(ProfileDoc(name="J", education=[first, second]), None, [fact])
     assert me.highest_degree is None  # the second may be a master's
+
+
+def test_a_minor_beside_a_vague_degree_does_not_stop_the_resume_settling_it() -> None:
+    vague = [Education(school="State", degree=text) for text in ("Economics", "Minor in Math")]
+    fact = EducationFact(school="State", degree="B.A. Economics", graduation="May 2027")
+    me = eligibility_from(ProfileDoc(name="J", education=vague), None, [fact])
+    assert me.highest_degree == "bachelor"

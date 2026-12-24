@@ -50,7 +50,17 @@ def test_a_place_that_may_include_mine_is_flagged(place: str) -> None:
     assert result.passed and "doesn't say which city" in result.uncertain[0]
 
 
-@pytest.mark.parametrize("place", ["California, US", "Germany", "Europe", "Austin, TX"])
+@pytest.mark.parametrize(
+    "place",
+    [
+        "California, US",
+        "Germany",
+        "Europe",
+        "Austin, TX",
+        "Multiple Locations, India",
+        "Bangalore, India (Flexible)",
+    ],
+)
 def test_a_place_that_cannot_be_mine_is_still_removed(place: str) -> None:
     assert not check(place, locations=[place]).passed
 
@@ -64,6 +74,8 @@ def test_a_city_the_model_read_settles_a_vague_listing() -> None:
     [
         ("Cambridge, MA", True),
         ("Somerville, MA, USA", True),
+        ("Cambridge MA", True),
+        ("Cambridge, Mass.", True),
         ("Cambridge, United Kingdom", False),
         ("Somerville, NJ", False),
         ("Waltham, MA", False),  # not next door: the starter file says to list it
@@ -94,3 +106,16 @@ def test_technical_staff_is_a_job_name_not_a_level(title: str, kept: bool) -> No
 def test_technical_staff_can_still_be_excluded() -> None:
     mine = MINE.model_copy(update={"excluded_title_words": ["technical staff"]})
     assert not check("Boston, MA", "Member of Technical Staff", mine).passed
+
+
+@pytest.mark.parametrize("listed", ["Remote, US", "Remote - US", "Remote (United States)"])
+def test_with_remote_off_a_remote_job_is_not_maybe_in_boston(listed: str) -> None:
+    mine = MINE.model_copy(update={"remote_ok": False})
+    assert not check(listed, mine=mine, locations=[listed]).passed
+
+
+@pytest.mark.parametrize("wanted", ["Boston", "Boston, Massachusetts, USA", "Springfield"])
+@pytest.mark.parametrize("place", ["United States", "Massachusetts"])
+def test_a_wanted_city_without_its_state_can_be_in_a_vague_place(wanted: str, place: str) -> None:
+    mine = MINE.model_copy(update={"locations": [wanted]})
+    assert check(place, mine=mine, locations=[place]).passed

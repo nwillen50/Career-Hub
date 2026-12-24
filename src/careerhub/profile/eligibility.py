@@ -35,7 +35,12 @@ _MIXED = re.compile(
     r"(?<![-\w])M(?:\.\s?(?i:arch|ed)|Arch|ARCH|Ed|ED)\b(?!\.?\s*\d)"
     r"|(?<![(\w])(?i:m\.\s?s\.\s?e|mse)\b"
 )
-_DEPARTMENT = re.compile(r"(?i)\bb\.?\s?(?:s\.?\s?c?|a)\.?\s+(?:in\s+)?mse\b")
+_DEPARTMENT = re.compile(
+    r"(?i)\b(?:bachelor(?:'?s)?(?:\s+degree)?(?:\s+of\s+\w+)?|b\.?\s?(?:s\.?\s?[ce]?|a|eng))\.?"
+    r"\s+(?:in\s+)?mse\b"
+)
+#: The same in capitals: "PRE MED", "MED TECH", "MED SCHOOL".
+_MEDICAL = re.compile(r"\bPRE\s+MED\b|\bMED(?=\s+(?:TECH|SCHOOL|LAB|SCI))")
 
 #: "B. S.", "M. Sc." and "Ph. D." are "BS", "MSc" and "PhD".
 _SPACED = re.compile(r"\b(ph|[a-z])\.\s+(?=(?:[a-z]|sc|tech|eng|com|arch|ed|phil)\b)")
@@ -65,7 +70,7 @@ def degree_level(text: str) -> str | None:
     """Return "associate", "bachelor", "master", or "phd" for a degree description, else None."""
     joined = _SPACED.sub(r"\1", text.lower()).replace(".", "")
     words = set(re.sub(r"[^a-z\s]", " ", joined.replace("'", "")).split())
-    if _MIXED.search(_DEPARTMENT.sub("", text)):
+    if _MIXED.search(_MEDICAL.sub("", _DEPARTMENT.sub("", text))):
         words.add("master")
     for level in ("phd", "master", "bachelor", "associate"):  # highest first
         if words & _TOKENS[level]:
@@ -184,7 +189,11 @@ def eligibility_from(
         level, when = education_level(fact), parse_graduation(fact.graduation)
         # The resume may word a degree clearly that profile.md doesn't, unless it is one that
         # profile.md has too.
-        here = [e for e in doc.education if _same_school(e.school, fact.school)]
+        here = [
+            e
+            for e in doc.education
+            if _same_school(e.school, fact.school) and not _NO_DEGREE.search(e.degree)
+        ]
         if level is not None and level not in {degree_level(e.degree) for e in here}:
             same = [e for e in unread if _same_degree(e, fact.school, when, alone=len(here) == 1)]
             unread = [e for e in unread if e not in same]

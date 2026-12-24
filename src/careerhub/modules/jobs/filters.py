@@ -26,12 +26,14 @@ from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     Place,
+    city_country,
     country_matches,
     drop_accents,
     may_be_in,
     parse_place,
     parse_places,
     place_key,
+    state_code,
 )
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
@@ -102,9 +104,9 @@ BUILT_IN_PLACES = (
     # With the state, because Cambridge is also in England and Somerville also in New Jersey.
     (
         "boston", "greater boston",
-        "cambridge, ma", "cambridge, massachusetts",
-        "somerville, ma", "somerville, massachusetts",
-        "brookline, ma", "brookline, massachusetts",
+        "cambridge ma", "cambridge mass", "cambridge massachusetts",
+        "somerville ma", "somerville mass", "somerville massachusetts",
+        "brookline ma", "brookline mass", "brookline massachusetts",
     ),
 )  # fmt: skip
 #: Places that name no place ("Multiple locations"), so they can't be outside yours.
@@ -218,16 +220,22 @@ def _country_wanted(wanted: str) -> str | None:
 
 
 def _could_include(place: Place, wanted: Place) -> bool:
-    """Say whether a place without a city ("United States") could mean the `wanted` one."""
+    """Say whether a place that names no city ("United States") could mean the `wanted` one."""
+    home = wanted.country or city_country(wanted.city)
+    if _VAGUE.search(place.text):  # "Multiple locations", but not "Multiple locations, India"
+        return home is None or may_be_in(place, home)
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
     elif place.city is not None and place.country == "US":  # "Massachusetts, US"
         place = parse_place(place.city)
-    if place.city is not None or wanted.country is None:
+    if place.city is not None:
         return False
+    if home is None:
+        return True  # which country the wanted city is in isn't known either
     if place.country is None:
-        return place.region is not None and may_be_in(place, wanted.country)
-    return place.country == wanted.country and place.region in (None, wanted.region)
+        return place.region is not None and may_be_in(place, home)
+    here, there = state_code(place.region), state_code(wanted.region)
+    return place.country == home and (here is None or there is None or here == there)
 
 
 def _location_ok(
@@ -259,7 +267,9 @@ def _location_ok(
         if city and any(_names_city(city, place) for place in places):
             return True, ""
         names = _aliases(city, constraints.location_aliases.get(wanted, []))
-        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
+        plain = [place.replace(",", "") for place in places]  # "Cambridge MA" is "Cambridge, MA"
+        names = {name.replace(",", "") for name in names}
+        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in plain):
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
@@ -271,9 +281,10 @@ def _location_ok(
         # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
     if any(
-        _VAGUE.search(place.text) or _could_include(place, parse_place(wanted))
+        _could_include(place, parse_place(wanted))
         for place in read_places
         for wanted in constraints.locations
+        if constraints.remote_ok or not place.remote
     ):
         return None, f"{where} doesn't say which city"
     return False, f"located in {where}, outside your locations"
