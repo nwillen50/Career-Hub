@@ -18,11 +18,26 @@ from careerhub.profile.models import Preferences, ProfileDoc
 
 DEGREE_ORDER = ("none", "associate", "bachelor", "master", "phd")
 _TOKENS = {
-    "phd": {"phd", "doctor", "doctorate", "dphil", "edd"},
-    "master": {"master", "masters", "ms", "msc", "ma", "mba", "meng", "mfa", "mphil", "msw"},
-    "bachelor": {"bachelor", "bachelors", "bs", "bsc", "ba", "beng", "bse", "bfa", "sb", "ab"},
+    "phd": {"phd", "doctor", "doctorate", "doctoral", "dphil", "edd"},
+    "master": set(
+        "master masters ms msc ma mba meng mfa mphil msw mse mscs mtech mcs mph mpp mpa macc march "
+        "med mres sm".split()
+    ),
+    "bachelor": set(
+        "bachelor bachelors baccalaureate bs bsc ba beng bse bfa sb ab bba bsba btech bscs bsee "
+        "bsme bsce bas bcom bmus barch bsn bed".split()
+    ),
     "associate": {"associate", "associates", "aa", "aas"},
 }
+
+
+#: "B. S.", "M. Sc." and "Ph. D." are "BS", "MSc" and "PhD".
+_SPACED = re.compile(r"\b(ph|[a-z])\.\s+(?=(?:[a-z]|sc|tech|eng|com|arch|ed|phil)\b)")
+#: Schooling that is no degree, so not being able to read its level says nothing.
+_NO_DEGREE = re.compile(
+    r"(?i)\b(?:high school|secondary school|ged|certificate|certification|exchange|study abroad"
+    r"|visiting|summer|bootcamp|non-degree|minor)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -39,7 +54,8 @@ class Eligibility:
 
 def degree_level(text: str) -> str | None:
     """Return "associate", "bachelor", "master", or "phd" for a degree description, else None."""
-    words = set(re.sub(r"[^a-z\s]", "", text.lower().replace(".", "")).split())
+    joined = _SPACED.sub(r"\1", text.lower()).replace(".", "")
+    words = set(re.sub(r"[^a-z\s]", " ", joined.replace("'", "")).split())
     for level in ("phd", "master", "bachelor", "associate"):  # highest first
         if words & _TOKENS[level]:
             return level
@@ -111,12 +127,20 @@ def eligibility_from(
     preferences: Preferences | None,
     extra_education: Sequence[EducationFact] | None = None,
 ) -> Eligibility:
-    """Work out the user's eligibility from `profile.md`, preferences, and accepted resume facts."""
+    """Work out the user's eligibility from `profile.md`, preferences, and accepted resume facts.
+
+    A degree whose level can't be read may be the highest one. Then the highest is unknown, and no
+    job is filtered for its degree: "BBA Finance" beside "Associate of Arts" used to make an
+    associate of a senior and hide every new-grad job (CH-284).
+    """
     best: str | None = None
     graduation: date | None = None
+    unread: list[date | None] = []
     for entry in doc.education:
         level = degree_level(entry.degree)
-        if rank(level) > rank(best):
+        if level is None and not _NO_DEGREE.search(entry.degree):
+            unread.append(entry.graduation)
+        elif rank(level) > rank(best):
             best, graduation = level, entry.graduation
         elif (
             level == best
@@ -127,11 +151,19 @@ def eligibility_from(
     # Accepted resume facts: profile.md wins, so they only raise the level or fill a missing date.
     for fact in extra_education or []:
         level, when = education_level(fact), parse_graduation(fact.graduation)
-        if rank(level) > rank(best):
+        if level is None and best in (None, "associate"):
+            if not _NO_DEGREE.search(f"{fact.degree or ''} {fact.school}"):
+                unread.append(when)
+        elif rank(level) > rank(best):
             best, graduation = level, when
         elif level == best and graduation is None:
             graduation = when
-    rights = tuple(preferences.work_rights) if preferences and preferences.work_rights else None
-    return Eligibility(
-        best, graduation, preferences.work_authorization if preferences else None, rights
-    )
+    if unread and best != "phd":
+        best = None
+        dates = [*unread, *([graduation] if graduation else [])]
+        graduation = None if None in unread else max(d for d in dates if d is not None)
+    authorization = preferences.work_authorization if preferences else None
+    rights = set(preferences.work_rights) if preferences else set()
+    if authorization in ("us_citizen", "work_authorized"):
+        rights.add("US")
+    return Eligibility(best, graduation, authorization, tuple(sorted(rights)) or None)

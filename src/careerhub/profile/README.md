@@ -84,7 +84,10 @@ See [ADR-0009](../../../docs/decisions/0009-profile-assembly.md).
 `internship_rank_penalty: 1` (0 to 10; ranks internships lower without changing scores), and
 `work_authorization: us_citizen | work_authorized | needs_sponsorship` (so jobs that require US
 citizenship can be checked; unset, they are only marked uncertain). `eligibility.py` reads your
-highest degree and expected graduation date from `profile.md` and your accepted facts.
+highest degree and expected graduation date from `profile.md` and your accepted facts. A degree it
+can't read (write "BBA" or "Bachelor of ...", not only the subject) may be your highest, so then no job is
+filtered for its degree. A US citizen or someone authorized to work there can always work in the US,
+whatever `work_rights` says.
 
 ## Reading documents (`documents.py`)
 

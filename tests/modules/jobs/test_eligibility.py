@@ -48,6 +48,13 @@ def check(fields: JobFields, me: Eligibility = ME):  # type: ignore[no-untyped-d
         ("PhD, Optics", "phd"),
         ("Doctor of Philosophy", "phd"),
         ("AAS Nursing", "associate"),
+        ("BBA Finance", "bachelor"),
+        ("B. S. Computer Science", "bachelor"),
+        ("B. Tech, Mechanical", "bachelor"),
+        ("Bachelor's/Master's", "master"),
+        ("M. Sc. Physics", "master"),
+        ("Ph. D. candidate", "phd"),
+        ("Computer Science", None),
         ("Certificate", None),
         ("", None),
     ],
@@ -65,7 +72,9 @@ def test_eligibility_uses_the_highest_degree_and_its_graduation_date() -> None:
         ],
     )
     prefs = Preferences(work_authorization="us_citizen")
-    assert eligibility_from(doc, prefs) == Eligibility("master", date(2027, 5, 1), "us_citizen")
+    assert eligibility_from(doc, prefs) == Eligibility(
+        "master", date(2027, 5, 1), "us_citizen", ("US",)
+    )
     assert (
         eligibility_from(doc, None, [EducationFact(school="S", degree="PhD")]).highest_degree
         == "phd"
@@ -196,3 +205,62 @@ def test_the_new_preference_keys_load_and_are_validated() -> None:
     ):
         with pytest.raises(ValueError):
             Preferences.model_validate(bad)
+
+
+ASSOCIATE = Education(school="Community", degree="Associate of Arts", graduation=date(2025, 5, 1))
+
+
+@pytest.mark.parametrize("degree", ["Computer Science", "Joint Concentration: Physics", "Licence"])
+def test_a_degree_that_cannot_be_read_may_be_the_highest(degree: str) -> None:
+    """A transfer student became "highest: associate" and lost every new-grad job (CH-284)."""
+    senior = Education(school="State", degree=degree, graduation=date(2027, 5, 15))
+    me = eligibility_from(ProfileDoc(name="J", education=[senior, ASSOCIATE]), None)
+    assert (me.highest_degree, me.graduation) == (None, date(2027, 5, 15))
+    posting = JobFields(
+        degree_required="bachelor",
+        graduation_earliest=date(2027, 1, 1),
+        graduation_latest=date(2027, 12, 31),
+    )
+    assert check(posting, me).passed
+    undated = Education(school="State", degree=degree)
+    me = eligibility_from(ProfileDoc(name="J", education=[ASSOCIATE, undated]), None)
+    assert (me.highest_degree, me.graduation) == (None, None)
+
+
+def test_schooling_that_is_no_degree_changes_nothing() -> None:
+    bachelor = Education(school="State", degree="BS CS", graduation=date(2027, 5, 15))
+    others = [
+        Education(school="Town", degree="High School Diploma", graduation=date(2023, 6, 1)),
+        Education(school="Abroad", degree="Exchange semester"),
+        Education(school="Online", degree="Certificate in Data Science"),
+    ]
+    me = eligibility_from(ProfileDoc(name="J", education=[*others, bachelor]), None)
+    assert (me.highest_degree, me.graduation) == ("bachelor", date(2027, 5, 15))
+
+
+def test_an_unread_degree_in_the_resume_counts_only_below_a_bachelor() -> None:
+    fact = EducationFact(school="State", degree="Joint Concentration", graduation="May 2027")
+    only_associate = ProfileDoc(name="J", education=[ASSOCIATE])
+    me = eligibility_from(only_associate, None, [fact])
+    assert (me.highest_degree, me.graduation) == (None, date(2027, 5, 1))
+    bachelor = Education(school="State", degree="BS", graduation=date(2027, 5, 15))
+    me = eligibility_from(ProfileDoc(name="J", education=[bachelor]), None, [fact])
+    assert me.highest_degree == "bachelor"
+
+
+@pytest.mark.parametrize("authorization", ["us_citizen", "work_authorized"])
+def test_someone_who_can_work_in_the_us_keeps_jobs_there(authorization: str) -> None:
+    hide = HardConstraints(hide_no_visa_abroad=True)
+    refuses = JobFields(locations=["Boston, MA"], visa_sponsorship="no")
+    prefs = Preferences.model_validate({"work_authorization": authorization})
+    me = eligibility_from(ProfileDoc(name="J"), prefs)
+    assert apply_filters(job(), refuses, hide, me).passed
+    abroad = JobFields(locations=["Berlin, Germany"], visa_sponsorship="no")
+    assert not apply_filters(job(), abroad, hide, me).passed
+
+
+def test_not_saying_where_you_can_work_hides_nothing() -> None:
+    hide = HardConstraints(hide_no_visa_abroad=True)
+    refuses = JobFields(locations=["Boston, MA"], visa_sponsorship="no")
+    result = apply_filters(job(), refuses, hide, Eligibility())
+    assert result.passed and "set work_rights" in result.uncertain[-1]

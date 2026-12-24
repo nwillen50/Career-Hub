@@ -335,7 +335,11 @@ def apply_filters(
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)
         if flag is not None and flag.posting_refuses:  # known facts only; "not stated" passes
-            reasons.append(f"{flag.text[0].lower()}{flag.text[1:]}")
+            why = f"{flag.text[0].lower()}{flag.text[1:]}"
+            if me.work_rights is None:  # where you can work isn't known either (CH-284)
+                uncertain.append(f"{why}; set work_rights in preferences.yaml")
+            else:
+                reasons.append(why)
     return FilterResult(not reasons, reasons, uncertain)
 
 
