@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, and_, or_, select
+from sqlalchemy import ColumnElement, Select, and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.companies import get_or_create_company, suggest_merges
@@ -172,13 +172,21 @@ def store_jobs(
         # From the company's name, not the posting's: after a merge a source still says the old one,
         # and its copy would not be recognized (CH-280).
         key = dedupe_key(company.name, item.title, item.location, aliases)
-        if (mine := by_link.get(item.external_id)) is not None and mine.url == item.url:
+        mine = by_link.get(item.external_id)
+        if mine is not None and mine.url == item.url:
             # The user added this very posting by link. Its company was guessed from the address, so
             # the board's name replaces it, and the two are found to be one job below.
             mine.company, mine.dedupe_key = company, key
+        else:
+            mine = None
         original = _original(session, key, source, here) or by_role.get(
             (company.id, squash(item.title))
         )
+        if mine is not None and original is not mine:
+            if original is None:
+                original = mine
+            else:  # a search site had the job first: all three are one (CH-280)
+                _join(session, mine, original)
         job = Job(
             company=company,
             source_id=source.id,
@@ -252,6 +260,13 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
     return None
 
 
+def _join(session: Session, job: Job, original: Job) -> None:
+    """Make `job`, and any posting linked to it, copies of `original`."""
+    for copy in session.scalars(select(Job).where(Job.duplicate_of_id == job.id)):
+        copy.duplicate_of_id = original.id
+    job.duplicate_of_id = original.id
+
+
 def _added_by_link(session: Session, ids: Collection[str]) -> dict[str, Job]:
     """Return the open jobs the user added by link whose posting id is one of `ids`."""
     rows = session.scalars(
@@ -299,23 +314,33 @@ def _close_added_by_hand(session: Session, gone: Sequence[int]) -> int:
         Job.id.in_(gone), Job.duplicate_of_id.is_not(None)
     )
     copy, board = aliased(Job), aliased(Source)
-    still_listed = (
-        select(copy.id)
-        .join(board, board.id == copy.source_id)
-        .where(
-            copy.duplicate_of_id == Job.id,
-            copy.status != "closed",
-            board.kind.not_in(SEARCH_KINDS),
+
+    def still_listed(original: Any) -> ColumnElement[bool]:
+        """Say whether a company's board still lists a copy of `original`."""
+        return (
+            select(copy.id)
+            .join(board, board.id == copy.source_id)
+            .where(
+                copy.duplicate_of_id == original,
+                copy.status != "closed",
+                board.kind.not_in(SEARCH_KINDS),
+                board.kind != "manual",
+            )
+            .exists()
         )
-        .exists()
-    )
+
     found = session.scalars(
         select(Job)
         .join(Source, Source.id == Job.source_id)
         .where(
             Source.kind == "manual",
             Job.status != "closed",
-            or_(Job.duplicate_of_id.in_(gone), Job.id.in_(originals) & ~still_listed),
+            or_(
+                Job.duplicate_of_id.in_(gone),
+                Job.id.in_(originals) & ~still_listed(Job.id),
+                # Both are copies of a search site's posting.
+                Job.duplicate_of_id.in_(originals) & ~still_listed(Job.duplicate_of_id),
+            ),
         )
     ).all()
     for job in found:
