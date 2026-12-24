@@ -18,7 +18,12 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.manual import add_job
-from careerhub.modules.jobs.store import NormalizedJob, only_visible_copies, store_jobs
+from careerhub.modules.jobs.store import (
+    NormalizedJob,
+    dedupe_key,
+    only_visible_copies,
+    store_jobs,
+)
 from careerhub.modules.jobs.targets import Target, save_targets
 from careerhub.pipeline import extraction_order
 from careerhub.profile.models import HardConstraints
@@ -138,3 +143,42 @@ def test_after_a_merge_the_old_name_still_excludes_and_still_ranks_first(session
     everyone = list(session.scalars(select(Job).order_by(Job.id.desc())))
     assert everyone[0].title == "Newest"
     assert extraction_order(everyone, {"acme robotics"}, {})[-1].title == "Newest"
+
+
+@pytest.mark.parametrize("kind", ["lever", "ashby"])
+def test_a_job_a_search_site_had_first_is_one_job_and_closes(session: Session, kind: str) -> None:
+    http = boards(kind)
+    search = source(session, "themuse", "The Muse")
+    found = NormalizedJob("Acme Robotics", "m1", "Engineer", "https://m.x/1", "Boston, MA", "t")
+    store_jobs(session, search, [found], partial=True)
+    mine = add_job(session, link_for(kind), client=http).job
+    board = source(session, kind, "Acme Robotics")
+    ADAPTERS[kind](session, board, http)
+    assert len(shown(session)) == 1
+    store_jobs(session, board, [item("Acme Robotics", "z", "Other")])  # it was taken down
+    assert mine.status == "closed"
+
+
+def test_the_upgrade_gives_old_rows_the_new_key(session: Session) -> None:
+    """Rows saved between a merge and this change kept the old name's key."""
+    from alembic import command
+
+    from careerhub.core.migrate import _config
+
+    board, search = merged(session)
+    store_jobs(
+        session, board, [item("Acme Robotics", 1, "Engineer"), item("Acme Robotics", 7, "Pilot")]
+    )
+    pilot = session.scalars(select(Job).where(Job.external_id == "7")).one()
+    right, pilot.dedupe_key = pilot.dedupe_key, dedupe_key("Acme Robotics", "Pilot", "Boston")
+    session.commit()
+    engine = session.get_bind()
+    config = _config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "a4d27c81e6b3")
+    migrate(engine)  # type: ignore[arg-type]
+    session.expire_all()
+    assert pilot.dedupe_key == right
+    store_jobs(session, search, [item("Acme Robotics", "m7", "Pilot")], partial=True)
+    assert shown(session).count(("Pilot", "Acme")) == 1

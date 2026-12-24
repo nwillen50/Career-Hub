@@ -119,6 +119,18 @@ REGIONS = {
 
 #: The most places kept for one job (a few postings list every office of a large company).
 MAX_PLACES = 20
+_EUROPE = frozenset("GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split())
+_LATIN_AMERICA = frozenset("MX BR AR CL CO PE".split())
+#: The countries of each region that isn't the whole world.
+_REGION_MEMBERS = {
+    "EU": _EUROPE,
+    "Europe": _EUROPE,
+    "EMEA": _EUROPE | frozenset("TR IL AE SA EG ZA NG KE".split()),
+    "APAC": frozenset("IN PK BD CN HK TW JP KR SG MY TH VN ID PH AU NZ".split()),
+    "LATAM": _LATIN_AMERICA,
+    "North America": frozenset(("US", "CA", "MX")),
+    "Americas": _LATIN_AMERICA | {"US", "CA"},
+}
 _SPLIT_PLACES = re.compile(r"\s*(?:;|\||\n| / | or )\s*")
 _REMOTE = re.compile(r"(?i)\b(remote|work from home|wfh|distributed)\b")
 #: Said next to a place but not part of it: "Boston, MA (Hybrid)", "New York, NY 10001".
@@ -238,9 +250,12 @@ def join_places(names: Iterable[object], remote: bool = False) -> str | None:
     for name in names:
         if isinstance(name, str) and name.strip():
             found.setdefault(name.strip().casefold(), name.strip())
-    if remote and not any(_REMOTE.search(name) for name in found.values()):
-        found["remote"] = "Remote"
-    return "; ".join(list(found.values())[:MAX_PLACES]) or None
+    kept = list(found.values())
+    remote = remote or any(_REMOTE.search(name) for name in kept)
+    kept = kept[: MAX_PLACES - 1]
+    if remote and not any(_REMOTE.search(name) for name in kept):  # also when it was cut off
+        kept.append("Remote")
+    return "; ".join(kept) or None
 
 
 def parse_places(texts: Iterable[str]) -> list[Place]:
@@ -284,6 +299,20 @@ def place_key(text: str) -> str:
     plain = re.sub(r"[-\u2010-\u2015\u2212.'\u2018\u2019`]", " ", joined)
     spelled = re.sub(r"\w+", lambda word: _SHORT_FORMS.get(word[0], word[0]), plain)
     return " ".join(spelled.split()).replace(" ,", ",")
+
+
+def may_be_in(place: Place, country: str) -> bool:
+    """Say whether `place` could be in `country`, as far as its text tells.
+
+    "San Francisco" doesn't say, so it could. "Europe" and "London" do say something: neither is in
+    the United States, although no country was read.
+    """
+    if place.country is not None:
+        return place.country == country
+    if place.region is not None and place.region in _REGION_MEMBERS:
+        return country in _REGION_MEMBERS[place.region]
+    known = FOREIGN_CITIES.get(fold(place.city or ""))
+    return known is None or known == country
 
 
 def country_matches(wanted: str, places: Iterable[Place]) -> bool:
