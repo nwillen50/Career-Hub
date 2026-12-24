@@ -126,3 +126,27 @@ def test_the_refusal_message_says_how_to_mark_your_own_model() -> None:
     fake = FakeProvider("mine", Destination.CLOUD, trains_on_data=True)
     with pytest.raises(PrivacyViolation, match='"trains_on_data": false'):
         check_allowed(PrivacyTier.PERSONAL, fake)
+
+
+@pytest.mark.parametrize("model", ["gpt-oss:120b-cloud", "glm-4.6:cloud", " Qwen3:480b-CLOUD "])
+def test_an_ollama_cloud_model_is_never_local(
+    model: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """It answers on this Mac's address but sends the prompt to ollama.com (CH-267)."""
+    from careerhub.core.settings import SettingsError
+    from careerhub.llm.providers import LocalProvider
+
+    with pytest.raises(ValueError, match="Ollama's servers"):
+        LocalProvider("mine", model)
+    assert main(["models", "add-custom", "mine", "local", model], InMemoryKeyStore()) != 0
+    assert "Ollama's servers" in capsys.readouterr().out
+    settings = Settings.model_validate({"preset_overrides": {"local-8b": {"model": model}}})
+    with pytest.raises(SettingsError, match="local-8b.*Ollama's servers"):
+        with_catalog(settings, InMemoryKeyStore(), lambda: True)
+
+
+@pytest.mark.parametrize("model", ["llama3.1:8b", "cloudy", "cloud-mini:7b", "qwen3"])
+def test_models_that_run_here_are_still_local(model: str) -> None:
+    from careerhub.llm.providers import LocalProvider
+
+    assert LocalProvider("mine", model).model == model

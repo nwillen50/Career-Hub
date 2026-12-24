@@ -147,6 +147,8 @@ def test_a_missing_robots_txt_allows_the_fetch() -> None:
     "url",
     [
         "https://www.linkedin.com/company/acme/jobs",
+        "https://www.linkedin\u3002com/company/acme",
+        "https://lnkd.in/abc",
         "https://joinhandshake.com/x",
         "http://acme.example/careers",
         "https://127.0.0.1/careers",

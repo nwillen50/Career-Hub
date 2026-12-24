@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from careerhub.core.secrets import KeyStore
+from careerhub.core.settings import check_runs_here
 from careerhub.llm.provider import Destination
 from careerhub.llm.types import LLMRequest, LLMResponse
 
@@ -214,7 +215,8 @@ class LocalProvider(OpenAIProvider):
     """A model running on this Mac (Ollama, LM Studio, llama.cpp) via its OpenAI-style server.
 
     Its destination is LOCAL, so it may see every privacy tier. The URL must point at this
-    machine; anything else is refused, so "local" can't be misconfigured into a leak.
+    machine, and the model must run here (Ollama's "-cloud" models don't); anything else is refused,
+    so "local" can't be misconfigured into a leak.
     """
 
     destination = Destination.LOCAL
@@ -227,10 +229,11 @@ class LocalProvider(OpenAIProvider):
         base_url: str = "http://localhost:11434/v1",
         **kwargs: Any,
     ) -> None:
-        """Create the adapter; raises ValueError if `base_url` isn't on this machine."""
+        """Create the adapter; raises ValueError if it would leave this machine."""
         host = httpx.URL(base_url).host
         if host not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError(f"A local provider must use localhost, not {host!r}.")
+        check_runs_here(model)
         super().__init__(name, model, None, base_url=base_url, **kwargs)
 
 

@@ -43,6 +43,19 @@ def check_https(address: str, allow_this_machine: bool) -> None:
     raise ValueError("a model address must start with https:// (keys and prompts travel there)")
 
 
+def check_runs_here(model: str) -> None:
+    """Raise `ValueError` if a "local" model's name says it runs on Ollama's servers.
+
+    Ollama answers for models tagged "cloud" ("gpt-oss:120b-cloud") on this Mac's own address, but
+    sends the prompt to ollama.com. A local model may see personal data, so these can't be local.
+    """
+    tag = model.strip().lower().rpartition(":")[2]
+    if tag == "cloud" or tag.endswith("-cloud"):
+        raise ValueError(
+            f"{model!r} runs on Ollama's servers, not on this Mac, so it can't be a local model"
+        )
+
+
 class ProviderSetting(BaseModel):
     """One model the router may use. API keys are never stored here (they live in the Keychain)."""
 
@@ -74,10 +87,12 @@ class ProviderSetting(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _cloud_address_is_https(self) -> ProviderSetting:
-        """Require a cloud model's address to be https with a host (keys travel there)."""
+    def _prompts_go_where_expected(self) -> ProviderSetting:
+        """Require https for a cloud model (keys travel there), and a local model to run here."""
         if self.kind != "local" and self.base_url is not None:
             check_https(self.base_url, allow_this_machine=False)
+        if self.kind == "local":
+            check_runs_here(self.model)
         return self
 
 

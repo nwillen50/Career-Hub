@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.find_boards import BOARD_URLS, BoardHit, find_boards
+from careerhub.modules.jobs.never import is_never_requested, request_host
 from careerhub.modules.jobs.sources import propose_source
 from careerhub.modules.jobs.targets import Target
 
@@ -34,8 +35,6 @@ TIMEOUT_SECONDS = 15.0
 MAX_BYTES = 1_000_000
 MAX_ROBOTS_BYTES = 500_000
 MAX_REDIRECTS = 3
-#: Sites Career Hub never requests (PRD: no LinkedIn or Handshake access).
-NEVER_HOSTS = ("linkedin.com", "handshake.com", "joinhandshake.com")
 
 #: A board's name as the page writes it, up to the end of that part of the address. The whole name
 #: must be one we can read: "fireworks.ai" is not the board "fireworks" (CH-230).
@@ -110,10 +109,10 @@ def allowed_address(url: str) -> str | None:
         parts = urlsplit(url)
     except ValueError:  # such as "https://[abc"
         return "That is not a web address."
-    host = (parts.hostname or "").lower().rstrip(".")
+    host = request_host(url)
     if parts.scheme != "https" or not host:
         return "A careers page address must start with https://"
-    if any(host == h or host.endswith("." + h) for h in NEVER_HOSTS):
+    if is_never_requested(url):
         return "Career Hub never requests LinkedIn or Handshake."
     local = "Use the company's web address, not an IP address or this machine."
     if host == "localhost" or host.endswith(".localhost"):

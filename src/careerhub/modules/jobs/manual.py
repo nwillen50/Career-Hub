@@ -4,7 +4,7 @@ Three paths, in this order:
 
 1. **A Greenhouse, Lever, or Ashby posting address**: fetched through that system's public API.
 2. **Any other site (LinkedIn, Handshake, ...)**: the page is *never* fetched or scraped, and no
-   code here may request linkedin.com or joinhandshake.com. The user gives the company and title
+   code here may request a site on the list in `never.py`. The user gives the company and title
    (or they are read from the link's own text); if the job is already known, or is on a company
    board we have an approved source for, that copy is used.
 3. **Otherwise**: the user pastes the description; the job is stored with the original link.
@@ -31,11 +31,10 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
+from careerhub.modules.jobs.never import is_never_requested
 from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
 
 MANUAL_URL = "manual://added-by-you"
-#: Sites that are never requested, whatever the user pastes.
-NEVER_REQUEST = ("linkedin.com", "joinhandshake.com")
 TIMEOUT_SECONDS = 30.0
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 #: A site name has at least one dot, like "example.com" (any alphabet).
@@ -81,17 +80,6 @@ def with_scheme(url: str) -> str:
     if not good or re.search(r"\s", url):
         raise ManualJobError("That is not a web address. Copy it from your browser.")
     return url
-
-
-def is_never_requested(url: str) -> bool:
-    """Say whether `url` is on a site this program must not request."""
-    text = url.strip()
-    try:
-        parsed = urlparse(text if "//" in text else "//" + text)  # also catch "linkedin.com/jobs/1"
-        host = (parsed.hostname or "").lower().rstrip(".")
-    except ValueError:
-        return True  # a link that can't be read is never requested
-    return any(host == site or host.endswith("." + site) for site in NEVER_REQUEST)
 
 
 def classify(url: str) -> PostingRef | None:

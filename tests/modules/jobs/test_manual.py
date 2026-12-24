@@ -274,6 +274,8 @@ def test_the_command_reports_what_is_missing_and_bad_options(
         "linkedin.com/jobs/view/1",
         "https://joinhandshake.com./x",
         "www.linkedin.com:443/jobs",
+        "https://www.linkedin\u3002com/jobs/view/1",
+        "https://lnkd.in/abc",
     ],
 )
 def test_odd_spellings_of_the_never_request_sites_are_still_never_requested(url: str) -> None:
