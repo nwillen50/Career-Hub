@@ -195,3 +195,20 @@ def test_two_openings_stay_two_when_one_was_added_by_link(
     listing = [lever.normalize(p, "Acme Robotics") for p in (second, LEVER)]
     store_jobs(session, board, listing if newest_first else listing[::-1])
     assert len(shown(session)) == 2
+
+
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_the_job_you_added_stays_open_when_the_other_opening_ends(
+    session: Session, newest_first: bool
+) -> None:
+    """Also when a search site had the job first, so yours is a copy of that one."""
+    found = NormalizedJob("Acme Robotics", "m1", "Engineer", "https://m.x/1", "Boston, MA", "t")
+    store_jobs(session, source(session, "themuse", "The Muse"), [found], partial=True)
+    mine = add_job(session, LEVER["hostedUrl"], "Acme Robotics", client=boards("lever")).job
+    board = source(session, "lever", "Acme Robotics")
+    second = {**LEVER, "id": "bbbb-2", "hostedUrl": "https://jobs.lever.co/acmerobotics/bbbb-2"}
+    listing = [lever.normalize(p, "Acme Robotics") for p in (second, LEVER)]
+    store_jobs(session, board, listing if newest_first else listing[::-1])
+    store_jobs(session, board, [lever.normalize(LEVER, "Acme Robotics")])
+    session.expire_all()
+    assert mine.status != "closed"
