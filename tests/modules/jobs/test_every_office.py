@@ -2,16 +2,30 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from careerhub.core.models import Company, Job
+from careerhub.core.migrate import migrate
+from careerhub.core.models import Company, Job, Source
+from careerhub.core.secrets import new_database_key
+from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import ashby, lever
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.places import MAX_PLACES, join_places, parse_place
-from careerhub.modules.jobs.store import NormalizedJob
+from careerhub.modules.jobs.reactions import handled_job_ids, react
+from careerhub.modules.jobs.store import (
+    NormalizedJob,
+    first_listed,
+    only_visible_copies,
+    store_jobs,
+)
 from careerhub.profile.models import HardConstraints
 
 SF, NYC = "San Francisco, CA", "New York, NY"
@@ -62,7 +76,12 @@ def test_joined_places_are_tidy() -> None:
     assert join_places([" Boston, MA ", "boston, ma", "", None]) == "Boston, MA"
     assert join_places([]) is None and join_places([], remote=True) == "Remote"
     many = join_places([f"City {n}" for n in range(99)])
-    assert many is not None and many.count(";") == MAX_PLACES - 1
+    assert many is not None and many.count(";") == MAX_PLACES - 2
+    for places, remote in (([f"City {n}" for n in range(99)], True), ([*"abcdefghij" * 3], True)):
+        assert (join_places(places, remote) or "").endswith("; Remote")
+    assert (join_places([*(f"City {n}" for n in range(30)), "Remote (US)"]) or "").endswith(
+        "; Remote"
+    )
 
 
 def job_in(place: str) -> Job:
@@ -106,3 +125,65 @@ def test_an_unread_country_is_not_the_wrong_country(place: str) -> None:
     assert not abroad.passed  # a country that was read is still compared
     wants_city = HardConstraints(locations=["Boston, MA"])
     assert not apply_filters(job_in("San Francisco"), None, wants_city).passed
+
+
+@pytest.mark.parametrize(
+    "place", ["Europe", "EMEA", "LATAM", "APAC", "London", "Toronto", "Zürich"]
+)
+def test_a_place_known_to_be_elsewhere_is_not_unread(place: str) -> None:
+    wants = HardConstraints(locations=["United States"])
+    assert not apply_filters(job_in(place), JobFields(locations=[place]), wants).passed
+
+
+@pytest.mark.parametrize("place", ["North America", "Americas", "Worldwide", "Springfield"])
+def test_a_region_that_holds_the_wanted_country_is_shown_with_a_flag(place: str) -> None:
+    result = apply_filters(job_in(place), None, HardConstraints(locations=["United States"]))
+    assert result.passed and "couldn't be read" in result.uncertain[0]
+
+
+T0 = datetime(2026, 12, 1, 7, tzinfo=UTC)
+
+
+@pytest.fixture
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    engine = open_engine(tmp_path / "t.db", new_database_key())
+    migrate(engine)
+    return session_factory(engine)()
+
+
+def board(session: Session, kind: str) -> Source:
+    source = Source(kind=kind, name="Acme", url=kind, status="approved", config={"board": "a"})
+    session.add(source)
+    session.commit()
+    return source
+
+
+def offices(number: str, *places: str, **extra: Any) -> NormalizedJob:
+    categories = {"location": places[0], "allLocations": list(places)}
+    job = from_lever(id=number, categories=categories, **extra)
+    return replace(job, url=f"https://jobs.lever.co/a/{number}")
+
+
+@pytest.mark.parametrize("before", [(SF,), (SF, NYC)])
+def test_a_repost_with_other_offices_is_still_the_job_you_turned_down(
+    session: Session, before: tuple[str, ...]
+) -> None:
+    source = board(session, "lever")
+    store_jobs(session, source, [offices("1", *before)], T0)
+    react(session, session.scalars(select(Job.id)).one(), "not_interested")
+    again = offices("2", SF, "Austin, TX", workplaceType="remote")
+    store_jobs(session, source, [again], T0 + timedelta(days=9))
+    new = session.scalars(select(Job).where(Job.external_id == "2")).one()
+    assert new.id in handled_job_ids(session)
+    assert first_listed(session, [new]) == {new.id: T0}
+
+
+@pytest.mark.parametrize("extra", [{"workplaceType": "remote"}, {}])
+def test_a_search_site_that_names_one_office_has_the_same_job(
+    session: Session, extra: dict[str, str]
+) -> None:
+    found = NormalizedJob("Acme", "m1", "Engineer", "https://m.x/1", SF)
+    store_jobs(session, board(session, "themuse"), [found], partial=True)
+    store_jobs(session, board(session, "lever"), [offices("1", SF, NYC, **extra)])
+    assert len(session.scalars(only_visible_copies(select(Job))).all()) == 1

@@ -27,6 +27,7 @@ from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     country_matches,
     drop_accents,
+    may_be_in,
     parse_place,
     parse_places,
     place_key,
@@ -186,10 +187,10 @@ def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
     return None
 
 
-def _is_country(wanted: str) -> bool:
-    """Say whether a wanted place is a whole country ("Germany"), not a city or a region."""
+def _country_wanted(wanted: str) -> str | None:
+    """Return the country if a wanted place is a whole one ("Germany"), not a city or a region."""
     place = parse_place(wanted)
-    return place.country is not None and place.city is None and place.region is None
+    return place.country if place.city is None and place.region is None else None
 
 
 def _location_ok(
@@ -216,9 +217,9 @@ def _location_ok(
         if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
             return True, ""
     where = ", ".join(job_places)
-    if any(place.country is None for place in read_places) and any(
-        _is_country(wanted) for wanted in constraints.locations
-    ):  # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
+    countries = [c for wanted in constraints.locations if (c := _country_wanted(wanted))]
+    if any(may_be_in(place, country) for place in read_places for country in countries):
+        # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
     return False, f"located in {where}, outside your locations"
 

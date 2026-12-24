@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Job
-from careerhub.modules.jobs.store import squash
+from careerhub.modules.jobs.store import first_place, squash
 
 
 def with_other_postings(
@@ -39,7 +39,7 @@ def with_other_postings(
     links = {row.id: row.duplicate_of_id for row in rows}
 
     def role(row: Any) -> tuple[int, int, str, str]:
-        return row.source_id, row.company_id, squash(row.title), squash(row.location)
+        return row.source_id, row.company_id, squash(row.title), first_place(row.location)
 
     def original(job_id: int) -> int:
         seen = {job_id}
