@@ -188,6 +188,10 @@ accents are ignored. Entries in other scripts (such as Japanese) are not matched
 Places match by city substring as before, and also by built-in metro names (NYC, Manhattan, SF, Bay
 Area, DC...) and your own `location_aliases` in `preferences.yaml`, as whole words only.
 
+A place or title that is only written vaguely never hides a job (CH-290): a job the board lists as remote,
+in "United States" or at "Multiple locations" passes with a flag, an office only the board names counts,
+"Boston" covers Cambridge, Somerville and Brookline, MA, and "Technical Staff" isn't the level "staff".
+
 ## Posting age (CH-81)
 
 Each card on the shortlist ends with one muted line, such as "Posted 24 days ago" (past

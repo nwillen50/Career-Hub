@@ -25,6 +25,7 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
+    Place,
     country_matches,
     drop_accents,
     may_be_in,
@@ -98,7 +99,19 @@ BUILT_IN_PLACES = (
     ("san francisco", "sf", "bay area", "south san francisco"),
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
-)
+    # With the state, because Cambridge is also in England and Somerville also in New Jersey.
+    (
+        "boston", "greater boston",
+        "cambridge, ma", "cambridge, massachusetts",
+        "somerville, ma", "somerville, massachusetts",
+        "brookline, ma", "brookline, massachusetts",
+    ),
+)  # fmt: skip
+#: Places that name no place ("Multiple locations"), so they can't be outside yours.
+_VAGUE = re.compile(r"\b(?:multiple|various|several|flexible|nationwide|distributed|tbd)\b", re.I)
+_REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
+#: "Member of Technical Staff" is what many startups call every engineer, new graduates too.
+_TECHNICAL_STAFF = ["technical", "staff"]
 
 
 def _loose_forms(word: str) -> set[str]:
@@ -110,6 +123,11 @@ def _loose_forms(word: str) -> set[str]:
         if word == short:
             forms.update(long.split() if " " not in long else {long.split()[0]})
     return forms
+
+
+def _without_technical_staff(words: list[str]) -> list[str]:
+    """Return `words` without the "staff" of each "technical staff"."""
+    return [w for i, w in enumerate(words) if words[max(i - 1, 0) : i + 1] != _TECHNICAL_STAFF]
 
 
 def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str]]:
@@ -133,8 +151,14 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
         same = [{word} for word in wanted]
         # An entry with its own punctuation ("engineer (contract)") is looked for across it.
         where = [all_words] if _PHRASE_BREAK.search(entry) else parts
+        if name == "staff" and _contains(all_words, [{word} for word in _TECHNICAL_STAFF]):
+            where = [_without_technical_staff(part) for part in where]
+            loose[name] = "'Technical Staff' in the title is a job name, not the level 'staff'"
         if any(_contains(part, same) for part in where):
+            loose.pop(name, None)
             exact.add(name)
+        elif name in loose:
+            continue
         elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
             loose[name] = (
                 f"the title has the words of '{name}', which you excluded, but split by punctuation"
@@ -193,18 +217,39 @@ def _country_wanted(wanted: str) -> str | None:
     return place.country if place.city is None and place.region is None else None
 
 
+def _could_include(place: Place, wanted: Place) -> bool:
+    """Say whether a place without a city ("United States") could mean the `wanted` one."""
+    if place.city is not None and place_key(place.city) == "us":  # "U.S."
+        place = parse_place("United States")
+    elif place.city is not None and place.country == "US":  # "Massachusetts, US"
+        place = parse_place(place.city)
+    if place.city is not None or wanted.country is None:
+        return False
+    if place.country is None:
+        return place.region is not None and may_be_in(place, wanted.country)
+    return place.country == wanted.country and place.region in (None, wanted.region)
+
+
 def _location_ok(
-    constraints: HardConstraints, job_places: list[str], fields: JobFields | None
+    constraints: HardConstraints,
+    job_places: list[str],
+    fields: JobFields | None,
+    listed: str | None = None,
 ) -> tuple[bool | None, str]:
-    """Return (True/False/None for unknown, why) for the location rules."""
+    """Return (True/False/None for unknown, why) for the location rules.
+
+    `job_places` are the places read from the posting's text, or else the listed one. `listed` is
+    what the job board says: an office only it names counts too (CH-290).
+    """
     if not constraints.locations:
         return True, ""
     if constraints.remote_ok and fields is not None and fields.remote == "remote":
         return True, ""  # a remote job passes from anywhere
     if not job_places:
         return None, "no location was found for this job"
-    places = [place_key(place) for place in job_places]
-    read_places = parse_places(job_places)
+    everywhere = [*job_places, *([listed] if listed else [])]
+    places = [place_key(place) for place in everywhere]
+    read_places = parse_places(everywhere)
     for wanted in constraints.locations:
         if country_matches(
             wanted, read_places
@@ -217,10 +262,20 @@ def _location_ok(
         if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
             return True, ""
     where = ", ".join(job_places)
+    mode = fields.remote if fields else "unknown"
+    if constraints.remote_ok and mode == "unknown" and _REMOTE_LISTED.search(listed or ""):
+        return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+    read_places = parse_places(job_places)
     countries = [c for wanted in constraints.locations if (c := _country_wanted(wanted))]
     if any(may_be_in(place, country) for place in read_places for country in countries):
         # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
+    if any(
+        _VAGUE.search(place.text) or _could_include(place, parse_place(wanted))
+        for place in read_places
+        for wanted in constraints.locations
+    ):
+        return None, f"{where} doesn't say which city"
     return False, f"located in {where}, outside your locations"
 
 
@@ -315,7 +370,7 @@ def apply_filters(
     if switched_off:
         reasons.append(switched_off)  # one clear reason; the location rule would only repeat it
     else:
-        ok, why = _location_ok(constraints, places, fields)
+        ok, why = _location_ok(constraints, places, fields, job.location)
         if ok is False:
             reasons.append(why)
         elif ok is None:

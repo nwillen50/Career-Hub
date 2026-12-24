@@ -1,6 +1,8 @@
 # Change these to your own rules, then delete the lines you don't need.
 hard_constraints:
   # A job that breaks one of these is filtered out. Leave locations empty for anywhere.
+  # Boston covers Cambridge, Somerville and Brookline, and New York its boroughs. List other nearby
+  # towns yourself, for example "Waltham, MA".
   locations: ["Boston, MA", "New York, NY"]
   remote_ok: true
   hybrid_ok: true
