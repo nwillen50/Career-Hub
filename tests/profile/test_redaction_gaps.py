@@ -37,6 +37,8 @@ def prompt_for_latex(folder: Path, line: str) -> str:
         (r"617~555~0142", ["0142"]),
         (r"(617)\,555--0142", ["0142"]),
         (r"\phone[mobile]{+1~(617)~555~0142}", ["0142"]),
+        (r"\url{https://people.example.edu/~jsample7}", ["jsample7"]),
+        (r"\href{https://people.example.edu/~jsample7/cv}{Homepage}", ["jsample7"]),
         (r"\href{mailto:jordan@example.com}{jordan@example.com}", ["example.com"]),
     ],
 )
@@ -57,6 +59,13 @@ def test_latex_facts_are_not_run_together_or_lost(tmp_path: Path) -> None:
     assert "comment" not in text and "2pt" not in text and "another" not in text
 
 
+def test_a_latex_job_entry_keeps_its_employer(tmp_path: Path) -> None:
+    entry = r"\cventry{2022--2024}{Software Engineer}{Square}{San Francisco}{}{Built payments}"
+    assert "2022--2024 Software Engineer Square San Francisco Built payments" in prompt_for_latex(
+        tmp_path, entry
+    )
+
+
 def test_latex_that_reads_as_one_word_stays_one_word() -> None:
     assert latex_to_text(r"Ren\'{e} at Universit\"{a}t") == "René at Universität"
     assert latex_to_text(r"\textbf{Python}, C\#, 40\% faster") == "Python, C#, 40% faster"
@@ -73,6 +82,10 @@ def test_latex_that_reads_as_one_word_stays_one_word() -> None:
         "2025 Oak Place",
         "MA 02134",
         "TX 77002-1234",
+        "El Paso, TX 88510",
+        "Fishers Island, NY 06390",
+        "APO AE 09123",
+        "FPO AP 96349",
         "12 main street",
         "617 - 555 - 0142",
         "(617)  555-0142",
@@ -117,6 +130,12 @@ def test_common_transcript_identifiers_are_removed(text: str) -> None:
         "MATH 220 Linear Algebra B+ 3.3  Spring 2024",
         "Grew revenue from 100 to 250 in 2024",
         "2025 Regional Hackathon First Place",
+        "Summer 2024\nSoftware Engineer Intern\nSquare\nBuilt a payments API",
+        "2024 Software Engineer, Square",
+        "Used 95 Chi Square tests",
+        "2023 Times Square Hackathon",
+        "Hidden sizes 256 / 512 / 1024",
+        "Analyzed 500 wall street earnings calls",
         "CS 18000 Problem Solving A",
         "MA 16100 Plane Analytic Geometry B+",
         "Term GPA 4.0 4.0 3.9 3.9 3.8",
@@ -132,8 +151,13 @@ def test_courses_after_a_grouped_student_id_stay() -> None:
     assert "3456" not in out and "CS 101 Intro A 4.0 Fall 2023" in out
 
 
+@pytest.mark.parametrize("next_words", ["2023 Fall Semester", "101 Intro to Programming A"])
+def test_what_follows_a_whole_student_id_stays(next_words: str) -> None:
+    assert next_words in transcript_text(f"Student ID: 900123456 {next_words}", DOC.name)
+
+
 @pytest.mark.parametrize(
-    "piece", ["1 ", "12a ", "+1 ", "xx ", "*** ", "5th ", "1 a ", "} \\a{", "9-"]
+    "piece", ["1 ", "12a ", "+1 ", "xx ", "*** ", "5th ", "1 a ", "} \\a{", "9-", "\\\\["]
 )
 def test_long_odd_text_is_quick(piece: str) -> None:
     started = time.perf_counter()
