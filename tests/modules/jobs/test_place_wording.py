@@ -6,14 +6,28 @@ from pathlib import Path
 
 import pytest
 import yaml
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from careerhub.core.models import Company, Job
+from careerhub.core.migrate import migrate
+from careerhub.core.models import Company, Job, Source
+from careerhub.core.secrets import new_database_key
+from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs import lever
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.filters import FilterResult, apply_filters
+from careerhub.modules.jobs.filters import FilterResult, apply_filters, prefilter
+from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.profile.models import HardConstraints, Preferences
 
 STARTER = Path(__file__).parents[3] / "docs/examples/preferences.yaml"
 MINE = Preferences.model_validate(yaml.safe_load(STARTER.read_text())).hard_constraints
+
+
+@pytest.fixture
+def session(tmp_path: Path) -> Session:
+    engine = open_engine(tmp_path / "t.db", new_database_key())
+    migrate(engine)
+    return session_factory(engine)()
 
 
 def check(
@@ -119,3 +133,92 @@ def test_with_remote_off_a_remote_job_is_not_maybe_in_boston(listed: str) -> Non
 def test_a_wanted_city_without_its_state_can_be_in_a_vague_place(wanted: str, place: str) -> None:
     mine = MINE.model_copy(update={"locations": [wanted]})
     assert check(place, mine=mine, locations=[place]).passed
+
+
+def in_city(wanted: str, place: str, **own: object) -> bool:
+    mine = HardConstraints.model_validate({"locations": [wanted], "remote_ok": False, **own})
+    return check(place, mine=mine, locations=[place]).passed
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "Rochester, New York, United States"),
+        ("New York, NY", "Albany, New York"),
+        ("New York, NY", "Manhattan, KS"),
+        ("Washington, DC", "Seattle, Washington, United States"),
+        ("Cambridge, MA", "Cambridge, United Kingdom"),
+        ("Portland, OR", "Portland, ME"),
+        ("Boston", "Boston, United Kingdom"),
+    ],
+)
+def test_a_town_named_like_my_city_or_its_state_is_not_my_city(wanted: str, place: str) -> None:
+    assert not in_city(wanted, place)
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "New York, New York, United States"),
+        ("New York, NY", "New York City, NY"),
+        ("New York, NY", "Greater New York City Area"),
+        ("New York, NY", "NYC (Hybrid)"),
+        ("New York, NY", "US - New York"),
+        ("New York, NY", "US-NY-New York"),
+        ("New York, NY", "Bronx, New York, United States"),
+        ("New York, NY", "Brooklyn, NY"),
+        ("New York, NY", "Boston, MA or New York, NY"),
+        ("NYC", "New York, NY"),
+        ("New York", "Albany, New York"),  # the state is what this says too
+        ("Massachusetts", "Worcester, MA, USA"),
+        ("Washington, DC", "Washington, District of Columbia, United States"),
+        ("Washington, DC", "Washington, D.C."),
+        ("Boston, Massachusetts, USA", "Boston, MA"),
+        ("San Francisco, CA", "South San Francisco, California, United States"),
+        ("London, UK", "London, England, United Kingdom"),
+        ("Munich, Germany", "Munich, DE"),
+    ],
+)
+def test_other_ways_to_write_my_city_still_count(wanted: str, place: str) -> None:
+    assert in_city(wanted, place)
+
+
+def test_my_own_names_for_a_place_count_whatever_the_state() -> None:
+    own = {"Boston, MA": ["Providence, RI", "Nashua"]}
+    assert in_city("Boston, MA", "Providence, RI", location_aliases=own)
+    assert in_city("Boston, MA", "Nashua, New Hampshire, United States", location_aliases=own)
+    assert not in_city("Boston, MA", "Portland, ME", location_aliases=own)
+
+
+@pytest.mark.parametrize(
+    ("place", "ruled_out"),
+    [
+        ("Austin, Texas, United States", True),
+        ("Austin, TX, USA", True),
+        ("Austin, TX", True),
+        ("United States", False),
+        ("Austin, Texas, United States; Remote", False),
+        ("Austin, TX (Hybrid)", False),
+        ("Munich", False),
+        ("Boston, Massachusetts, United States", False),
+    ],
+)
+def test_no_model_reads_a_job_whose_place_already_rules_it_out(
+    session: Session, place: str, ruled_out: bool
+) -> None:
+    """Such readings used up the free daily limit while better jobs waited (CH-295)."""
+    source = Source(kind="greenhouse", name="s", url="u", status="approved")
+    session.add(source)
+    session.commit()
+    store_jobs(session, source, [NormalizedJob("Acme", "1", "Engineer", "u", place, "Text")])
+    job = session.scalars(select(Job)).one()
+    assert (prefilter(session, job, MINE) is not None) is ruled_out
+
+
+@pytest.mark.parametrize("mode", ["remote", "hybrid", "onsite", "on-site"])
+def test_levers_work_mode_reaches_the_model(mode: str) -> None:
+    posting = {"id": "1", "text": "Engineer", "hostedUrl": "https://jobs.lever.co/a/1"}
+    job = lever.normalize({**posting, "workplaceType": mode, "descriptionPlain": "Build."}, "Acme")
+    assert job.raw_text == f"Build.\nWorkplace: {mode.replace('-', '')}"
+    unsaid = lever.normalize({**posting, "workplaceType": "unspecified"}, "Acme")
+    assert unsaid.raw_text is None

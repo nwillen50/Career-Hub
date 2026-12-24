@@ -12,7 +12,7 @@ The design rule is **never drop a good job by mistake**:
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -97,7 +97,8 @@ ABBREVIATIONS = {
 }
 #: Names for the same metro area. A wanted place in a group matches a job in any of its names.
 BUILT_IN_PLACES = (
-    ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "the bronx"),
+    ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
+     "staten island", "long island city"),
     ("san francisco", "sf", "bay area", "south san francisco"),
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
@@ -175,14 +176,13 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
     return sorted(exact), [loose[name] for name in sorted(loose)]
 
 
-def _aliases(city: str, extra: list[str]) -> set[str]:
-    """Return the other names for `city`: the built-in metro groups plus the user's own."""
-    names = {place_key(name) for name in extra}
+def _metro_names(city: str) -> set[str]:
+    """Return the built-in other names of the area `city` is in."""
+    names: set[str] = set()
     for group in BUILT_IN_PLACES:
         if city in group:
             names.update(group)
-    names.discard(city)
-    return {name for name in names if name}
+    return names - {city}
 
 
 def _city(place: str) -> str:
@@ -199,6 +199,38 @@ def _names_city(city: str, place: str) -> bool:
     if len(city) <= 3 and city.isascii():
         return re.search(rf"(?<!\w){re.escape(city)}(?!\w)", place) is not None
     return city in place
+
+
+def _says(names: Iterable[str], text: str) -> bool:
+    """Say whether `text` has any of `names` as whole words ("Cambridge MA" is "Cambridge, MA")."""
+    plain = text.replace(",", "")
+    wanted = (place_key(name).replace(",", "") for name in names)
+    return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
+
+
+def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
+    """Say whether `place` is the `wanted` city, or goes by one of its other names.
+
+    When a place says its city and state or country, only the city part is compared, and the rest
+    must agree (CH-295): "Rochester, New York" is not New York City, nor is "Cambridge, UK" the one
+    in Massachusetts. Any other text is searched as a whole. The user's own names always count.
+    """
+    text, city, mine = place_key(place.text), _city(wanted), parse_place(wanted)
+    if _says(own_names, text):
+        return True
+    if place.city is None or place.country is None or place_key(place.city) == "us":
+        return bool(city) and (_names_city(city, text) or _says(_metro_names(city), text))
+    state = state_code(place.region)
+    if mine.city is None and mine.region is not None:  # a whole state: "New York", "California"
+        if state == mine.region and place.country == mine.country:
+            return True
+    elif (home := mine.country or city_country(mine.city)) and home != place.country:
+        return False
+    elif (there := state_code(mine.region)) and state and there != state:
+        return False
+    here = place_key(place.city)
+    named = f"{here} {place_key(state or '')}".strip()
+    return bool(city) and (_names_city(city, here) or _says(_metro_names(city), named))
 
 
 def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
@@ -255,21 +287,14 @@ def _location_ok(
         return True, ""  # a remote job passes from anywhere
     if not job_places:
         return None, "no location was found for this job"
-    everywhere = [*job_places, *([listed] if listed else [])]
-    places = [place_key(place) for place in everywhere]
-    read_places = parse_places(everywhere)
+    read_places = parse_places([*job_places, *([listed] if listed else [])])
     for wanted in constraints.locations:
         if country_matches(
             wanted, read_places
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
-        city = _city(wanted)
-        if city and any(_names_city(city, place) for place in places):
-            return True, ""
-        names = _aliases(city, constraints.location_aliases.get(wanted, []))
-        plain = [place.replace(",", "") for place in places]  # "Cambridge MA" is "Cambridge, MA"
-        names = {name.replace(",", "") for name in names}
-        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in plain):
+        own_names = constraints.location_aliases.get(wanted, [])
+        if any(_is_in(place, wanted, own_names) for place in read_places):
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
@@ -433,7 +458,7 @@ def assess_filters(
 #: Words in a listed location that may mean the job can be done from your places (CH-216).
 _REMOTE_HINTS = re.compile(
     r"remote|hybrid|anywhere|work from home|distributed|flexible|multiple|various|nationwide"
-    r"|worldwide|global|north america|americas|emea|apac|\bus\b|\busa\b|united states",
+    r"|worldwide|global|north america|americas|emea|apac",
     re.I,
 )
 
@@ -454,12 +479,12 @@ def prefilter(
     pre = constraints.model_copy(update={"min_salary_usd": None, "hide_no_visa_abroad": False})
     # A place is final only when both sides are "City, Region" shaped: a bare "Munich" for a wanted
     # "Germany" is a guess, and a model may find the posting is remote.
-    sure = (
-        "," in job.location and all("," in w for w in constraints.locations)
-        if job.location
-        else False
+    # "Austin, Texas, United States" names one, and "United States" may be anywhere in it.
+    listed = parse_places([job.location or ""])
+    sure = all(place.city and place.country and "," in place.text for place in listed) and all(
+        "," in wanted for wanted in constraints.locations
     )
-    if not sure or _REMOTE_HINTS.search(job.location or ""):
+    if not listed or not sure or _REMOTE_HINTS.search(job.location or ""):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()

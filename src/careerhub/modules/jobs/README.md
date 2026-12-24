@@ -186,8 +186,10 @@ alone (CH-224); if punctuation splits it in the title, the job is only flagged. 
 "|", or a "/" with spaces around it separates entries. An entry like "senior/staff" is one phrase; a
 title with only one side is flagged. "&" and "and" are the same word. "C++" and "C#" are not the letter C, and
 accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
-Places match by city substring as before, and also by built-in metro names (NYC, Manhattan, SF, Bay
-Area, DC...) and your own `location_aliases` in `preferences.yaml`, as whole words only.
+When a place gives its city and its state or country, the city is compared and the rest must agree, so
+"Rochester, New York" isn't New York City (CH-295). Any other text is searched for the city's name.
+Built-in metro names (NYC, Manhattan, SF, Bay Area, DC...) and your own `location_aliases` in
+`preferences.yaml` count too, as whole words only; yours count in any state.
 
 A place or title that is only written vaguely never hides a job (CH-290): a job the board lists as remote,
 in "United States" or at "Multiple locations" passes with a flag, an office only the board names counts,

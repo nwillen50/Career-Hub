@@ -54,14 +54,16 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     if isinstance(categories, dict):  # "location" is the first office, "allLocations" all of them
         every = categories.get("allLocations")
         offices = [categories.get("location"), *(every if isinstance(every, list) else [])]
-    remote = _text(posting.get("workplaceType")).lower() == "remote"
+    mode = _text(posting.get("workplaceType")).lower().replace("-", "")
     text = description(posting)
+    if mode in ("remote", "hybrid", "onsite"):  # the text often doesn't say (CH-295)
+        text = f"{text}\nWorkplace: {mode}".strip()
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
         title=posting["text"],
         url=posting["hostedUrl"],
-        location=join_places(offices, remote),
+        location=join_places(offices, mode == "remote"),
         raw_text=text or None,
         raw_payload=posting,
     )
