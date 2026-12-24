@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import plistlib
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,6 +30,16 @@ SKIPPED_AT = datetime(2026, 10, 24, 6, 0, tzinfo=UTC)
 def at(hour: int, minute: int = 0) -> datetime:
     """A moment on Oct 24 2026 at this local New York time."""
     return datetime(2026, 10, 24, hour, minute, tzinfo=NEW_YORK).astimezone(UTC)
+
+
+@pytest.fixture(autouse=True)
+def mac_in_new_york(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Set the computer's own clock, whatever the test machine's is."""
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "America/New_York")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 @pytest.fixture
@@ -196,3 +208,14 @@ def test_review_findings_an_evening_run_time_can_be_caught_up_after_midnight(
     assert not decide(session, next_noon, "ac", late).run  # past the next morning's cutoff
     next_evening = datetime(2026, 10, 25, 22, 0, tzinfo=NEW_YORK).astimezone(UTC)
     assert not decide(session, next_evening, "ac", late).run  # a day-old skip is closed
+
+
+def test_a_skip_on_a_trip_is_caught_up_on_the_macs_clock(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In London at 2:00 it is still yesterday evening in New York, the `timezone` setting."""
+    monkeypatch.setenv("TZ", "Europe/London")
+    time.tzset()
+    record_skip(session, datetime(2026, 12, 28, 2, 0, 5, tzinfo=UTC))
+    assert decide(session, datetime(2026, 12, 28, 2, 40, tzinfo=UTC), "ac", SETTINGS).run
+    assert not decide(session, datetime(2026, 12, 28, 8, 5, tzinfo=UTC), "ac", SETTINGS).run

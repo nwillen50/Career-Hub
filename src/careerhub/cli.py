@@ -676,7 +676,7 @@ def _attention(session: Session, options: list[str]) -> int:
 def _tonights_run_started(store: KeyStore) -> bool:
     """Say whether a nightly run (or a skip on battery) started since it was last due."""
     settings = load_settings()
-    local = utcnow().astimezone(ZoneInfo(settings.timezone))
+    local = utcnow().astimezone()  # the Mac's own clock, which is what macOS starts jobs by
     hour, minute = parse_clock(settings.nightly_run_time)
     due = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if due > local:
