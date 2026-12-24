@@ -17,6 +17,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from careerhub.core.models import LLMCacheEntry, utcnow
@@ -82,7 +83,10 @@ class ResponseCache:
             entry.input_tokens = response.input_tokens
             entry.output_tokens = response.output_tokens
             entry.last_used_at = self._now()
-            session.commit()
+            try:
+                session.commit()
+            except IntegrityError:  # the same question was answered at the same moment (CH-287)
+                session.rollback()
 
     def prune(self) -> int:
         """Delete expired entries and return how many were removed (a count, never content)."""
