@@ -186,31 +186,73 @@ _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 
+#: What a paragraph's pieces read as. Anything else (images, field codes, deleted text) is skipped.
+_BREAKS = {"tab": "\t", "ptab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+
+
+def _within(element: Any, *names: str) -> bool:
+    """Say whether `element` is inside one of the Word elements called `names`."""
+    return any(a.tag in {f"{{{_W}}}{name}" for name in names} for a in element.iterancestors())
+
+
+def _nearest(element: Any, *names: str) -> Any:
+    """Return the closest element around `element` that is called one of `names`, or None."""
+    wanted = {f"{{{_W}}}{name}" for name in names}
+    return next((a for a in element.iterancestors() if a.tag in wanted), None)
+
+
+def _paragraph_text(paragraph: Any) -> str:
+    """Return a paragraph's text, with fill-in fields and tracked insertions (CH-270).
+
+    `python-docx` leaves both out. Text boxes anchored in the paragraph are read on their own, and
+    the old place of text that was moved with tracking on is skipped.
+    """
+    parts = []
+    for piece in paragraph.iter():
+        if not isinstance(piece.tag, str) or _nearest(piece, "p") is not paragraph:
+            continue
+        name = piece.tag.removeprefix(f"{{{_W}}}")
+        if name == "t" and not _within(piece, "moveFrom"):
+            parts.append(piece.text or "")
+        elif name in _BREAKS and not _within(piece, "tabs"):  # "tabs" sets where the stops are
+            parts.append(_BREAKS[name])
+    return "".join(parts)
+
+
 def _table_lines(table: Any) -> list[str]:
     """Return a table's rows as "cell | cell" lines, then the rows of tables nested in its cells."""
     lines: list[str] = []
-    nested: list[Any] = []
-    for row in table.rows:
-        lines.append(" | ".join(cell.text for cell in row.cells))
-        for cell in row.cells:
-            nested.extend(cell.tables)
-    for inner in nested:
-        lines.extend(_table_lines(inner))
+    for row in table.iter(f"{{{_W}}}tr"):
+        if _nearest(row, "tbl", "txbxContent") is not table:
+            continue
+        cells = [c for c in row.iter(f"{{{_W}}}tc") if _nearest(c, "tr") is row]
+        lines.append(
+            " | ".join(
+                " ".join(
+                    _paragraph_text(p)
+                    for p in cell.iter(f"{{{_W}}}p")
+                    if _nearest(p, "tc", "txbxContent") is cell
+                )
+                for cell in cells
+            )
+        )
+    for inner in table.iter(f"{{{_W}}}tbl"):
+        if inner is not table and _nearest(inner, "tbl", "txbxContent") is table:
+            lines.extend(_table_lines(inner))
     return lines
 
 
-def _text_box_lines(document: Any) -> list[str]:
+def _text_box_lines(body: Any) -> list[str]:
     """Return the paragraphs inside text boxes (some resume templates keep skills there).
 
     Word stores each text box twice (a modern copy and a `Fallback` copy); the fallback is skipped.
     Headers and footers are not read: they are usually contact details.
     """
     lines = []
-    for box in document.element.body.iter(f"{{{_W}}}txbxContent"):
+    for box in body.iter(f"{{{_W}}}txbxContent"):
         if any(a.tag == f"{{{_MC}}}Fallback" for a in box.iterancestors()):
             continue
-        for paragraph in box.iter(f"{{{_W}}}p"):
-            lines.append("".join(t.text or "" for t in paragraph.iter(f"{{{_W}}}t")))
+        lines += [_paragraph_text(p) for p in box.iter(f"{{{_W}}}p")]
     return lines
 
 
@@ -218,11 +260,16 @@ def _read_docx(path: Path) -> DocumentText:
     """Extract paragraphs, table cells (nested tables too), and text boxes from a Word file."""
     import docx
 
-    document = docx.Document(str(path))
-    lines = [p.text for p in document.paragraphs]
-    for table in document.tables:
-        lines.extend(_table_lines(table))
-    lines.extend(_text_box_lines(document))
+    body = docx.Document(str(path)).element.body
+    lines = [
+        _paragraph_text(p)
+        for p in body.iter(f"{{{_W}}}p")
+        if _nearest(p, "tbl", "txbxContent") is None
+    ]
+    for table in body.iter(f"{{{_W}}}tbl"):
+        if _nearest(table, "tbl", "txbxContent") is None:
+            lines.extend(_table_lines(table))
+    lines.extend(_text_box_lines(body))
     text = "\n".join(" ".join(line.split()) for line in lines if line.strip())
     return DocumentText(text, "docx", None)
 

@@ -1,7 +1,7 @@
 """Review extracted facts and use the accepted ones (CH-110).
 
 Facts read from the resume and transcript (CH-91) are **pending** until the user accepts them.
-`accepted_facts` merges the newest accepted resume and transcript extractions; `facts_text`
+`accepted_facts` merges the accepted resume and transcript extractions; `facts_text`
 turns them into a short block for scoring and tailoring prompts. Anything typed into `profile.md`
 wins: a skill or school already there is not repeated, and extracted education for a school the
 user listed is dropped.
@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import ProfileExtraction
-from careerhub.profile.extract import ProfileFacts
+from careerhub.profile.extract import ProfileFacts, file_sha256
+from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import ProfileDoc
 
 MAX_FACTS_CHARS = 3_000
@@ -45,17 +46,37 @@ def counts(session: Session) -> dict[str, int]:
     return {s: rows.count(s) for s in ("pending", "accepted", "rejected")}
 
 
+def _file_in_use(kind: str) -> str | None:
+    """Return the hash of the resume or transcript now in `inputs/`, or None if there isn't one."""
+    if kind == "resume":
+        resume, _ = find_resume()
+        path = resume.main if resume else None
+    else:
+        path, _ = find_transcript()
+    try:
+        return file_sha256(path) if path else None
+    except OSError:
+        return None
+
+
 def accepted_facts(session: Session) -> ProfileFacts | None:
-    """Merge the newest accepted resume and transcript facts; None if nothing is accepted."""
+    """Merge the accepted resume and transcript facts; None if nothing is accepted.
+
+    Of several accepted sets, the one read from the file now in `inputs/` is used, so putting an
+    earlier resume back brings its facts back (CH-270). If none was, the newest is used.
+    """
     parts: list[ProfileFacts] = []
     for kind in ("resume", "transcript"):
-        row = session.scalars(
+        rows = session.scalars(
             select(ProfileExtraction)
             .where(ProfileExtraction.kind == kind, ProfileExtraction.status == "accepted")
             .order_by(ProfileExtraction.id.desc())
-        ).first()
-        if row is not None:
-            parts.append(ProfileFacts.model_validate(row.facts))
+        ).all()
+        if not rows:
+            continue
+        current = _file_in_use(kind) if len({r.file_sha256 for r in rows}) > 1 else None
+        row = next((r for r in rows if r.file_sha256 == current), rows[0])
+        parts.append(ProfileFacts.model_validate(row.facts))
     if not parts:
         return None
     merged = ProfileFacts()
