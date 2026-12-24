@@ -275,6 +275,7 @@ def test_not_saying_where_you_can_work_hides_nothing() -> None:
         ("B.S. MSE", "bachelor"),
         ("B.S. Computer Science, March 2027", "bachelor"),
         ("M.Arch", "master"),
+        ("B.S. and M.Arch.", "master"),
         ("M.S.E. in Robotics", "master"),
         ("BS/MS Computer Science", "master"),
     ],
