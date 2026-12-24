@@ -63,7 +63,8 @@ _STREET = re.compile(
     r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy)\b\.?" + _UNIT
 )
 # "9 Harvard Square". Square is also an employer and a statistics word, so this one stays on a
-# single line, never starts from a year ("2024 Software Engineer, Square"), and skips "95 Chi Square tests".
+# single line, never starts from a year ("2024 Software Engineer, Square"), and skips
+# "95 Chi Square tests".
 _SQUARE = re.compile(
     r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?!(?:Chi|Latin|Least|R)\b)"
     r"(?:[A-Z][\w.'-]*[ \t]+){1,3}(?i:square|sq|plaza)\b\.?" + _UNIT
