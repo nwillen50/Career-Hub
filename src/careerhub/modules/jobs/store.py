@@ -153,7 +153,9 @@ def store_jobs(
         here |= {i for i, job in existing.items() if job.status != "closed"}
     by_role = _added_without_a_place(session, jobs) if own_board else {}
     by_link = _added_by_link(session, here) if own_board else {}
-    for item in jobs:
+    # Postings the user added by link go first: each finds its own copy there, so that another
+    # opening with the same title doesn't take it (CH-280).
+    for item in sorted(jobs, key=lambda item: item.external_id not in by_link):
         if item.external_id in listed:
             continue  # a source (a search spanning pages) listed the same posting twice
         listed.add(item.external_id)
