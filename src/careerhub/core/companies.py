@@ -183,6 +183,9 @@ def split_company(
         for job in own_jobs
         if job.id in wanted or company_key(_source_name(session, job), aliases) in gone
     ]
+    # A job the user added by link doesn't name its source's company, but its address does.
+    urls = {job.url for job in jobs}
+    jobs += [job for job in own_jobs if job.url in urls and job not in jobs]
     old_keys = [job.dedupe_key for job in jobs]
     for job in jobs:
         job.company_id = restored.id
