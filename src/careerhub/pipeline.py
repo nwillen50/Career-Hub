@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.backup import backup_database
 from careerhub.core.models import Job, utcnow
 from careerhub.core.names import company_key
+from careerhub.core.runlock import only_run
 from careerhub.core.runlog import close_interrupted_runs, finish_run, save_messages, start_run
 from careerhub.core.secrets import KeyStore
 from careerhub.core.settings import Settings, SettingsError, load_settings
@@ -146,9 +147,11 @@ def run_nightly(
 ) -> NightlyReport:
     """Run the whole pipeline once and record it.
 
-    Returns the report; a problem in one source or job never raises.
+    Returns the report; a problem in one source or job never raises. Raises `RunInProgress`, having
+    done nothing, if another run is working.
     """
-    return _execute("nightly", engine, store, settings, client, now, light=False)
+    with only_run():
+        return _execute("nightly", engine, store, settings, client, now, light=False)
 
 
 def run_refresh(
@@ -161,9 +164,11 @@ def run_refresh(
     """Run the light midday refresh once and record it (step `refresh`).
 
     Fetches sources, understands new postings with free or local models only, filters, and
-    rewrites the shortlist page. No scoring, tailoring or backup, and no paid model calls.
+    rewrites the shortlist page. No scoring, tailoring or backup, and no paid model calls. Raises
+    `RunInProgress`, having done nothing, if another run is working.
     """
-    return _execute("refresh", engine, store, settings, client, now, light=True)
+    with only_run():
+        return _execute("refresh", engine, store, settings, client, now, light=True)
 
 
 def _execute(

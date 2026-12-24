@@ -7,18 +7,20 @@ import logging
 import os
 import shlex
 import sys
+import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.catchup import NIGHTLY_STEP, SKIP_STEP, record_skip
 from careerhub.catchup import decide as decide_catch_up
-from careerhub.catchup import record_skip
 from careerhub.core.backup import RestoreError, list_backups, restore_backup
 from careerhub.core.companies import (
     decide_merge,
@@ -31,8 +33,9 @@ from careerhub.core.companies import (
 from careerhub.core.localtime import user_day
 from careerhub.core.logging import configure_logging, log_file_path
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Company, utcnow
+from careerhub.core.models import Company, RunLog, utcnow
 from careerhub.core.paths import DATA_DIR_ENV, database_path
+from careerhub.core.runlock import RunInProgress, run_is_alive
 from careerhub.core.secrets import (
     DATABASE_KEY_NAME,
     KeychainKeyStore,
@@ -51,7 +54,7 @@ from careerhub.llm.commands import (
     models_remove,
     models_routes,
 )
-from careerhub.modules.attention import attention_state
+from careerhub.modules.attention import AttentionState, attention_state
 from careerhub.modules.jobs import (
     FetchError,
     SourceNotApproved,
@@ -105,7 +108,7 @@ from careerhub.modules.network.mappings import (
 )
 from careerhub.modules.network.schools import my_schools
 from careerhub.modules.network.schools_table import ambiguous_choices
-from careerhub.modules.notify import MacNotifier, notify_once_a_day
+from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_run
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
 from careerhub.pipeline import run_nightly, run_refresh
@@ -127,6 +130,7 @@ from careerhub.schedule import (
     agents_dir,
     install_plist,
     launchctl_commands,
+    parse_clock,
     remove_other_plists,
 )
 from careerhub.web.shortlist import write_shortlist
@@ -152,7 +156,8 @@ USAGE = """Usage:
   hub nightly [--if-plugged-in | --catch-up]   (run the whole pipeline once; --if-plugged-in
                                              skips on battery; --catch-up, run by its own launchd
                                              job, runs a skipped night once the Mac is plugged in)
-  hub attention [--json | --notify]          (menu-bar count; --notify: morning banner, once a day)
+  hub attention [--json | --notify [--wait]] (menu-bar count; --notify: morning banner, once a day;
+                                             --wait: first wait for tonight's run to finish)
   hub web [--port N]                         (the local web app on 127.0.0.1; prints a link to open)
   hub menubar                                (the menu-bar icon with the count; Mac only; needs
                                              `uv sync --extra menubar`; login agent: menubar_on)
@@ -248,7 +253,9 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         if args[:1] == ["nightly"] and args[1:] in ([], ["--if-plugged-in"], ["--catch-up"]):
             return _nightly(store, if_plugged_in=args[1:] == ["--if-plugged-in"],
                             catch_up=args[1:] == ["--catch-up"])  # fmt: skip
-        if args[:1] == ["attention"] and args[1:] in ([], ["--json"], ["--notify"]):
+        if args[:2] == ["attention", "--notify"] and args[2:] in ([], ["--wait"]):
+            return _notify(store, wait=args[2:] == ["--wait"])
+        if args[:1] == ["attention"] and args[1:] in ([], ["--json"]):
             return _with_session(store, lambda s: _attention(s, args[1:]))
         if args[:1] == ["web"]:
             return _web(args[1:])
@@ -592,6 +599,9 @@ def _start_logging() -> None:
     configure_logging(level, log_file_path())
 
 
+_IN_PROGRESS = "A run is already in progress, so this one did nothing."
+
+
 def _nightly(
     store: KeyStore,
     light: bool = False,
@@ -611,6 +621,9 @@ def _nightly(
     runs once.
     """
     _start_logging()
+    if run_is_alive():  # before the battery check: this night is not being skipped
+        print(_IN_PROGRESS)
+        return 0
     if if_plugged_in and power() == "battery":
         print("Skipped: the Mac is on battery power. The next scheduled run will try again.")
         logging.getLogger("careerhub.nightly").info("skipped: on battery")
@@ -631,29 +644,72 @@ def _nightly(
             print(f"Catch-up: nothing to do ({decision.reason}).")
             return 0
         print(f"Catch-up: running tonight's skipped run ({decision.reason}).")
-    report = (run_refresh if light else run_nightly)(engine, store)
+    try:
+        report = (run_refresh if light else run_nightly)(engine, store)
+    except RunInProgress:
+        print(_IN_PROGRESS)
+        return 0
     print(report.summary())
     return 1 if any(p.startswith("run failed") for p in report.problems) else 0
 
 
 def _attention(session: Session, options: list[str]) -> int:
-    """`hub attention [--json | --notify]`: print what the menu-bar icon shows (counts only).
-
-    With `--notify`, show the morning notification (at most once a day) on this Mac.
-    """
+    """`hub attention [--json]`: print what the menu-bar icon shows (counts only)."""
     import json
 
     state = attention_state(session)
-    if options == ["--notify"]:
-        try:
-            today = user_day(utcnow())
-            shown = notify_once_a_day(state, today, MacNotifier())
-        except (RuntimeError, OSError) as error:
-            print(f"Could not show the notification: {error}")
-            return 1
-        print(f"Showed: {shown.body}" if shown else "Nothing to show (or already shown today).")
-        return 0
     print(json.dumps(state.as_json(), sort_keys=True) if options else state.description)
+    return 0
+
+
+def _tonights_run_started(store: KeyStore) -> bool:
+    """Say whether a nightly run (or a skip on battery) started since it was last due."""
+    settings = load_settings()
+    local = utcnow().astimezone(ZoneInfo(settings.timezone))
+    hour, minute = parse_clock(settings.nightly_run_time)
+    due = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if due > local:
+        due -= timedelta(days=1)
+    engine = open_database(store)
+    migrate(engine)
+    with session_factory(engine)() as session:
+        query = select(RunLog.id).where(
+            RunLog.step.in_((NIGHTLY_STEP, SKIP_STEP)),
+            RunLog.started_at >= due.astimezone(UTC),
+        )
+        return session.scalar(query.limit(1)) is not None
+
+
+def _notify(
+    store: KeyStore, wait: bool = False, sleep: Callable[[float], None] = time.sleep
+) -> int:
+    """`hub attention --notify [--wait]`: show the morning notification, at most once a day.
+
+    It is about a finished run, so it never reports while one is working. A settings or profile
+    file with a mistake in it makes the run fail, so that is announced too (CH-274).
+    """
+    state: AttentionState | None = None
+    try:
+        if wait:
+            load_settings()  # with a broken file no run can start, so there is none to wait for
+            wait_for_run(lambda: _tonights_run_started(store), run_is_alive, sleep)
+        if run_is_alive():
+            print("A run is in progress, so there is nothing to show yet.")
+            return 0
+        engine = open_database(store)
+        migrate(engine)
+        with session_factory(engine)() as session:
+            state = attention_state(session)
+        today = user_day(utcnow())
+    except (SettingsError, ProfileFileError) as error:
+        print(f"Problem with a settings or profile file: {error}")
+        state, today = None, datetime.now().date()  # the timezone setting may be what's broken
+    try:
+        shown = notify_once_a_day(state, today, MacNotifier())
+    except (RuntimeError, OSError) as error:
+        print(f"Could not show the notification: {error}")
+        return 1
+    print(f"Showed: {shown.body}" if shown else "Nothing to show (or already shown today).")
     return 0
 
 

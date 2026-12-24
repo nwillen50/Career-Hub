@@ -37,7 +37,7 @@ _JOBS = {
 #: What each job runs, where it isn't just `hub <command>`.
 _ARGUMENTS = {
     "catchup": ["nightly", "--catch-up"],
-    "notify": ["attention", "--notify"],
+    "notify": ["attention", "--notify", "--wait"],
 }
 #: The jobs that run once a day at a time the user can set.
 _DAILY = ("nightly", "refresh", "notify")

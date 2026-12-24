@@ -13,6 +13,7 @@ The bottom layer. Every other package depends on it; it depends on nothing else 
 | `localtime` | `user_day`: the day a time falls on where the user is, not in UTC | CH-257 | Built |
 | `logging` | Logs with personal details redacted | CH-44 | Built |
 | `runlog` | Records each pipeline run; closes runs a crash or power loss cut off (CH-164) | CH-45 | Built |
+| `runlock` | One nightly, catch-up or refresh run at a time (a file lock that ends with the process) | CH-274 | Built |
 | `backup` | Nightly encrypted backup with `VACUUM INTO`; `hub backup restore` into a new folder (CH-166) | CH-45 | Built |
 | `companies` | Finds, creates, merges, and splits companies; every importer uses it | CH-86 | Built |
 | `names` | `company_key`: spellings of one company name compare equal | CH-86 | Built |

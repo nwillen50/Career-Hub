@@ -91,7 +91,7 @@ def test_schedule_install_writes_the_morning_notification_unless_turned_off(
     assert main(["schedule", "install"], InMemoryKeyStore()) == 0
     path = tmp_path / "Library" / "LaunchAgents" / "com.careerhub.notify.plist"
     job = plistlib.loads(path.read_bytes())
-    assert job["ProgramArguments"][1:] == ["-m", "careerhub.cli", "attention", "--notify"]
+    assert job["ProgramArguments"][1:] == ["-m", "careerhub.cli", "attention", "--notify", "--wait"]
     assert job["StartCalendarInterval"] == {"Hour": 7, "Minute": 45}
     assert "com.careerhub.notify" in capsys.readouterr().out
     other = path.with_name("com.example.other.plist")

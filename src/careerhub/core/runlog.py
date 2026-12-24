@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import LLMUsage, RunLog, utcnow
+from careerhub.core.runlock import run_is_alive
 
 
 def start_run(session: Session, step: str) -> RunLog:
@@ -44,6 +45,8 @@ def close_interrupted_runs(session: Session, step: str) -> int:
 
 #: A run marked `running` that started this long ago, and has called no model since, was cut off.
 QUIET = timedelta(hours=1)
+#: The steps that hold the run lock while they work (`core/runlock.py`).
+LOCKED_STEPS = ("nightly", "refresh")
 CUT_OFF = "The run was cut off before it finished (the Mac was off or asleep, or it was stopped)."
 
 
@@ -53,7 +56,8 @@ def ended_runs(
     """Return the newest runs of `steps` that are over, also ones that were cut off.
 
     A run that was cut off keeps the status `running` until the next one starts, so the morning
-    after it looked as if nothing was wrong (CH-262). One that is still working is left out.
+    after it looked as if nothing was wrong (CH-262). One that is still working is left out, also
+    when it started hours ago and the Mac slept in between (CH-274).
     """
     query = select(RunLog).where(RunLog.step.in_(steps))
     runs = session.scalars(query.order_by(RunLog.started_at.desc(), RunLog.id.desc()).limit(limit))
@@ -70,9 +74,16 @@ def why_it_failed(run: RunLog) -> str | None:
 
 
 def _is_dead(session: Session, run: RunLog, now: datetime) -> bool:
-    """Say whether a `running` run has shown no sign of life for `QUIET`."""
+    """Say whether a `running` run is over: it has shown no sign of life for `QUIET`.
+
+    A run that holds the run lock is alive. Only one can, so that is the newest one still running.
+    """
     if now - run.started_at < QUIET:
         return False
+    if run.step in LOCKED_STEPS and run_is_alive():
+        newest = select(RunLog.id).where(RunLog.step.in_(LOCKED_STEPS), RunLog.status == "running")
+        if session.scalar(newest.order_by(RunLog.id.desc()).limit(1)) == run.id:
+            return False
     recent = select(LLMUsage.id).where(LLMUsage.run_id == run.id, LLMUsage.created_at > now - QUIET)
     return session.scalar(recent.limit(1)) is None
 

@@ -6,8 +6,8 @@
 full nightly once: tonight's run was skipped for battery, no nightly run has started since, none is
 running now, the Mac is plugged in, and it is before the cutoff (`catchup_until`, local time).
 Anything unclear means do nothing: an unreadable power source is handled by the main job, which
-runs anyway. Reading the run log is the only lock: a nightly that is running (or ran since the
-skip) blocks a catch-up, so two runs never overlap.
+runs anyway. A nightly that is running (or ran since the skip) blocks a catch-up, and the run lock
+(`core/runlock.py`) makes sure two runs never overlap.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import RunLog, utcnow
+from careerhub.core.runlock import run_is_alive
 from careerhub.core.settings import Settings
 from careerhub.schedule import parse_clock
 
@@ -83,7 +84,7 @@ def decide(session: Session, now: datetime, power: str, settings: Settings) -> C
     live = session.scalars(
         select(RunLog).where(RunLog.step == NIGHTLY_STEP, RunLog.status == "running")
     ).all()
-    if any(now - run.started_at < STALE_RUNNING for run in live):
+    if run_is_alive() or any(now - run.started_at < STALE_RUNNING for run in live):
         return CatchUpDecision(False, "a run is in progress")
     last = _latest(session, NIGHTLY_STEP)
     if last is not None and last.started_at >= skip.started_at:

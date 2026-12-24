@@ -63,7 +63,7 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub menubar` | The menu-bar icon with the count and an "Open Today" item (Mac only; `uv sync --extra menubar`; start at login with `menubar_on`) |
 | `hub web [--port N]` | The local web app on 127.0.0.1; prints a private link to open |
 | `hub demo [--reset] [--port N]` | The web app on made-up data in its own folder (`CareerHubDemo`, next to the real one); labeled "Demo data" on every page; no model calls, network, or Keychain; `--reset` rebuilds it |
-| `hub attention [--json \| --notify]` | What the menu-bar icon counts; `--notify` shows the morning notification once a day |
+| `hub attention [--json \| --notify [--wait]]` | What the menu-bar icon counts; `--notify` shows the morning notification once a day (`--wait` lets tonight's run finish first) |
 | `hub backup list`, `restore <file> --to <new folder>` | List backups; restore one into a new folder and check it (your live data is never touched) |
 | `hub shortlist build` | Write the shortlist page to your data folder |
 | `hub paths <company>` | Who you know at a company, strongest first, with reasons |

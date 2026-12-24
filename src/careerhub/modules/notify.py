@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -97,6 +98,38 @@ def message_for(state: AttentionState) -> Notification | None:
     return Notification("Career Hub", " and ".join(parts) + ". Open Today.")
 
 
+#: What to show when a file the user edited can't be read, so not even the counts are known.
+BROKEN_FILE = Notification(
+    "Career Hub", "A file you edited has a mistake, so Career Hub can't run. Open Today to see it."
+)
+#: How long to wait for tonight's run to appear, then for it to finish (in pauses, not on the clock,
+#: because the Mac may sleep in between).
+START_PAUSE, START_TRIES = 15.0, 10
+FINISH_PAUSE, FINISH_TRIES = 30.0, 720
+
+
+def wait_for_run(
+    started: Callable[[], bool],
+    alive: Callable[[], bool],
+    sleep: Callable[[float], None],
+) -> bool:
+    """Wait until tonight's run is over, so the notification is about it (CH-274).
+
+    When the Mac wakes, launchd starts the missed run and the notification at the same moment.
+    `started` says whether tonight's run has begun, `alive` whether one is working. Returns False if
+    a run was still working after about six hours.
+    """
+    for _ in range(START_TRIES):
+        if started() or alive():
+            break
+        sleep(START_PAUSE)
+    for _ in range(FINISH_TRIES):
+        if not alive():
+            return True
+        sleep(FINISH_PAUSE)
+    return False
+
+
 def _state_path() -> Path:
     return data_dir() / STATE_FILENAME
 
@@ -110,15 +143,16 @@ def last_notified() -> date | None:
 
 
 def notify_once_a_day(
-    state: AttentionState, today: date, notifier: Notifier
+    state: AttentionState | None, today: date, notifier: Notifier
 ) -> Notification | None:
     """Show the morning notification if there is something to say and none was shown today.
 
-    Returns what was shown, or None. A failed send is not recorded, so the next try can show it.
+    With no `state` (a file the user edited can't be read) it says that instead. Returns what was
+    shown, or None. A failed send is not recorded, so the next try can show it.
     """
     if last_notified() == today:
         return None
-    notification = message_for(state)
+    notification = message_for(state) if state is not None else BROKEN_FILE
     if notification is None:
         return None
     notifier.send(notification)

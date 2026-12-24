@@ -31,6 +31,12 @@ parts fail. PRD: a failed nightly run shows on the page; spending stays within t
    model keeps reading new postings after a paid one has stopped scoring (CH-263).
 6. Problems are short lines with type names and counts: no posting, profile, or response text.
 
+**Changed Dec 24, 2026 (CH-274): one run at a time.** The nightly run, the catch-up and the midday
+refresh hold a file lock (`run.lock` in the data folder) while they work; a second one stops at once.
+A database row can't do this job: after a crash it stays "running", and after the Mac slept a live
+run looks dead. The system ends a file lock with its process, so neither can happen. The morning
+notification waits for the lock, because launchd starts missed jobs together when the Mac wakes.
+
 ## Evidence
 
 `tests/test_pipeline.py`: the whole pipeline against a mock Greenhouse board and a mock local model
