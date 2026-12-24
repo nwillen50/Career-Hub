@@ -23,6 +23,7 @@ from typing import Any
 import yaml
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
+from ruamel.yaml.scalarstring import SingleQuotedScalarString
 
 
 class _Loader(yaml.SafeLoader):
@@ -66,6 +67,25 @@ def _indent_style(text: str) -> tuple[int, int, int]:
                 return 2, offset + 2, offset
             return 2, 2, 0
     return 2, 2, 0
+
+
+def _quoted(value: Any) -> Any:
+    """Return `value` with quotes on every text that would be read back as something else.
+
+    ruamel writes YAML 1.2, where a bare `no` is text; the reader (1.1) takes it for "false". The
+    safety net then gave up the user's comments for a plain rewrite (CH-282).
+    """
+    if isinstance(value, Mapping):
+        return {key: _quoted(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_quoted(item) for item in value]
+    if isinstance(value, str) and "\n" not in value:
+        try:
+            same = load_yaml(value) == value
+        except (yaml.YAMLError, ValueError):  # ruamel quotes what isn't valid on its own
+            return value
+        return value if same else SingleQuotedScalarString(value)
+    return value
 
 
 def _sync(old: Any, new: Any) -> None:
@@ -141,7 +161,7 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
         document = engine.load(original)
         if not isinstance(document, Mapping):
             return _plain_dump(new)
-        _sync(document, new)
+        _sync(document, _quoted(new))
         out = io.StringIO()
         engine.dump(document, out)
         text = out.getvalue()

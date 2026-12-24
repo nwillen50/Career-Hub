@@ -164,3 +164,13 @@ def test_a_changed_item_in_a_list_of_mappings_keeps_its_comment() -> None:
     data["criteria"][1]["weight"] = 5
     out = edit_yaml_text(text, data)
     assert "# first" in out and "weight: 1  # light" in out and "weight: 5" in out
+
+
+def test_words_that_yaml_reads_as_something_else_keep_the_comments() -> None:
+    """Adding "no" or "2027-01-01" as text used to rewrite the whole file plainly (CH-282)."""
+    from careerhub.core.yamlfile import load_yaml
+
+    text = "# mine\nwords: [intern]\nname: old\n"
+    new = {"words": ["intern", "no", "on", "12", "2027-01-01", "null", "17:00"], "name": "~"}
+    edited = edit_yaml_text(text, new)
+    assert edited.startswith("# mine\n") and load_yaml(edited) == new

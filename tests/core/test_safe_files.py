@@ -130,7 +130,7 @@ def test_find_boards_keeps_what_changed_during_the_search(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr("careerhub.modules.jobs.find_boards.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("careerhub.modules.jobs.find_boards.REQUEST_DELAY_SECONDS", 0)
     engine = open_engine(tmp_path / "t.db", new_database_key())
     migrate(engine)
     save_targets([Target(name="Zorbex", enabled=True)])
