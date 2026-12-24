@@ -521,6 +521,16 @@ def test_a_confirmed_interest_is_used_in_scoring_like_a_stated_one(env: Any) -> 
     assert not any("ad tech" in prompt for prompt in prompts)
 
 
+def test_a_typo_in_the_rubric_stops_scoring_only(env: Any) -> None:
+    engine, data = env
+    (data / "profile" / "rubric.yaml").write_text(
+        "version: 1\ncriteria:\n  - {name: field, wieght: 1, description: d}\n"
+    )
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert (report.extracted, report.filtered_out, report.scored) == (1, 1, 0)
+    assert any("rubric.yaml" in p and "wieght" in p for p in report.problems)
+
+
 def test_a_score_model_that_may_not_see_the_data_does_not_stop_reading(env: Any) -> None:
     """CH-286: the whole night used to end at the first posting."""
     engine, _ = env
