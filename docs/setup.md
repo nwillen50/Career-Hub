@@ -97,8 +97,10 @@ itself just before the run (once; it asks for your Mac password, and Career Hub 
 for you):
 
 ```bash
-sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00    # to undo: sudo pmset repeat cancel
+sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00
 ```
+
+To undo it: `sudo pmset repeat cancel`.
 
 This replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
 missed run starts when you next open the Mac. While a run works, Career Hub keeps the Mac from going
