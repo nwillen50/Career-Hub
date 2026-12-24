@@ -227,7 +227,7 @@ def test_the_settings_file_is_private_from_the_moment_it_exists(
     real_open = os.open
 
     def spy(path: Any, flags: int, mode: int = 0o777, *a: Any, **k: Any) -> int:
-        if str(path).endswith("settings.json"):
+        if "settings.json" in str(path):  # also the temporary file it is written to first
             seen.append(mode)
         return real_open(path, flags, mode, *a, **k)
 
