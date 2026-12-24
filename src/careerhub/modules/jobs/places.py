@@ -110,6 +110,14 @@ FOREIGN_CITIES = {
     "mumbai": "IN", "hyderabad": "IN", "tokyo": "JP", "singapore": "SG", "sydney": "AU",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
+#: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
+US_CITIES = frozenset({
+    "new york", "new york city", "nyc", "brooklyn", "san francisco", "san francisco bay area",
+    "bay area", "los angeles", "san diego", "palo alto", "mountain view", "menlo park",
+    "sunnyvale", "cupertino", "redwood city", "oakland", "seattle", "chicago", "boston", "austin",
+    "houston", "dallas", "denver", "atlanta", "philadelphia", "pittsburgh", "miami", "phoenix",
+    "detroit", "minneapolis", "nashville", "raleigh", "salt lake city", "washington dc",
+})  # fmt: skip
 #: Regions bigger than a country, kept as the region with no country.
 REGIONS = {
     "eu": "EU", "europe": "Europe", "emea": "EMEA", "apac": "APAC", "latam": "LATAM",
@@ -118,7 +126,7 @@ REGIONS = {
 }  # fmt: skip
 
 #: The most places kept for one job (a few postings list every office of a large company).
-MAX_PLACES = 20
+MAX_PLACES = 60
 _EUROPE = frozenset("GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split())
 _LATIN_AMERICA = frozenset("MX BR AR CL CO PE".split())
 #: The countries of each region that isn't the whole world.
@@ -304,14 +312,15 @@ def place_key(text: str) -> str:
 def may_be_in(place: Place, country: str) -> bool:
     """Say whether `place` could be in `country`, as far as its text tells.
 
-    "San Francisco" doesn't say, so it could. "Europe" and "London" do say something: neither is in
-    the United States, although no country was read.
+    "Springfield" doesn't say, so it could. "Europe" and "London" do say something: neither is in
+    the United States, although no country was read. Nor is "San Francisco" in the United Kingdom.
     """
     if place.country is not None:
         return place.country == country
     if place.region is not None and place.region in _REGION_MEMBERS:
         return country in _REGION_MEMBERS[place.region]
-    known = FOREIGN_CITIES.get(fold(place.city or ""))
+    city = place_key(place.city or "")
+    known = "US" if city in US_CITIES else FOREIGN_CITIES.get(city)
     return known is None or known == country
 
 
