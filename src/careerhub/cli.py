@@ -112,7 +112,7 @@ from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_ru
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
 from careerhub.pipeline import run_nightly, run_refresh
-from careerhub.power import read_power_source
+from careerhub.power import keep_awake, read_power_source
 from careerhub.profile.changes import check, force_rescore
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide, facts_text, pending
@@ -653,7 +653,8 @@ def _nightly(
             return 0
         print(f"Catch-up: running tonight's skipped run ({decision.reason}).")
     try:
-        report = (run_refresh if light else run_nightly)(engine, store)
+        with keep_awake():
+            report = (run_refresh if light else run_nightly)(engine, store)
     except RunInProgress:
         print(_IN_PROGRESS)
         return 0

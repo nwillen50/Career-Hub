@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 import subprocess
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 from careerhub import cli
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
-from careerhub.power import parse_power_source, read_power_source
+from careerhub.power import keep_awake, parse_power_source, read_power_source
 from careerhub.schedule import render_plist
 
 AC = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining\n"
@@ -120,3 +121,46 @@ def test_the_job_file_passes_the_flag_only_when_the_setting_is_on(
 
 def test_hub_nightly_arguments_are_checked() -> None:
     assert cli.main(["nightly", "--bogus"], InMemoryKeyStore()) == 2
+
+
+class FakeHelper:
+    """Stands in for the `caffeinate` process."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def terminate(self) -> None:
+        self.calls.append("terminate")
+
+    def wait(self, timeout: float) -> int:
+        self.calls.append("wait")
+        return 0
+
+
+def test_a_run_keeps_the_mac_awake_only_while_it_works(monkeypatch: pytest.MonkeyPatch) -> None:
+    helper, commands = FakeHelper(), []
+
+    def spawn(command: list[str]) -> FakeHelper:
+        commands.append(command)
+        return helper
+
+    monkeypatch.setattr("careerhub.power.sys.platform", "darwin")
+    with pytest.raises(KeyboardInterrupt), keep_awake(spawn):
+        assert helper.calls == []
+        raise KeyboardInterrupt
+    assert commands == [["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())]]
+    assert helper.calls == ["terminate", "wait"]
+
+
+def test_a_run_goes_on_without_caffeinate(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(command: list[str]) -> None:
+        raise FileNotFoundError
+
+    ran = []
+    monkeypatch.setattr("careerhub.power.sys.platform", "darwin")
+    with keep_awake(missing):
+        ran.append("on a Mac")
+    monkeypatch.setattr("careerhub.power.sys.platform", "linux")
+    with keep_awake(missing):
+        ran.append("elsewhere")
+    assert ran == ["on a Mac", "elsewhere"]

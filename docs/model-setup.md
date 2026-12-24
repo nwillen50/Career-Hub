@@ -33,8 +33,8 @@ send anything personal to it, and the settings below never route it there.
    shows prices and when they were last checked.
 5. In the Anthropic Console, set a **monthly spend limit** as a hard backstop beyond the app's
    budget.
-6. The Mac must be plugged in and awake for the nightly run. The wake schedule (`pmset`) is part of
-   the scheduling work (CH-34).
+6. The Mac must be plugged in for the nightly run, and wake for it: see step 7 of
+   [`setup.md`](setup.md).
 
 ## When something is unavailable
 
