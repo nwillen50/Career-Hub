@@ -234,3 +234,20 @@ def test_a_deadline_with_a_time_counts_on_its_day(session: Session) -> None:
     last_day = (user_day(NOW) + timedelta(days=7)).isoformat() + "T17:00:00"
     track(session, job(session, 1, deadline=last_day).id, "interested", NOW)
     assert keys(tracker_rows(session, "deadlines_week", now=NOW)) == ["Role 1"]
+
+
+def test_a_corrected_applied_is_dated_when_you_really_apply(session: Session) -> None:
+    row = job(session, 1)
+    track(session, row.id, "applied", NOW - timedelta(days=20))  # pressed by mistake
+    undone = track(session, row.id, "interested", NOW - timedelta(days=20))
+    assert undone.applied_at is None
+    assert track(session, row.id, "applied", NOW).applied_at == NOW
+    assert tracker_rows(session, "applied_no_reply", now=NOW) == []
+
+
+def test_an_old_applied_date_survives_a_slip_back(session: Session) -> None:
+    row = job(session, 1)
+    long_ago = NOW - timedelta(days=30)
+    track(session, row.id, "applied", long_ago)
+    track(session, row.id, "interested", NOW)  # the wrong row, say
+    assert track(session, row.id, "applied", NOW).applied_at == long_ago

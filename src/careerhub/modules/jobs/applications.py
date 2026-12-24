@@ -60,6 +60,8 @@ _RANK = {
 CLOSED_STATUSES = frozenset({"rejected", "withdrawn", "ghosted"})
 #: Statuses where the user has not applied yet, so applying is still worth planning.
 TO_APPLY_STATUSES = frozenset({"interested", "reached_out"})
+#: "Applied" taken back within this time was a mistake, not an application.
+CORRECTION_TIME = timedelta(days=7)
 
 
 class TrackerError(ValueError):
@@ -92,6 +94,10 @@ def track(
 ) -> Application:
     """Start tracking a job, or change its status. "Applied" stamps the date the first time.
 
+    Going back to a status before applying within `CORRECTION_TIME` means "Applied" was a mistake,
+    so its date goes too: the day you really apply is stamped then (CH-289). An older date stays, in
+    case going back is the mistake.
+
     With `forward_only` (a reaction on a card) the status never moves back: clicking Interested on
     a job you are interviewing for leaves it Interviewing.
     """
@@ -106,6 +112,9 @@ def track(
         session.add(application)
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
+    stamped = application.applied_at
+    if application.status in TO_APPLY_STATUSES and stamped and now - stamped < CORRECTION_TIME:
+        application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
         application.applied_at = now
     if commit:

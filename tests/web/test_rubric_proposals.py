@@ -20,7 +20,7 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
-from careerhub.modules.proposals import ProposalError, RubricChange, accept, reject
+from careerhub.modules.proposals import ProposalError, RubricChange, accept, reject, reopen
 from careerhub.modules.rubric_proposals import apply_rubric_change, propose_rubric_change
 from careerhub.profile.rubric import load_rubric, rubric_path
 from careerhub.web.app import create_app
@@ -268,9 +268,19 @@ def test_asking_again_refreshes_a_suggestion_that_went_out_of_date(session: Sess
     field = RubricChange(action="reweigh", name="field", weight=1)
     first, second = propose_rubric_change(session, REWEIGH), propose_rubric_change(session, field)
     accept(session, first.id)
-    with pytest.raises(ProposalError, match="Ask again"):
+    with pytest.raises(ProposalError, match="press Accept again"):
         accept(session, second.id)
     accept(session, propose_rubric_change(session, field).id)
     rubric = load_rubric()
     assert rubric and rubric.version == 5
     assert {c.name: c.weight for c in rubric.criteria} == {"field": 1, "location": 5}
+
+
+def test_a_reopened_rubric_change_can_be_accepted(session: Session) -> None:
+    field = RubricChange(action="reweigh", name="field", weight=1)
+    first, second = propose_rubric_change(session, REWEIGH), propose_rubric_change(session, field)
+    reject(session, first.id)
+    accept(session, second.id)
+    accept(session, reopen(session, first.id).id)
+    rubric = load_rubric()
+    assert rubric and {c.name: c.weight for c in rubric.criteria} == {"field": 1, "location": 5}

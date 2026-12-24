@@ -8,15 +8,20 @@ address is built here from a checked board name, never taken from the model.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Proposal, Source, utcnow
-from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.sources import propose_source
-from careerhub.modules.proposals import SOURCE_KIND, ProposalError, SourceChange
+from careerhub.modules.proposals import (
+    SOURCE_KIND,
+    ProposalError,
+    SourceChange,
+    declined_recently,
+    same_pending,
+)
 
 
 def _existing(session: Session, change: SourceChange) -> Source | None:
@@ -34,19 +39,9 @@ def propose_source_change(
     if _existing(session, change) is not None:
         raise ProposalError("That job board is already in your sources.")
     body = change.model_dump_json()
-    window = timedelta(days=load_settings().proposal_repeat_days)
-    declined = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == SOURCE_KIND, Proposal.body == body, Proposal.status == "rejected"
-        )
-    )
-    if any(p.decided_at is not None and now - p.decided_at < window for p in declined):
+    if declined_recently(session, SOURCE_KIND, body, now):
         raise ProposalError("You declined that source recently, so it is not suggested again yet.")
-    pending = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == SOURCE_KIND, Proposal.body == body, Proposal.status == "pending"
-        )
-    ).first()
+    pending = same_pending(session, SOURCE_KIND, body)
     if pending is not None:
         return pending
     proposal = Proposal(
