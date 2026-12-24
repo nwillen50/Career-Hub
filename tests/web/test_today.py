@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from a11y import check_page
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.migrate import migrate
@@ -347,3 +348,17 @@ def test_the_exploration_pick_shows_why_and_can_be_reacted_to(session: Session) 
         assert "A different field from your top jobs: health &lt;b&gt;data" in html
         assert f'action="/jobs/{pick.id}/react"' in html and "shortcuts.js" in html
         assert check_page(html) == []
+
+
+def test_a_tracked_jobs_deadline_shows_without_a_score(session: Session) -> None:
+    soon = (local_today() + timedelta(days=1)).isoformat()
+    for n, status in ((1, "interested"), (2, "applied"), (3, None)):
+        job = add_job(session, n, 90, deadline=soon)
+        session.scalars(
+            select(Assessment).where(Assessment.job_id == job.id)
+        ).one().fit_score = None
+        session.commit()
+        if status:
+            track(session, job.id, status)
+    block = web(session).get("/today").text.split("Deadlines this week", 1)[1]
+    assert "Role 1" in block and "Role 2" not in block and "Role 3" not in block

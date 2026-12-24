@@ -57,6 +57,12 @@ def suggest_week(
         try:
             apple = AppleCalendar(open_event_kit_store(), settings.apple_calendars)
             busy += apple.busy(horizon_start, horizon_end)
+            if missing := apple.missing():  # its events are unknown, not absent (CH-288)
+                names = ", ".join(repr(name) for name in missing)
+                problems.append(
+                    f"No Apple calendar is called {names}, so its events are not counted and this "
+                    "plan may double-book you. Check apple_calendars in settings.json."
+                )
         except CalendarUnavailable as error:
             problems.append(str(error))  # fall back to the other sources, and say so
     free = free_windows(busy, windows, plan.min_gap_minutes)

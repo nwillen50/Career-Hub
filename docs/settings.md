@@ -24,7 +24,7 @@ want in a job (places, pay, excluded companies) isn't here either: that is `pref
 | `timezone` | `"America/New_York"` | Your timezone, for every time shown, working hours, and calendars |
 | `calendar_files` | `[]` | Calendar files (`.ics`) whose busy time the weekly plan avoids; only times are read |
 | `use_apple_calendar` | `false` | Also read busy time from the Mac's Calendar app (asks your permission) |
-| `apple_calendars` | `[]` | Which Calendar-app calendars count, by name; empty means all |
+| `apple_calendars` | `[]` | Which Calendar-app calendars count, by name; empty means all. A name that matches none is reported on the Plan tab |
 
 ## Nightly and midday runs
 

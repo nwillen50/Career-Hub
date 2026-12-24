@@ -12,6 +12,7 @@ from careerhub.core.models import Company, Person
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.network import find_company, warm_paths
+from careerhub.modules.network.interactions import log_interaction
 
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
 
@@ -124,3 +125,17 @@ def test_hub_paths_command(
     assert main(["paths", "acme"], store) == 0
     assert "Ada Sample" in capsys.readouterr().out
     assert main(["paths", "nowhere"], store) == 1
+
+
+def test_a_logged_contact_counts_as_the_last_contact(session: Session, acme: Company) -> None:
+    """Nothing filled in "last contact" before CH-288, so logging one changed nothing."""
+    ada, bo = add(session, acme, "Ada Sample"), add(session, acme, "Bo Sample")
+    for person, days in ((bo, 400), (bo, 3), (ada, 500)):
+        log_interaction(session, person.id, "email", occurred_at=NOW - timedelta(days=days))
+    first, second = warm_paths(session, acme.id, now=NOW)
+    assert (first.name, first.strength, first.reasons) == (
+        "Bo Sample",
+        1,
+        ["last contact 3 days ago"],
+    )
+    assert (second.name, second.strength) == ("Ada Sample", 0)

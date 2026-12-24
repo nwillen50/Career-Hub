@@ -20,7 +20,7 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
-from careerhub.core.models import Job, PlanBlock, utcnow
+from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock, utcnow
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -30,6 +30,9 @@ from careerhub.profile.models import PlanSettings
 #: The plan's defaults live in `PlanSettings` (preferences.yaml, `plan:`); these are its values for
 #: callers that pass nothing.
 DEFAULTS = PlanSettings()
+
+#: After any logged contact with someone at a company, no new message there is planned this long.
+MESSAGE_PAUSE = timedelta(days=30)
 
 
 @dataclass(frozen=True)
@@ -166,6 +169,21 @@ def build_tasks(
             .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
         )
     )
+    # Nor are those where the Tracker says "reached out", or a contact was logged lately (CH-288).
+    messaged |= set(
+        session.scalars(
+            select(Job.company_id)
+            .join(Application, Application.job_id == Job.id)
+            .where(Application.status == "reached_out")
+        )
+    )
+    messaged |= set(
+        session.scalars(
+            select(Person.company_id)
+            .join(Interaction, Interaction.person_id == Person.id)
+            .where(Person.company_id.is_not(None), Interaction.occurred_at > now - MESSAGE_PAUSE)
+        )
+    )
     # Nor is an application the user marked done, also under another source's posting of the job.
     # One that only the Tracker finished has `replaced_at` too: there the Tracker decides, so a
     # correction ("Applied" by mistake) brings the job back.
@@ -198,7 +216,9 @@ def build_tasks(
         if not contacts or job.company_id in messaged:
             continue
         # Outreach before applying, so a referral can still help; due a day earlier.
-        early = due - timedelta(days=1) if due else None
+        # The day before by the calendar: 24 hours is not a day when the clocks change.
+        eve = due.astimezone(zone).date() - timedelta(days=1) if due else None
+        early = end_of_day(eve, zone) if eve else None
         title = f"Message {contacts[0].name} about {job.company.name}"
         minutes = plan.outreach_minutes
         task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)

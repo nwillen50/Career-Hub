@@ -24,6 +24,9 @@ the `weekly_time_budget_hours` in `preferences.yaml`, and never more than half t
 It only suggests: nothing is put on a calendar or sent. Tasks that don't fit are listed with the
 reason. See [ADR-0027](../../../../docs/decisions/0027-weekly-plan.md).
 
+A message to someone is left out when the Tracker says you reached out about a job at that company, or
+when any contact with someone there was logged in the last 30 days (CH-288).
+
 ## Apple Calendar (CH-83)
 
 Set `use_apple_calendar: true` in `settings.json` (and optionally `apple_calendars: ["Home"]`; empty

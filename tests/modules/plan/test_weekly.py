@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -16,7 +16,10 @@ from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
+from careerhub.modules.jobs.applications import track
+from careerhub.modules.network.interactions import log_interaction
 from careerhub.modules.plan import Interval, PlanTask, build_tasks, plan_week, suggest_week
+from careerhub.modules.plan.weekly import MESSAGE_PAUSE
 
 NY = ZoneInfo("America/New_York")
 
@@ -174,3 +177,29 @@ def test_jobs_past_their_deadline_leave_room_for_ones_that_can_be_planned(sessio
         "Apply: Role 1 at Firm 1",  # due today
         "Apply: Role 0 at Firm 0",
     ]
+
+
+def outreach(session: Session, now: datetime) -> list[PlanTask]:
+    return [task for task in build_tasks(session, NY, now=now) if task.kind == "outreach"]
+
+
+def test_a_company_you_already_reached_is_not_planned_as_a_message(session: Session) -> None:
+    job = ranked(session)
+    person = Person(full_name="Ada Sample", company_id=job.company_id, how_known="friend")
+    session.add(person)
+    session.commit()
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    assert len(outreach(session, now)) == 1
+    log_interaction(session, person.id, "email", occurred_at=now - timedelta(days=2))
+    assert outreach(session, now) == []
+    assert len(outreach(session, now + MESSAGE_PAUSE)) == 1  # long ago: worth another message
+    track(session, job.id, "reached_out")
+    assert outreach(session, now + MESSAGE_PAUSE) == []
+
+
+def test_a_message_is_due_the_day_before_also_when_the_clocks_change(session: Session) -> None:
+    job = ranked(session, deadline="2026-11-01")  # clocks go back that night
+    session.add(Person(full_name="Ada Sample", company_id=job.company_id, how_known="friend"))
+    session.commit()
+    (task,) = outreach(session, datetime(2026, 10, 28, 13, tzinfo=UTC))
+    assert task.due is not None and task.due.astimezone(NY).date() == date(2026, 10, 31)

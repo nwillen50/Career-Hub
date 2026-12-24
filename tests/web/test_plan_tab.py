@@ -133,3 +133,18 @@ def test_jobs_already_reacted_to_are_not_planned_again(session: Session) -> None
     titles = " ".join(b.title for day in view.days for b in day.blocks)
     assert jobs[2].title in titles
     assert jobs[0].title not in titles and jobs[1].title not in titles
+
+
+def test_a_renamed_apple_calendar_is_a_warning_not_free_time(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Renamed:
+        def calendar_names(self) -> list[str]:
+            return ["Work (Google)"]
+
+        def events(self, *_: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr("careerhub.modules.plan.suggest.open_event_kit_store", Renamed)
+    save_settings(Settings(use_apple_calendar=True, apple_calendars=("Work",)))
+    assert "may double-book you" in web(session).get("/plan").text
