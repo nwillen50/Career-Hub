@@ -19,7 +19,8 @@ uv run hub web
 ```
 
 If you use the menu-bar icon, write `uv sync --group dev --extra menubar` here and after every update:
-without it, uv removes the icon's library again. After an update, also stop and start `hub web`.
+without it, uv removes the icon's library again. After an update, also stop and start `hub web`, run
+`uv run hub schedule install` again, and paste the commands it prints.
 
 Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
 encrypted database, in `~/Library/Application Support/CareerHub`. Leave this running and open a second
@@ -62,15 +63,20 @@ Every option is in the [profile README](../src/careerhub/profile/README.md).
 | LinkedIn's `Connections.csv` (Settings, Data privacy, Get a copy of your data) | `inputs/linkedin/` |
 
 ```bash
-uv run hub people import-linkedin     # who you know at each company
-uv run hub profile ready              # says what is still missing, then switches scoring on
+uv run hub people import-linkedin
+uv run hub profile ready
 ```
+
+The first reads who you know at each company. The second says what is still missing, then switches
+scoring on.
 
 ## 5. Choose where jobs come from
 
 ```bash
-uv run hub targets add "Company Name"    # follow a company; looks for its public job board
+uv run hub targets add "Company Name"
 ```
+
+This follows a company and looks for its public job board.
 
 On the **System status** page, press **Approve** beside each board you want. Nothing is fetched before
 that. You can also paste any job's link under **Browse**, "Add a job by link".
@@ -100,8 +106,10 @@ itself just before the run (once; it asks for your Mac password, and Career Hub 
 for you):
 
 ```bash
-sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00    # to undo: sudo pmset repeat cancel
+sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00
 ```
+
+To undo it: `sudo pmset repeat cancel`.
 
 That is two minutes before the default run time; use yours if you changed `nightly_run_time`. It
 replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a

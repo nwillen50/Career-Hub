@@ -49,3 +49,11 @@ def test_every_command_in_the_guide_exists() -> None:
     assert len(commands) > 8
     for group, word in commands:
         assert re.search(rf"hub {group}\b[^\n]*{word}", USAGE), f"hub {group} {word}"
+
+
+def test_commands_to_paste_have_no_comments() -> None:
+    """The Mac's shell (zsh) reads "# like this" as more words when it is pasted (CH-276)."""
+    root = Path(__file__).parents[1]
+    for page in (root / "README.md", *sorted((root / "docs").glob("*.md"))):
+        for block in re.findall(r"```bash\n(.*?)```", page.read_text(encoding="utf-8"), re.DOTALL):
+            assert not re.search(r"(?:^|\s)#", block), f"{page.name}: {block}"

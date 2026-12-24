@@ -19,10 +19,11 @@ send anything personal to it, and the settings below never route it there.
 
 1. Switch the models on (each asks for the key, hidden, and stores it in the Keychain):
    ```bash
-   uv run hub models add anthropic          # one key switches on Haiku and Sonnet
+   uv run hub models add anthropic
    uv run hub models add gemini --tier free
-   uv run hub models add local              # prints the Ollama steps
+   uv run hub models add local
    ```
+   The Anthropic key switches on both Haiku and Sonnet. The last command prints the Ollama steps.
 2. Copy [`examples/settings.recommended.json`](examples/settings.recommended.json) to
    `~/Library/Application Support/CareerHub/settings.json` (or merge it into yours). It sets the
    routes above and a **$5 monthly budget**.

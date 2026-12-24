@@ -35,7 +35,7 @@ from careerhub.core.logging import configure_logging, log_file_path
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, RunLog, utcnow
 from careerhub.core.paths import DATA_DIR_ENV, database_path
-from careerhub.core.runlock import RunInProgress, run_is_alive
+from careerhub.core.runlock import RunInProgress, run_is_alive, running_step
 from careerhub.core.secrets import (
     DATABASE_KEY_NAME,
     KeychainKeyStore,
@@ -629,7 +629,10 @@ def _nightly(
     runs once.
     """
     _start_logging()
-    if run_is_alive():  # before the battery check: this night is not being skipped
+    working = running_step()
+    # Before the battery check: this night is not being skipped. A refresh is no reason to stop: a
+    # full run waits for it (`only_run`).
+    if working is not None and (light or working != "refresh"):
         print(_IN_PROGRESS)
         return 0
     if if_plugged_in and power() == "battery":
@@ -674,7 +677,7 @@ def _attention(session: Session, options: list[str]) -> int:
 def _tonights_run_started(store: KeyStore) -> bool:
     """Say whether a nightly run (or a skip on battery) started since it was last due."""
     settings = load_settings()
-    local = utcnow().astimezone(ZoneInfo(settings.timezone))
+    local = utcnow().astimezone()  # the Mac's own clock, which is what macOS starts jobs by
     hour, minute = parse_clock(settings.nightly_run_time)
     due = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if due > local:
@@ -702,8 +705,11 @@ def _notify(
         if wait:
             load_settings()  # with a broken file no run can start, so there is none to wait for
             wait_for_run(lambda: _tonights_run_started(store), run_is_alive, sleep)
+        elif run_is_alive():  # also what a job installed before `--wait` existed does
+            print("A run is in progress; the notification waits for it.", flush=True)
+            wait_for_run(lambda: True, run_is_alive, sleep)
         if run_is_alive():
-            print("A run is in progress, so there is nothing to show yet.")
+            print("The run is taking very long, so there is nothing to show yet.")
             return 0
         engine = open_database(store)
         migrate(engine)
@@ -771,7 +777,11 @@ def _serve(port: int, app_for: Callable[[str], Any]) -> int:
 
 def _web(options: list[str]) -> int:
     """`hub web [--port N]`: serve the web app on 127.0.0.1 only and print the link to open it."""
-    port = _port_from(options, load_settings().web_port)
+    try:
+        usual = load_settings().web_port
+    except SettingsError:  # serve anyway: the page then says what is wrong with the file (CH-274)
+        usual = Settings().web_port
+    port = _port_from(options, usual)
     if port is None:
         return 2
     if not _port_is_free(port):

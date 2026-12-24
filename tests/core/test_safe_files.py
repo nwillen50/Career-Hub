@@ -157,3 +157,14 @@ def test_only_the_changed_fields_are_saved(tmp_path: Path) -> None:
         Target(name="A", enabled=False, board_kind="lever", board="a"),
         Target(name="New", enabled=True),
     ]
+
+
+def test_two_entries_with_one_name_both_stay(tmp_path: Path) -> None:
+    path = tmp_path / "targets.yaml"
+    both = [
+        Target(name="Acme", board_kind="greenhouse", board="acme", enabled=True),
+        Target(name="Acme", board_kind="lever", board="acme-labs", enabled=True),
+    ]
+    save_targets(both, path)
+    save_changes(copy_targets(both), both, path)
+    assert load_targets(path) == both

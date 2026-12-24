@@ -61,14 +61,16 @@ def _latest(session: Session, step: str) -> RunLog | None:
     ).first()
 
 
-def _closes(skip: RunLog, settings: Settings, zone: ZoneInfo) -> datetime:
+def _closes(skip: RunLog, settings: Settings) -> datetime:
     """Return when it is too late to catch `skip` up: the first cutoff after the run was due.
 
     A skip at 23:00 can still be caught up at 00:30. One recorded late, because the Mac was opened
     on battery at 9:00 and macOS then started the 2:00 job, is past its cutoff already (CH-275).
+    Both times are on the Mac's own clock, which is what macOS starts jobs by; on a trip it can
+    differ from the `timezone` setting.
     """
     hour, minute = parse_clock(settings.nightly_run_time)
-    skipped = skip.started_at.astimezone(zone)
+    skipped = skip.started_at.astimezone()
     due = skipped.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if due > skipped:
         due -= timedelta(days=1)
@@ -79,15 +81,13 @@ def _closes(skip: RunLog, settings: Settings, zone: ZoneInfo) -> datetime:
 
 def decide(session: Session, now: datetime, power: str, settings: Settings) -> CatchUpDecision:
     """Say whether to run the nightly now to catch up a battery skip."""
-    zone = ZoneInfo(settings.timezone)
-    local = now.astimezone(zone)
     skip = _latest(session, SKIP_STEP)
     if skip is None:
         return CatchUpDecision(False, "tonight's run was not skipped for battery")
-    closes = _closes(skip, settings, zone)
-    if local >= closes:
+    closes = _closes(skip, settings)
+    if now >= closes:
         past = f"it is past the cutoff ({settings.catchup_until})"
-        return CatchUpDecision(False, past if local.date() == closes.date() else
+        return CatchUpDecision(False, past if now.astimezone().date() == closes.date() else
                                "tonight's run was not skipped for battery")  # fmt: skip
     # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded
     # (`close_interrupted_runs` would otherwise mark it failed).
@@ -116,7 +116,7 @@ def catchup_note(
     skip = _latest(session, SKIP_STEP)
     if skip is None:
         return None
-    closes = _closes(skip, settings or load_settings(), zone)
+    closes = _closes(skip, settings or load_settings())
     now = now or utcnow()
     if now > closes + timedelta(days=1):
         return None

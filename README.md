@@ -129,12 +129,15 @@ New packages are added when their ticket starts, not before.
 Requires macOS (or Linux for development), Python 3.12+, and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv sync --group dev          # install dependencies
-uv run pre-commit install    # turn on the secret scanner and formatters for every commit
-uv run pytest                # run tests
-uv run ruff check .          # lint
-uv run mypy                  # type-check
+uv sync --group dev
+uv run pre-commit install
+uv run pytest
+uv run ruff check .
+uv run mypy
 ```
+
+In order: install dependencies, turn on the secret scanner and formatters for every commit, run the
+tests, lint, and type-check.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how work flows from ticket to merge. `main` only changes
 through pull requests whose checks pass.

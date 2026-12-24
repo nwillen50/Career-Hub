@@ -10,7 +10,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 ## 0. Setup
 
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
-  menu-bar library again). Stop any `hub web` that was running before the update.
+  menu-bar library again). Stop any `hub web` that was running before the update. If the schedule was
+  installed before, run `uv run hub schedule install` again and paste the commands it prints.
 - [ ] CH-264: the first command after an update upgrades your database. Run `uv run hub backup list`, then
   `uv run hub web`. Success: a recent backup is listed, and Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.
@@ -125,7 +126,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 ## Catch-up of a skipped night (CH-181)
 
 - [ ] Run `uv run hub schedule install`, then the printed `launchctl bootstrap` commands for the
-  nightly and the catch-up jobs. Unplug the Mac and run `uv run hub nightly --if-plugged-in`.
+  nightly and the catch-up jobs. Do this check before 08:00, or first set `catchup_until` in
+  `settings.json` to a time later today (and take it out again afterwards). Unplug the Mac and run `uv run hub nightly --if-plugged-in`.
   Success: it prints "Skipped: the Mac is on battery power", and System status shows
   "Skipped on battery at ...; no catch-up has run yet."
 - [ ] Plug the Mac in before the cutoff (`catchup_until`, default 08:00) and wait up to 30 minutes
