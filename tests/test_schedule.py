@@ -103,3 +103,21 @@ def test_schedule_install_writes_the_morning_notification_unless_turned_off(
     assert "Removed the com.careerhub.notify job" in out
     assert "launchctl bootout" in out.split("Removed the com.careerhub.notify")[1]
     assert (path.parent / "com.careerhub.nightly.plist").exists()
+
+
+def test_installing_again_says_how_to_reload_the_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """macOS keeps a loaded job's old time until it is unloaded (CH-275)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    assert main(["schedule", "install"], InMemoryKeyStore()) == 0
+    first = capsys.readouterr().out
+    assert "not running yet" in first and "Updated" not in first
+    (tmp_path / "data" / "settings.json").write_text(
+        '{"nightly_run_time": "01:00"}', encoding="utf-8"
+    )
+    assert main(["schedule", "install"], InMemoryKeyStore()) == 0
+    again = capsys.readouterr().out
+    assert "not running yet" not in again
+    assert 0 < again.index("launchctl bootout") < again.index("launchctl bootstrap")

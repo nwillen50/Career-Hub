@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import plistlib
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -160,6 +161,6 @@ def launchctl_commands(path: Path, label: str = LABEL) -> tuple[str, str]:
     """Return the commands to start and to stop the job, for the user to run."""
     domain = f"gui/{os.getuid()}"
     return (
-        f"launchctl bootstrap {domain} {path}",
+        f"launchctl bootstrap {domain} {shlex.quote(str(path))}",
         f"launchctl bootout {domain}/{label}",
     )

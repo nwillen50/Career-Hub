@@ -163,7 +163,7 @@ def gather_status(
         missing=list(readiness.missing),
         proposed_sources=sum(1 for s in sources if s.status == "proposed"),
         merge_suggestions=len(pending_merges(session)),
-        catchup_note=catchup_note(session, zone),
+        catchup_note=catchup_note(session, zone, settings, now),
         last_run=f"{last.step.capitalize()} run, {local_stamp(last.started_at, zone)}"
         if last
         else None,

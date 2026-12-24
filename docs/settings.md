@@ -30,7 +30,8 @@ want in a job (places, pay, excluded companies) isn't here either: that is `pref
 
 Run `hub schedule install` again after changing `nightly_run_time`, `nightly_require_power`,
 `midday_refresh_on`, `midday_refresh_time`, `morning_notification_on`,
-`morning_notification_time`, or `menubar_on`. It also removes the file of a job you switched off.
+`morning_notification_time`, or `menubar_on`, then paste the commands it prints: macOS keeps the old
+times until a job is reloaded. It also removes the file of a job you switched off.
 
 | Setting | Default | What it does |
 | --- | --- | --- |

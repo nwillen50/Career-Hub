@@ -204,3 +204,68 @@ def test_review_findings_a_missing_library_does_not_make_launchd_respawn_it_fore
 ) -> None:
     data = plistlib.loads(render_plist("00:00", python="/p", logs=tmp_path, command="menubar"))
     assert data["KeepAlive"] == {"Crashed": True}  # exiting 1 with a message is not a crash
+
+
+def test_an_update_restarts_the_helpers_server_and_quitting_stops_it() -> None:
+    """Old code with new templates showed errors, and a server left behind had no link (CH-275)."""
+    versions, stopped, spawned = iter([1, 1, 2, 2]), [], []
+
+    class Server(FakeProcess):
+        def terminate(self) -> None:
+            stopped.append(self)
+
+        def wait(self, timeout: float) -> int:
+            return 0
+
+    def spawn(*a: Any, **k: Any) -> Server:
+        spawned.append(Server(f"Career Hub is at {LINK}\n"))
+        return spawned[-1]
+
+    launcher = WebLauncher(
+        8765,
+        spawn,  # type: ignore[arg-type]
+        lambda url: True,
+        lambda port: len(spawned) > len(stopped),
+        lambda: next(versions),
+    )
+    for _ in range(3):  # start; the same version; a new version
+        assert launcher.open_today() == "Opened Today."
+        if len(spawned) == 1:
+            assert not stopped
+    assert len(spawned) == 2 and stopped == spawned[:1]
+    launcher.stop()
+    launcher.stop()
+    assert stopped == spawned
+
+
+def test_the_icon_uses_the_port_setting_and_says_its_state_in_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path))
+    (tmp_path / "settings.json").write_text('{"web_port": 9123}', encoding="utf-8")
+    assert menubar.web_port() == 9123
+    (tmp_path / "settings.json").write_text("{", encoding="utf-8")
+    assert menubar.web_port() == 8765
+    shown: list[str] = []
+    button = SimpleNamespace(setToolTip_=shown.append)
+    app = SimpleNamespace(
+        _nsapp=SimpleNamespace(nsstatusitem=SimpleNamespace(button=lambda: button))
+    )
+    menubar.set_tooltip(app, "2 follow-ups due")
+    menubar.set_tooltip(SimpleNamespace(), "too early: the icon isn't showing yet")
+    assert shown == ["2 follow-ups due"]
+
+
+def test_the_code_version_changes_with_the_files() -> None:
+    import os
+
+    page = Path(menubar.__file__).parent / "web" / "templates" / "page.html"
+    before, stat = menubar.code_version(), page.stat()
+    assert menubar.code_version() == before
+    try:
+        os.utime(page, ns=(stat.st_atime_ns, before[1] + 10**9))
+        assert menubar.code_version() != before
+    finally:
+        os.utime(page, ns=(stat.st_atime_ns, stat.st_mtime_ns))

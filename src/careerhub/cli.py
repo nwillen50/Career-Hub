@@ -542,8 +542,16 @@ def _schedule_install() -> int:
         jobs.append(("catchup", "00:00", CATCHUP_LABEL))  # looks every 30 minutes; a time is unused
     for command, run_time, label in jobs:
         require_power = command == "nightly" and settings.nightly_require_power
+        replaced = (agents_dir() / f"{label}.plist").exists()
         path = install_plist(run_time, command=command, require_power=require_power)
         start, stop = launchctl_commands(path, label)
+        if replaced:  # macOS keeps a loaded job as it was, whatever the file says now (CH-275)
+            print(
+                f"Updated {path}. macOS uses the new version once you reload it:\n"
+                f"  {stop}\n  {start}\n"
+                "(If the first line says there is no such process, the job wasn't loaded: go on.)"
+            )
+            continue
         print(
             f"Wrote {path}. It is not running yet. To start it:\n  {start}\n"
             f"To stop it later:\n  {stop}"
