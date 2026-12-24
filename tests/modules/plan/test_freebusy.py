@@ -165,3 +165,33 @@ def test_a_file_on_disk_works_and_free_time_follows(tmp_path: Path) -> None:
     assert gaps[0] == Interval(at(21, 13), at(21, 14))  # before the 10am-ET meeting
     assert gaps[1].start == at(21, 15)
     assert timedelta(0) < sum((g.end - g.start for g in gaps), timedelta()) < timedelta(hours=8)
+
+
+def one_event(*lines: str) -> str:
+    body = "\r\n".join(lines)
+    return (
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:1\r\n"
+        f"DTSTAMP:20260101T000000Z\r\n{body}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    )
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "America/Los_Angeles", "Asia/Tokyo", "UTC"])
+@pytest.mark.parametrize("hour", [0, 7, 13, 17, 20, 23])
+def test_todays_all_day_and_zoneless_events_count_at_any_hour(zone: str, hour: int) -> None:
+    """After 8 p.m. Eastern it is tomorrow in UTC, and today's events were dropped (CH-268)."""
+    local = ZoneInfo(zone)
+    now = datetime(2026, 10, 20, hour, 5, tzinfo=local).astimezone(UTC)  # the plan asks in UTC
+    midnight = datetime(2026, 10, 21, tzinfo=local).astimezone(UTC)
+    whole_day = IcsCalendar(one_event("DTSTART;VALUE=DATE:20261020"), local)
+    assert whole_day.busy(now, now + timedelta(days=7)) == [Interval(now, midnight)]
+    late = IcsCalendar(one_event("DTSTART:20261020T230000", "DTEND:20261021T000000"), local)
+    start = max(now, midnight - timedelta(hours=1))
+    assert late.busy(now, now + timedelta(days=7)) == [Interval(start, midnight)]
+
+
+@pytest.mark.parametrize("rule", ["FREQ=WEEKLY;INTERVAL=0", "FREQ=SECONDLY", "FREQ=MINUTELY"])
+def test_a_repeat_rule_that_never_ends_counts_once(rule: str) -> None:
+    calendar = IcsCalendar(
+        one_event("DTSTART:20261020T140000Z", "DTEND:20261020T150000Z", f"RRULE:{rule}"), NY
+    )
+    assert calendar.busy(at(20, 0), at(27, 0)) == [Interval(at(20, 14), at(20, 15))]

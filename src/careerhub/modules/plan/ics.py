@@ -13,13 +13,18 @@ descriptions, places, and attendees are never touched, and not kept. Rules:
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
+from typing import Any
 
 import icalendar
 import recurring_ical_events
 
 from careerhub.modules.plan.freebusy import Interval, merge
+
+#: No time zone is further than this from UTC, so asking for this much more on each side finds every
+#: all-day or zone-less event of the user's own days.
+_ANY_ZONE = timedelta(days=1)
 
 
 class IcsError(Exception):
@@ -43,6 +48,9 @@ class IcsCalendar:
             for part in self._calendar.subcomponents
             if part.name != "VEVENT" or _has_usable_start(part)
         ]
+        for part in self._calendar.walk("VEVENT"):
+            if "RRULE" in part and not _repeats_sensibly(part):
+                del part["RRULE"]  # counted once: expanding it could take forever
 
     @classmethod
     def from_file(cls, path: Path, zone: tzinfo) -> IcsCalendar:
@@ -55,7 +63,11 @@ class IcsCalendar:
     def busy(self, start: datetime, end: datetime) -> list[Interval]:
         """Return merged busy intervals overlapping [start, end), clipped to it."""
         try:
-            events = recurring_ical_events.of(self._calendar).between(start, end)
+            # The library compares all-day and zone-less events with `start` as if they were UTC, so
+            # it would drop today's in the evening (CH-268). Extra ones are clipped below.
+            events = recurring_ical_events.of(self._calendar).between(
+                start - _ANY_ZONE, end + _ANY_ZONE
+            )
         except (KeyError, ValueError, TypeError, AttributeError):
             raise IcsError("The calendar file has events that can't be read.") from None
         found: list[Interval] = []
@@ -93,3 +105,24 @@ def _has_usable_start(event: icalendar.Event) -> bool:
         return "DTSTART" in event and event.start is not None
     except (KeyError, ValueError, TypeError, AttributeError):
         return False
+
+
+def _repeats_sensibly(event: icalendar.cal.Component) -> bool:
+    """Say whether an event's repeat rule can be expanded quickly.
+
+    A rule that repeats every 0 weeks never ends, and one that repeats every second or minute has
+    millions of dates. No calendar app writes these.
+    """
+    rules = event["RRULE"]
+    for rule in rules if isinstance(rules, list) else [rules]:
+        if any(int(step) < 1 for step in _values(rule, "INTERVAL")):
+            return False
+        if any(str(f).upper() in ("SECONDLY", "MINUTELY") for f in _values(rule, "FREQ")):
+            return False
+    return True
+
+
+def _values(rule: icalendar.vRecur, name: str) -> list[Any]:
+    """Return a repeat rule's values for `name` as a list (the parser keeps lists)."""
+    found = rule.get(name, [])
+    return list(found) if isinstance(found, list | tuple) else [found]
