@@ -56,6 +56,7 @@ def people(session: Session) -> list[tuple[str, str, bool]]:
         "linkedin.com/in/ada-sample/",
         "http://uk.linkedin.com/in/Ada-Sample?trk=x",
         "www.linkedin.com/in/ada-sample#top",
+        "https://www.linkedin.com/in/ada-sample/details/experience",
     ],
 )
 def test_spellings_of_one_profile_link_are_the_same(link: str) -> None:
@@ -65,6 +66,7 @@ def test_spellings_of_one_profile_link_are_the_same(link: str) -> None:
 def test_only_two_linkedin_profiles_can_differ() -> None:
     assert different_profiles(ADA, "linkedin.com/in/other")
     assert not different_profiles(ADA, "https://ada.example")
+    assert not different_profiles(ADA, "https://www.linkedin.com/in/ACoAAB12345")
     assert not different_profiles(ADA, None) and not different_profiles("", "")
     assert profile_key(None) == "" and profile_key("https://x.example/a/") == "x.example/a"
     assert profile_key("linkedin.com/in/jos%C3%A9") == profile_key("linkedin.com/in/jose\u0301")
@@ -117,3 +119,30 @@ def test_large_imports_stay_quick(session: Session, tmp_path: Path) -> None:
     assert linkedin(session, tmp_path, *rows).created == 1500
     assert linkedin(session, tmp_path, *rows).unchanged == 1500
     assert time.perf_counter() - started < 20
+
+
+@pytest.mark.parametrize(
+    "site", ["https://alumni.example.edu/profile", "https://www.linkedin.com/profile/view"]
+)
+def test_links_that_name_the_person_after_the_question_mark_differ(
+    session: Session, tmp_path: Path, site: str
+) -> None:
+    rows = (f"John Smith,Acme,{site}?id=1", f"John Smith,Globex,{site}?id=2")
+    assert alumni(session, tmp_path, *rows) == (2, 0, 0)
+
+
+def test_a_namesake_in_another_list_of_the_same_school_is_saved(
+    session: Session, tmp_path: Path
+) -> None:
+    """One file per class year is common; the second John Smith must not vanish."""
+    assert alumni(session, tmp_path, "John Smith,Acme,") == (1, 0, 0)
+    assert alumni(session, tmp_path, "John Smith,Globex,") == (1, 0, 0)
+
+
+def test_two_moves_are_both_remembered_once(session: Session, tmp_path: Path) -> None:
+    for company in ("Acme", "Globex", "Acme", "Initech", ""):
+        linkedin(session, tmp_path, f"Ada,Sample,{ADA},,{company},Eng,")
+    person = session.scalars(select(Person)).one()
+    assert person.notes == "Formerly at Acme\nFormerly at Globex\nFormerly at Initech"
+    for company in ("Acme", "Initech"):
+        assert alumni(session, tmp_path, f"Ada Sample,{company},")[0] == 0

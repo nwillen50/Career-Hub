@@ -17,10 +17,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Person
+from careerhub.core.names import company_key
 
 _LINKEDIN = re.compile(
     r"(?:[a-z]{1,3}\.)?linkedin\.com(?=/)"
 )  # also uk.linkedin.com, m.linkedin.com
+
+_FORMERLY = "Formerly at "
 
 
 def name_key(name: str) -> str:
@@ -31,18 +34,41 @@ def name_key(name: str) -> str:
 def profile_key(url: str | None) -> str:
     """Return the part of a profile link that says whose it is, or "" without a link.
 
-    "https://www.LinkedIn.com/in/ada/?trk=x" and "linkedin.com/in/ada" give the same key.
+    "https://www.LinkedIn.com/in/ada/?trk=x", "linkedin.com/in/ada/en" and "linkedin.com/in/ada"
+    give the same key. Other sites may name the person after "?" ("/profile?id=1"), so there it stays.
     """
     text = unicodedata.normalize("NFC", unquote((url or "").strip())).lower()
     text = re.sub(r"^https?://", "", text).removeprefix("www.")
-    text = re.split(r"[?#]", text, maxsplit=1)[0].rstrip("/")
-    return _LINKEDIN.sub("linkedin.com", text)
+    text = _LINKEDIN.sub("linkedin.com", text)
+    if match := re.match(r"linkedin\.com/in/[^/?#]+", text):
+        return match[0]
+    return text.rstrip("/")
 
 
 def different_profiles(a: str | None, b: str | None) -> bool:
-    """Say whether two links are the LinkedIn profiles of two different people."""
+    """Say whether two links are the LinkedIn profiles of two different people.
+
+    LinkedIn also has a coded link for everyone ("/in/ACoAAB..."), which says nothing next to a
+    chosen one.
+    """
     keys = {profile_key(a), profile_key(b)}
-    return len(keys) == 2 and all(key.startswith("linkedin.com/in/") for key in keys)
+    start = "linkedin.com/in/"
+    return len(keys) == 2 and all(
+        key.startswith(start) and not key.startswith(start + "acoa") for key in keys
+    )
+
+
+def employer_before(person: Person) -> set[str]:
+    """Return the company keys of the employers `person` was saved at before (see `note_move`)."""
+    lines = (person.notes or "").splitlines()
+    return {company_key(n.removeprefix(_FORMERLY)) for n in lines if n.startswith(_FORMERLY)}
+
+
+def note_move(person: Person) -> None:
+    """Remember the employer `person` is leaving, so an older list still finds them there."""
+    if person.company is not None and person.company.name_key not in employer_before(person):
+        line = f"{_FORMERLY}{person.company.name}"
+        person.notes = f"{person.notes}\n{line}" if person.notes else line
 
 
 class PeopleIndex:

@@ -27,7 +27,7 @@ from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
 from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
-from careerhub.core.people import PeopleIndex, different_profiles
+from careerhub.core.people import PeopleIndex, different_profiles, note_move
 from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
 
@@ -95,6 +95,8 @@ def import_connections(
             session.add(person)
             created += 1
         elif any(getattr(person, field) != value for field, value in wanted.items()):
+            if person.company is not company:
+                note_move(person)
             for field, value in wanted.items():
                 setattr(person, field, value)
             updated += 1

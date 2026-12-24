@@ -16,7 +16,6 @@ happen, without saving anything and without showing anyone's details.
 from __future__ import annotations
 
 import re
-from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,8 +24,7 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
-from careerhub.core.names import company_key
-from careerhub.core.people import PeopleIndex, different_profiles, name_key
+from careerhub.core.people import PeopleIndex, different_profiles, employer_before, name_key
 from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
 from careerhub.modules.network.schools import school_key
 from careerhub.profile.files import ProfileFileError
@@ -90,12 +88,6 @@ def import_alumni(
     created = tagged = unchanged = skipped = 0
     lacked: set[str] = set()
     people = PeopleIndex(session)
-    companies: dict[str, set[str]] = defaultdict(set)  # name -> every company the file gives for it
-    for row in table.rows:
-        companies[name_key(table.person_name(row))].add(
-            company_key(table.get(row, "company"), aliases)
-        )
-    known = {key: people.named(key) for key in companies}  # before this import adds anyone
     for row in table.rows:
         name = table.person_name(row)
         company_name = table.get(row, "company")
@@ -112,10 +104,8 @@ def import_alumni(
             continue
         company = _company(session, company_name, aliases)
         email, url = _valid_email(table.get(row, "email")), _valid_url(table.get(row, "url"))
-        tag, key = tag_for(row_group), name_key(name)
-        person = _find(people, name, company, email, url) or _moved(
-            known[key], tag, url, companies[key], aliases
-        )
+        tag = tag_for(row_group)
+        person = _find(people, name, company, email, url)
         school = table.get(row, "school")
         if person is None:
             extras = "; ".join(
@@ -225,35 +215,19 @@ def _find(people: PeopleIndex, name: str, company: Company, email: str, url: str
 
     A shared email or link also needs the names to be compatible ("Ada Sample" and "Augusta Ada
     Sample"), because an office address, a copied cell, or a relative's shared address must not
-    merge different people. Someone with another LinkedIn profile is another person.
+    merge different people. A namesake with another LinkedIn profile is another person.
     """
-    linked = people.with_link(url) if url else []
-    for found in [*linked, *(people.with_email(email) if email else [])]:
-        if _same_person(found.full_name, name) and not different_profiles(url, found.profile_url):
+    for found in [*people.with_link(url), *people.with_email(email)]:
+        if _same_person(found.full_name, name):
             return found
-    for found in people.named(name):
-        if found.company_id == company.id and not different_profiles(url, found.profile_url):
+    namesakes = [p for p in people.named(name) if not different_profiles(url, p.profile_url)]
+    for found in namesakes:
+        if found.company_id == company.id:
+            return found
+    for found in namesakes:  # the list is older than their last move
+        if company.name_key in employer_before(found):
             return found
     return None
-
-
-def _moved(
-    known: list[Person], tag: str, url: str, elsewhere: set[str], aliases: Mapping[str, str] | None
-) -> Person | None:
-    """Find who a row is about when they have changed jobs since the last import of this list.
-
-    `known` are the people with the row's name who were saved before this import; `elsewhere` are
-    the companies other rows give for that name. It is the same person only if exactly one of them
-    already has this list's tag and no other row accounts for them; otherwise it is someone new.
-    """
-    found = [
-        person
-        for person in known
-        if tag in _notes(person.how_known)
-        and not different_profiles(url, person.profile_url)
-        and (person.company is None or company_key(person.company.name, aliases) not in elsewhere)
-    ]
-    return found[0] if len(found) == 1 else None
 
 
 def _notes(how_known: str | None) -> list[str]:
