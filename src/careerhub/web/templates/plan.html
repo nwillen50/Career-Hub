@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <p class="muted">{{ "Nothing" if plan.progress else "Suggestions only: nothing" }} is written to any calendar, and nothing is sent.</p>
+{% if over %}
+<section class="card error" role="alert"><p>Not saved: that plan was replaced or its week is over. If you finished an application, set its status on the <a href="/tracker">Tracker</a>.</p></section>
+{% endif %}
 {% for problem in plan.problems %}
 <section class="card error" role="alert"><p>{{ problem }}</p></section>
 {% endfor %}

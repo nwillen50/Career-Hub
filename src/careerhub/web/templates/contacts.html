@@ -14,11 +14,14 @@
   <thead><tr><th scope="col">Name</th><th scope="col">Company</th><th scope="col">How you know them</th><th scope="col">Email</th><th scope="col">Phone</th><th scope="col">Last contact</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
   <tbody>
   {% for c in contacts %}
+  {% set was = saved[c.id] %}
   <tr>
     <td>{{ c.name }}{% if c.title %}<br><span class="muted">{{ c.title }}</span>{% endif %}</td>
     <td>{{ c.company or "—" }}</td>
     <td>
-      <form id="how-{{ c.id }}" method="post" action="/people/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">{% if text %}<input type="hidden" name="q" value="{{ text }}">{% endif %}</form>
+      <form id="how-{{ c.id }}" method="post" action="/people/{{ c.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">{% if text %}<input type="hidden" name="q" value="{{ text }}">{% endif %}
+        {# what this page showed, so that only edited fields are saved #}
+        <input type="hidden" name="was_how_known" value="{{ was.own_words }}"><input type="hidden" name="was_email" value="{{ was.email }}"><input type="hidden" name="was_phone" value="{{ was.phone }}"></form>
       <input type="text" name="how_known" value="{{ c.own_words }}" maxlength="400" form="how-{{ c.id }}" aria-label="How you know {{ c.name }}">
       {% if c.imported_tags %}<br><span class="muted">{{ c.imported_tags }}</span>{% endif %}
     </td>

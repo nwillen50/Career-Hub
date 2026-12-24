@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from threading import Lock
 from urllib.parse import parse_qs
 
 import httpx
@@ -32,6 +33,8 @@ from careerhub.profile.files import ProfileFileError, load_preferences
 MAX_TEXT = 40_000
 MAX_FIELD = 300
 MAX_LINK = 1000
+#: Held while a job is added: the second of two clicks must find the job, not add it again.
+_ADDING = Lock()
 
 
 @dataclass(frozen=True)
@@ -99,7 +102,7 @@ def add_job_routes(
         form = AddJobForm.read(await request.body())
 
         def work() -> tuple[int, bool]:
-            with open_session() as session, client() as http:
+            with _ADDING, open_session() as session, client() as http:
                 return add_from_form(session, form, http)
 
         try:  # in a thread: a slow job board must not freeze the app's other pages

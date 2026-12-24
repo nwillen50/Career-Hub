@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import datetime
 from importlib import resources
@@ -32,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import FastAPI, Path, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -543,7 +545,7 @@ def create_app(
         return RedirectResponse("/browse/label", status_code=303)
 
     @app.get("/plan", response_class=HTMLResponse)
-    def plan_tab(request: Request) -> Response:
+    def plan_tab(request: Request, over: bool = False) -> Response:
         if open_session is None:
             return tab("/plan")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -561,6 +563,7 @@ def create_app(
                 "title": "Plan",
                 "heading": "Plan",
                 "plan": view,
+                "over": over,
             },
         )
 
@@ -841,6 +844,7 @@ def create_app(
             application = session.get(Application, application_id)
             if application is None:
                 return reaction_page(request, "note.html", message="That application is gone.")
+            drop_unchanged(form, ("status", "follow_up", "next_step"))
             try:
                 # check every input first, so a bad date cannot leave the status half changed
                 due = follow_up_from_text(form["follow_up"][0]) if "follow_up" in form else None
@@ -862,13 +866,14 @@ def create_app(
             row = next((r for r in rows if r.application_id == application_id), None)
         if request.headers.get("hx-request") != "true" or row is None:
             return RedirectResponse("/tracker", status_code=303)
+        saved = row
         if error:  # keep what was typed; only the reason it was refused is new
             typed: dict[str, Any] = {
                 key: form[key][0] for key in ("status", "follow_up", "next_step") if key in form
             }
             row = replace(row, **typed)
         return templates.TemplateResponse(
-            request, "tracker_row.html", tracker_context(request, row=row, error=error)
+            request, "tracker_row.html", tracker_context(request, row=row, saved=saved, error=error)
         )
 
     def people_page(
@@ -894,11 +899,12 @@ def create_app(
         person_id: int | None = None, typed: dict[str, Any] | None = None,
     ) -> Response:  # fmt: skip
         contacts = gather_contacts(session, text)
+        saved = {c.id: c for c in contacts}
         if typed:  # a refused edit: show what was typed, not what is saved
             contacts = [replace(c, **typed) if c.id == person_id else c for c in contacts]
         return people_page(
             request, "/contacts", "contacts.html", session,
-            contacts=contacts, total=count_contacts(session, text), text=text,
+            contacts=contacts, saved=saved, total=count_contacts(session, text), text=text,
             note=note,
         )  # fmt: skip
 
@@ -926,6 +932,7 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         text = form.get("q", [""])[0][:100]
+        drop_unchanged(form, ("how_known", "email", "phone"))
         fields = {"how_known": "own_words", "email": "email", "phone": "phone"}
         typed: dict[str, Any] = {fields[key]: form[key][0] for key in fields if key in form}
         with open_session() as session:
@@ -939,7 +946,8 @@ def create_app(
                         form["phone"][0] if "phone" in form else None,
                         commit=False,
                     )  # fmt: skip
-                set_own_words(session, person_id, form.get("how_known", [""])[0], commit=False)
+                if "how_known" in form:
+                    set_own_words(session, person_id, form["how_known"][0], commit=False)
                 session.commit()
             except UnknownPerson:
                 return contacts_page(request, session, text, "That person is gone.")
@@ -1047,6 +1055,15 @@ def create_app(
         question = form.get("question", [""])[0]
         raw_job = form.get("job", [""])[0]
         job_id = int(raw_job) if raw_job.isdigit() and int(raw_job) < 2**63 else None
+        # In a thread: a model can take a minute, and the other pages must keep answering (CH-287).
+        return await run_in_threadpool(answer_question, request, open_session, question, job_id)
+
+    def answer_question(
+        request: Request,
+        open_session: Callable[[], AbstractContextManager[Session]],
+        question: str,
+        job_id: int | None,
+    ) -> Response:
         with open_session() as session:
             if open_router is None:
                 return conversation_page(
@@ -1212,6 +1229,19 @@ def create_app(
         )
 
     return app
+
+
+def drop_unchanged(form: dict[str, list[str]], names: Iterable[str]) -> None:
+    """Remove from `form` the fields the user didn't edit.
+
+    A table row posts every field it shows, and its page may have been open for hours. Each field
+    comes with a hidden "was_" copy of what the page showed: when they are equal the user left it
+    alone, so what is saved now, perhaps from another tab, must stay (CH-287).
+    """
+    for name in names:
+        shown = form.pop(f"was_{name}", None)
+        if shown is not None and form.get(name) == shown:
+            del form[name]
 
 
 def _when(moment: datetime | None) -> str | None:

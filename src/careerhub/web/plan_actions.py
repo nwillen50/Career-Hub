@@ -60,5 +60,6 @@ def add_plan_routes(
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
         with open_session() as session:
-            set_done(session, block_id, answer == "done", utcnow())
-        return back()
+            saved = set_done(session, block_id, answer == "done", utcnow())
+        # from a page left open: that plan is over, and the press must not be lost without a word
+        return back() if saved else RedirectResponse("/plan?over=1", status_code=303)

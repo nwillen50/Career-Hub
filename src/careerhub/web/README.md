@@ -70,3 +70,13 @@ When a card's or the Tracker's button is refused (the session ended) or the serv
 Contacts has a copy button beside each email and phone (CH-204): bundled `static/copy.js`, shown per value on hover or keyboard focus, hidden without JavaScript.
 
 The Get started page (CH-203, `/get-started`, reachable from the Profile tab) lists setup steps 1 to 7 with a live done / not done check and the command or file that fixes each. The link `hub web` prints lands there until steps 1 to 7 are done; Today is never blocked, and the page changes nothing. Data: `setup_view.py`, built on the System status data.
+
+## Pages left open, double clicks, slow answers (CH-287)
+
+- A table row posts every field it shows. Each comes with a hidden `was_` copy, and `drop_unchanged`
+  removes the ones the user didn't edit, so an old tab never undoes a newer change. Give any new
+  editable row the same hidden fields.
+- An action pressed twice must do its work once: adding a job holds a lock, keeping a plan holds a
+  lock, and the same contact logged within 10 seconds is one contact.
+- Work that waits for a model or a website runs in a thread (a plain `def` route, or
+  `run_in_threadpool`), so the other pages keep answering.
