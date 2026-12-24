@@ -7,7 +7,7 @@ week around the time you actually have.
 It runs on your Mac. Your data stays on your machine, encrypted. It drafts and advises, but it never
 sends, submits, or applies on your behalf.
 
-> **Status (Dec 22, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
+> **Status (Dec 24, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
 > shortlist) and the local web app. The first run on real data (Oct 24) reached a free model's request
 > limit; the fixes are in review. Still to do: the checks on a real Mac in
 > [`docs/mac-session.md`](docs/mac-session.md) and five real nights in a row (Milestone B). The live

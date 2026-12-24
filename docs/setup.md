@@ -18,6 +18,9 @@ uv sync --group dev
 uv run hub web
 ```
 
+If you use the menu-bar icon, write `uv sync --group dev --extra menubar` here and after every update:
+without it, uv removes the icon's library again. After an update, also stop and start `hub web`.
+
 Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
 encrypted database, in `~/Library/Application Support/CareerHub`. Leave this running and open a second
 terminal window for the next steps.
@@ -100,7 +103,8 @@ for you):
 sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00    # to undo: sudo pmset repeat cancel
 ```
 
-This replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
+That is two minutes before the default run time; use yours if you changed `nightly_run_time`. It
+replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
 missed run starts when you next open the Mac. While a run works, Career Hub keeps the Mac from going
 to sleep on its own. [`settings.md`](settings.md) lists the times and every other
 setting.

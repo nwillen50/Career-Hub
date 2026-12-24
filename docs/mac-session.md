@@ -9,7 +9,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 0. Setup
 
-- [ ] `git pull` on `main`, then `uv sync --group dev`.
+- [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
+  menu-bar library again). Stop any `hub web` that was running before the update.
+- [ ] CH-264: the first command after an update upgrades your database. Run `uv run hub backup list`, then
+  `uv run hub web`. Success: a recent backup is listed, and Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.
 
 ## 1. Keychain (core, ADR-0001)
@@ -42,7 +45,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 4. Apple Calendar through EventKit (CH-83, ADR-0040)
 
-- [ ] `uv run hub plan` shows the macOS calendar permission prompt on first use. Allow it.
+- [ ] Set `"use_apple_calendar": true` in `settings.json`. `uv run hub plan` then shows the macOS calendar
+  permission prompt on first use. Allow it.
 - [ ] Success: suggested blocks avoid your real busy times; event titles are never printed or
   stored (free/busy only).
 - [ ] Check whether permission granted to the terminal also works when the launchd job runs; if
@@ -66,8 +70,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   weekly plan make sense.
 - [ ] After the nightly run, `uv run hub backup list` shows a backup. Then
   `uv run hub backup restore <that file> --to ~/Desktop/ch-restore-test`. Success: it says the
-  integrity check passed and the row counts match, and your live data is untouched. Delete the
-  test folder afterwards. This is the once-per-release restore test in CONTRIBUTING.md.
+  integrity check passed and the row counts match, and your live data is untouched. Don't run the
+  three commands it prints; they are for a real restore. Delete the test folder afterwards. This is the once-per-release restore test in CONTRIBUTING.md.
 
 ## 6. The local web app and attention (CH-138 to CH-147)
 
@@ -139,6 +143,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Set `"menubar_on": true` in `settings.json`, run `uv run hub schedule install`, run the printed
   `launchctl bootstrap` line for `com.careerhub.menubar`, then log out and in. Success: the icon is
   there without a terminal. Quit from its menu: it stays quit until the next login.
+- [ ] CH-275: rest the pointer on the icon for a second, a minute after it starts. Success: the words
+  appear. Quit from its menu, then open `http://127.0.0.1:8765` in a browser. Success: nothing
+  answers, because the icon stops the server it started.
 - [ ] Note in the CH-33 spike whether a notification can be posted from this Python process.
 
 ## Model checks and the log (CH-209)
@@ -201,3 +208,24 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] In `hub web`, open Contacts. Point at one email: only its copy icon appears (not the phone's).
   Click it, paste somewhere: the exact email. "Copied" shows for about 2 seconds.
 - [ ] Tab to a phone value: its copy icon appears; press Enter; paste. With VoiceOver on, "Copied" is read out.
+
+## Runs, sleep and the morning notification (CH-274, CH-275, CH-277)
+
+- [ ] While `uv run hub nightly` works in one window, run it again in another. Success: the second says "A
+  run is already in progress", and `pmset -g assertions` lists `caffeinate` until the first one ends.
+- [ ] Set the wake time from step 7 of [`setup.md`](setup.md), leave the Mac plugged in with the lid open,
+  and let it sleep. Success: in the morning, System status shows a run that started at 02:00 and
+  finished. Try one night with the lid closed too, and note on CH-277 whether it ran.
+- [ ] Shut the lid on battery before 02:00 and open it, plugged in, after 08:15. Success: one
+  notification, about last night's run, once that run has finished.
+- [ ] Change `nightly_run_time`, run `uv run hub schedule install`, and paste the two commands it prints for
+  that job. Success: `launchctl print gui/$(id -u)/com.careerhub.nightly` shows the new hour. Note what
+  the first command says when the job isn't loaded.
+
+## Your real resume and calendar (CH-266, CH-268, CH-270)
+
+- [ ] After the first run that reads your resume, open Profile. Success: every job, school and skill of
+  yours is there, and none is run together or cut. If something is missing, note its format on CH-270
+  (never the text).
+- [ ] After 8 p.m., with an all-day busy event today, run `uv run hub plan`. Success: nothing is suggested
+  for tonight.

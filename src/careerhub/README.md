@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | `cli` | The `hub` command (run `hub` with no arguments for every command): profile, sources, ingest, targets, add-job, companies, models, cache, people and alumni, plan, shortlist, nightly, schedule | CH-57 to CH-112 |
 | `catchup` | Decides whether to run a night that was skipped on battery | CH-181 |
-| `power` | Whether the Mac is plugged in | CH-163 |
+| `power` | Whether the Mac is plugged in; keeps it awake during a run | CH-163, CH-277 |
 | `menubar` | `hub menubar`: the menu-bar icon and Open Today (Mac only) | CH-191 |
 | `evalrun` | `hub eval`: every eval in one command, compared with the last run | CH-232 |
 | `demo` | `hub demo`: the web app on invented data in its own folder | CH-192 |

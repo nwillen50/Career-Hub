@@ -68,7 +68,8 @@ class SetupView:
 
 OPTIONAL = [
     OptionalStep(
-        "Apple Calendar for the weekly plan", "allow calendar access when `hub plan` asks."
+        "Apple Calendar for the weekly plan",
+        "set `use_apple_calendar` to true in settings.json, run `hub plan`, and allow access.",
     ),
     OptionalStep("Alumni lists", "`hub people import-alumni <file>`."),
     OptionalStep("Run every night by itself", "`hub schedule install`, then the printed lines."),
