@@ -26,6 +26,7 @@ from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     country_matches,
     drop_accents,
+    parse_place,
     parse_places,
     place_key,
 )
@@ -184,6 +185,12 @@ def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
     return None
 
 
+def _is_country(wanted: str) -> bool:
+    """Say whether a wanted place is a whole country ("Germany"), not a city or a region."""
+    place = parse_place(wanted)
+    return place.country is not None and place.city is None and place.region is None
+
+
 def _location_ok(
     constraints: HardConstraints, job_places: list[str], fields: JobFields | None
 ) -> tuple[bool | None, str]:
@@ -207,7 +214,12 @@ def _location_ok(
         names = _aliases(city, constraints.location_aliases.get(wanted, []))
         if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
             return True, ""
-    return False, f"located in {', '.join(job_places)}, outside your locations"
+    where = ", ".join(job_places)
+    if any(place.country is None for place in read_places) and any(
+        _is_country(wanted) for wanted in constraints.locations
+    ):  # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
+        return None, f"the country of {where} couldn't be read"
+    return False, f"located in {where}, outside your locations"
 
 
 def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:

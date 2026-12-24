@@ -115,8 +115,14 @@ REGIONS = {
     "global": "Worldwide", "anywhere": "Worldwide",
 }  # fmt: skip
 
+#: The most places kept for one job (a few postings list every office of a large company).
+MAX_PLACES = 20
 _SPLIT_PLACES = re.compile(r"\s*(?:;|\||\n| / | or )\s*")
 _REMOTE = re.compile(r"(?i)\b(remote|work from home|wfh|distributed)\b")
+#: Said next to a place but not part of it: "Boston, MA (Hybrid)", "New York, NY 10001".
+_NOT_A_PLACE = re.compile(
+    r"(?i)\b(?:hybrid|on-?\s?site|in[- ]office|in[- ]person|\d{5}(?:-\d{4})?)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -168,7 +174,7 @@ def parse_place(text: str) -> Place:
     if not original:
         return Place(original)
     remote = bool(_REMOTE.search(original))
-    rest = _REMOTE.sub(" ", original)
+    rest = _NOT_A_PLACE.sub(" ", _REMOTE.sub(" ", original))
     rest = re.sub(r"[()\[\]]|\s[-–—]\s|^[-–—\s,]+|[-–—\s,]+$", ",", rest)
     parts = [p.strip() for p in re.split(r",", rest) if p.strip()]
     if remote:
@@ -218,6 +224,21 @@ def _parse_remote(original: str, parts: list[str]) -> Place:
         if (state := _state_code(part)) is not None and len(part) > 2:
             return Place(original, region=state, country="US", remote=True)
     return Place(original, remote=True)
+
+
+def join_places(names: Iterable[object], remote: bool = False) -> str | None:
+    """Join the places a source lists for one job into its location text ("Boston, MA; Remote").
+
+    Every place counts: a job in San Francisco *and* New York must not be ruled out for the first
+    (CH-278). Repeats and anything that isn't text are left out; None when nothing is left.
+    """
+    found: dict[str, str] = {}
+    for name in names:
+        if isinstance(name, str) and name.strip():
+            found.setdefault(name.strip().casefold(), name.strip())
+    if remote and not any(_REMOTE.search(name) for name in found.values()):
+        found["remote"] = "Remote"
+    return "; ".join(list(found.values())[:MAX_PLACES]) or None
 
 
 def parse_places(texts: Iterable[str]) -> list[Place]:

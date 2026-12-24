@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Job, Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
+from careerhub.modules.jobs.places import join_places
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -49,14 +50,18 @@ def description(posting: dict[str, Any]) -> str:
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Lever posting into a `NormalizedJob` (Lever gives no company name; use ours)."""
     categories = posting.get("categories") or {}
-    location = categories.get("location") if isinstance(categories, dict) else None
+    offices: list[object] = []
+    if isinstance(categories, dict):  # "location" is the first office, "allLocations" all of them
+        every = categories.get("allLocations")
+        offices = [categories.get("location"), *(every if isinstance(every, list) else [])]
+    remote = _text(posting.get("workplaceType")).lower() == "remote"
     text = description(posting)
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
         title=posting["text"],
         url=posting["hostedUrl"],
-        location=location if isinstance(location, str) else None,
+        location=join_places(offices, remote),
         raw_text=text or None,
         raw_payload=posting,
     )
