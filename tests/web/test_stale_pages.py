@@ -25,6 +25,7 @@ from careerhub.core.models import Application, Interaction, Job, Person, PlanBlo
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import LLMRequest, LLMResponse, Router
+from careerhub.llm.cache import ResponseCache
 from careerhub.llm.fake import FakeProvider
 from careerhub.modules.jobs.applications import track
 from careerhub.modules.jobs.manual import manual_source
@@ -207,3 +208,28 @@ def test_a_double_click_adds_one_job(tmp_path: Path) -> None:
 
     assert asyncio.run(press_twice()) == [303, 303]
     assert session.scalar(select(func.count()).select_from(Job)) == 1
+
+
+def test_a_double_click_on_ask_pays_once(tmp_path: Path) -> None:
+    engine = open_engine(tmp_path / "web.db", new_database_key(), one_connection_per_use=True)
+    migrate(engine)
+    model = SlowModel("m", replies=[json.dumps({"answer": "ok"})] * 2)
+    router = Router([model], cache=ResponseCache(session_factory(engine)))
+    app = create_app(
+        "t", 8765, lambda: True, session_factory(engine), open_router=lambda: (router, ["m"])
+    )
+
+    async def press_twice() -> list[int]:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url=BASE) as client:
+            form = {"csrf": await signed_in(client, "/conversation"), "question": "why?"}
+            replies = await asyncio.gather(
+                *(
+                    client.post("/conversation", data=form, headers={"origin": BASE})
+                    for _ in range(2)
+                )
+            )
+            return [reply.status_code for reply in replies]
+
+    assert asyncio.run(press_twice()) == [303, 303]
+    assert len(model.requests) == 1
