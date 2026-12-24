@@ -131,11 +131,21 @@ def facts_text(
     everything = "\n".join([*short, *projects, *jobs, *courses])
     if limit is None or len(everything) <= limit:
         return everything
-    kept = _shorten(short, limit // 3)
-    kept += _shorten(projects, limit // 5)
-    kept += _shorten(courses, limit // 5)
-    kept += _shorten(jobs, limit - sum(len(line) + 1 for line in kept))
-    return "\n".join(kept)[:limit]
+    # Short facts take what they need. A part of the rest is held back for projects and courses;
+    # what the jobs before them don't use goes to them too.
+    short = _shorten(short, limit * 2 // 3)
+    room = limit - _length(short)
+    for_courses = min(_length(courses), room // 4)
+    jobs = _shorten(jobs, room - min(_length(projects), room // 3) - for_courses)
+    room -= _length(jobs)
+    projects = _shorten(projects, room - for_courses)
+    courses = _shorten(courses, room - _length(projects))
+    return "\n".join([*short, *projects, *jobs, *courses])[:limit]
+
+
+def _length(lines: list[str]) -> int:
+    """Count the characters of `lines`, with a line break after each."""
+    return sum(len(line) + 1 for line in lines)
 
 
 #: A line cut shorter than this says nothing useful, so the last lines are dropped instead.

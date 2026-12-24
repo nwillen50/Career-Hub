@@ -373,7 +373,9 @@ def _understand_and_rank(
     paused: set[str] = set()
     step = "reading"
     failures = 0
-    epoch = profile_epoch(session, settings, doc, preferences) if readiness.on else None
+    # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
+    scoring = readiness.on and not light
+    epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
     for job in jobs:
         step = "reading"
         try:
