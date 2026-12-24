@@ -217,7 +217,10 @@ def input_hash(
 
 
 def profile_snapshot(
-    doc: ProfileDoc, facts: ProfileFacts | None, preferences: Preferences | None
+    doc: ProfileDoc,
+    facts: ProfileFacts | None,
+    preferences: Preferences | None,
+    rubric: Rubric | None = None,
 ) -> dict[str, list[str]]:
     """Describe the profile for change detection (see `profile/changes.py`).
 
@@ -236,6 +239,12 @@ def profile_snapshot(
         preferences=[safe(line) for line in preferences_text(doc, preferences).splitlines()],
         about=safe(doc.about),
         facts=safe(facts_text(facts, doc)),
+        rubric=[
+            f"version {rubric.version}",
+            *(safe(f"{c.name} {c.weight} {c.description}") for c in rubric.criteria),
+        ]
+        if rubric
+        else None,
     )
 
 

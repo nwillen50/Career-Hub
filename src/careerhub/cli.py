@@ -121,6 +121,7 @@ from careerhub.profile.linkedin import connections_path, import_connections
 from careerhub.profile.models import PlanSettings, Preferences, ProfileDoc
 from careerhub.profile.profile import Profile, format_profile, load_profile
 from careerhub.profile.readiness import current_readiness, missing_items, set_scoring
+from careerhub.profile.rubric import load_rubric
 from careerhub.schedule import (
     CATCHUP_LABEL,
     LABEL,
@@ -210,7 +211,7 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
                 print(note)
             return 0
         if args == ["score", "--all"]:
-            return _score_all()
+            return _score_all(store)
         if (
             len(args) == 4
             and args[0] == "ingest"
@@ -1112,7 +1113,7 @@ def _cache_clear(store: KeyStore, expired_only: bool) -> int:
 
 def _rescore_summary(store: KeyStore) -> str:
     """Say whether the next nightly run will score jobs again because the profile changed."""
-    doc, preferences = load_profile_doc(), load_preferences()
+    doc, preferences, rubric = load_profile_doc(), load_preferences(), load_rubric()
     if doc is None:
         return "\nRe-scoring: no profile yet."
     try:
@@ -1125,7 +1126,7 @@ def _rescore_summary(store: KeyStore) -> str:
         facts = None
     settings = load_settings()
     fingerprint = check(
-        profile_snapshot(doc, facts, preferences),
+        profile_snapshot(doc, facts, preferences, rubric),
         settings.score_typo_distance,
         settings.score_free_text_change_percent,
         save=False,
@@ -1133,17 +1134,24 @@ def _rescore_summary(store: KeyStore) -> str:
     if fingerprint.first_run:
         return "\nRe-scoring: nothing has been scored yet, so the first run scores every job."
     if not fingerprint.reasons:
-        return "\nRe-scoring: the profile has not changed enough; scores stay as they are."
+        return "\nRe-scoring: nothing important changed; scores stay as they are."
     return "\nRe-scoring: the next nightly run will score jobs again because of:\n" + "\n".join(
         f"  - {reason}" for reason in fingerprint.reasons
     )
 
 
-def _score_all() -> int:
-    """`hub score --all`: make the next nightly run score and tailor every job again."""
+def _score_all(store: KeyStore) -> int:
+    """`hub score --all`: make the next nightly run score and tailor every job again.
+
+    Saved model answers are removed first: the questions haven't changed, so each would be answered
+    from the cache with the score it already has.
+    """
     if force_rescore() is None:
         print("Nothing has been scored yet, so the first nightly run scores every job anyway.")
         return 0
+    engine = open_database(store)
+    migrate(engine)
+    ResponseCache(session_factory(engine)).clear()
     print("The next nightly run will score and tailor every job again (this can cost money).")
     return 0
 
@@ -1207,7 +1215,7 @@ def _profile_facts(session: Session, args: list[str]) -> int:
         for row in rows:
             print(f"#{row.id} from your {row.kind} (read by {row.model_used}):")
             facts = ProfileFacts.model_validate(row.facts)
-            shown = facts_text(facts, ProfileDoc(name="")) or "(nothing found)"
+            shown = facts_text(facts, ProfileDoc(name=""), limit=None) or "(nothing found)"
             print("  " + shown.replace("\n", "\n  "))
         if not rows:
             print("No facts are waiting for review.")

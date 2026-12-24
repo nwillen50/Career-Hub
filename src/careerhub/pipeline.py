@@ -499,7 +499,11 @@ def profile_epoch(
     """
     if doc is None:
         return None
-    current = profile_snapshot(doc, accepted_facts(session), preferences)
+    try:
+        rubric = load_rubric()
+    except ProfileFileError:
+        rubric = None  # reported where the rubric is used; the profile can still be compared
+    current = profile_snapshot(doc, accepted_facts(session), preferences, rubric)
     return check(
         current, settings.score_typo_distance, settings.score_free_text_change_percent
     ).epoch

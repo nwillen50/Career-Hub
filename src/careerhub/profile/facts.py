@@ -91,31 +91,76 @@ def accepted_facts(session: Session) -> ProfileFacts | None:
     return merged
 
 
-def facts_text(facts: ProfileFacts | None, doc: ProfileDoc) -> str:
-    """Describe accepted facts for a prompt, leaving out what `profile.md` already says."""
+def facts_text(
+    facts: ProfileFacts | None, doc: ProfileDoc, limit: int | None = MAX_FACTS_CHARS
+) -> str:
+    """Describe accepted facts for a prompt, leaving out what `profile.md` already says.
+
+    Short facts (education, GPA, skills, awards) come first. When everything together is longer than
+    `limit`, projects, courses, and each job's points are shortened, so a long transcript never
+    pushes a skill or a project out (CH-285). `limit=None` (pages where you review facts) cuts
+    nothing.
+    """
     if facts is None:
         return ""
     typed_schools = {e.school.strip().lower() for e in doc.education}
     typed_skills = {s.strip().lower() for s in doc.skills}
-    lines: list[str] = []
+    short: list[str] = []
+    for school in facts.education:
+        if school.school.strip().lower() not in typed_schools:
+            short.append(f"Education: {school.degree or 'degree not stated'}, {school.school}")
+    if facts.gpa is not None:
+        short.append(f"GPA: {facts.gpa}")
+    extra_skills = [s for s in facts.skills if s.strip().lower() not in typed_skills]
+    if extra_skills:
+        short.append(f"More skills: {', '.join(extra_skills)}")
+    if facts.awards:
+        short.append(f"Awards: {', '.join(facts.awards)}")
+    projects = [f"Project: {p.name}. {p.description or ''}".strip() for p in facts.projects]
+    jobs = []
     for job in facts.experiences:
         when = f" ({job.start or '?'} to {job.end or '?'})" if job.start or job.end else ""
         points = "; ".join(job.points)
-        lines.append(f"Experience: {job.role} at {job.organization or 'unknown'}{when}. {points}")
-    for school in facts.education:
-        if school.school.strip().lower() not in typed_schools:
-            lines.append(f"Education: {school.degree or 'degree not stated'}, {school.school}")
-    if facts.gpa is not None:
-        lines.append(f"GPA: {facts.gpa}")
+        jobs.append(f"Experience: {job.role} at {job.organization or 'unknown'}{when}. {points}")
+    courses = []
     if facts.courses:
-        courses = ", ".join(
+        listed = ", ".join(
             f"{c.code + ' ' if c.code else ''}{c.title} ({c.grade or '-'})" for c in facts.courses
         )
-        lines.append(f"Courses: {courses}")
-    extra_skills = [s for s in facts.skills if s.strip().lower() not in typed_skills]
-    if extra_skills:
-        lines.append(f"More skills: {', '.join(extra_skills)}")
-    lines += [f"Project: {p.name}. {p.description or ''}".strip() for p in facts.projects]
-    if facts.awards:
-        lines.append(f"Awards: {', '.join(facts.awards)}")
-    return "\n".join(lines)[:MAX_FACTS_CHARS]
+        courses.append(f"Courses: {listed}")
+    everything = "\n".join([*short, *projects, *jobs, *courses])
+    if limit is None or len(everything) <= limit:
+        return everything
+    kept = _shorten(short, limit // 3)
+    kept += _shorten(projects, limit // 5)
+    kept += _shorten(courses, limit // 5)
+    kept += _shorten(jobs, limit - sum(len(line) + 1 for line in kept))
+    return "\n".join(kept)[:limit]
+
+
+#: A line cut shorter than this says nothing useful, so the last lines are dropped instead.
+_MIN_LINE = 60
+
+
+def _shorten(lines: list[str], budget: int) -> list[str]:
+    """Shorten the longest `lines` until they fit in `budget`; drop the last ones if they can't."""
+    while lines:
+        room = _room_per_line(lines, budget)
+        if room is None:
+            return lines
+        if room >= _MIN_LINE:
+            return [x if len(x) < room else x[: room - 2] + "\u2026" for x in lines]
+        lines = lines[:-1]
+    return []
+
+
+def _room_per_line(lines: list[str], budget: int) -> int | None:
+    """Return the length to cut long lines to (counting the line break), or None if all fit."""
+    remaining = budget
+    # shortest first: what a short line doesn't use is shared among the longer ones
+    for done, length in enumerate(sorted(len(line) + 1 for line in lines)):
+        room = remaining // (len(lines) - done)
+        if length > room:
+            return room
+        remaining -= length
+    return None

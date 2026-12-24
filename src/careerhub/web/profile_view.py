@@ -107,7 +107,9 @@ def _plan_rows(preferences: Preferences) -> list[tuple[str, str]]:
 def _fact_lines(facts: object, doc: ProfileDoc | None) -> list[str]:
     """Describe one set of stored facts; a set that no longer fits the schema says so."""
     try:
-        shown = facts_text(ProfileFacts.model_validate(facts), doc or ProfileDoc(name=""))
+        shown = facts_text(
+            ProfileFacts.model_validate(facts), doc or ProfileDoc(name=""), limit=None
+        )
     except ValueError:
         return ["These facts were saved by an older version and cannot be shown. Reject them."]
     return (shown or "(nothing found)").splitlines()
