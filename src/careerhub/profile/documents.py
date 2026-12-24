@@ -202,8 +202,18 @@ def _nearest(element: Any, *names: str) -> Any:
     return next((a for a in element.iterancestors() if a.tag in wanted), None)
 
 
+def _is_prompt(element: Any) -> bool:
+    """Say whether `element` is in a fill-in field that still shows its prompt ("[Job Title]")."""
+    field = _nearest(element, "sdt")
+    while field is not None:
+        if field.find(f"{{{_W}}}sdtPr/{{{_W}}}showingPlcHdr") is not None:
+            return True
+        field = _nearest(field, "sdt")
+    return False
+
+
 def _paragraph_text(paragraph: Any) -> str:
-    """Return a paragraph's text, with fill-in fields and tracked insertions (CH-270).
+    """Return a paragraph's text, with filled-in fields and tracked insertions (CH-270).
 
     `python-docx` leaves both out. Text boxes anchored in the paragraph are read on their own, and
     the old place of text that was moved with tracking on is skipped.
@@ -213,30 +223,41 @@ def _paragraph_text(paragraph: Any) -> str:
         if not isinstance(piece.tag, str) or _nearest(piece, "p") is not paragraph:
             continue
         name = piece.tag.removeprefix(f"{{{_W}}}")
-        if name == "t" and not _within(piece, "moveFrom"):
+        if name == "t" and not _within(piece, "moveFrom") and not _is_prompt(piece):
             parts.append(piece.text or "")
         elif name in _BREAKS and not _within(piece, "tabs"):  # "tabs" sets where the stops are
             parts.append(_BREAKS[name])
     return "".join(parts)
 
 
+def _cell_text(cell: Any) -> str:
+    """Return the text of a table cell's own paragraphs (not of tables inside it)."""
+    return " ".join(
+        _paragraph_text(p)
+        for p in cell.iter(f"{{{_W}}}p")
+        if _nearest(p, "tc", "txbxContent") is cell
+    )
+
+
 def _table_lines(table: Any) -> list[str]:
     """Return a table's rows as "cell | cell" lines, then the rows of tables nested in its cells."""
     lines: list[str] = []
+    above: dict[int, str] = {}  # what each column last said, for cells merged down over rows
     for row in table.iter(f"{{{_W}}}tr"):
         if _nearest(row, "tbl", "txbxContent") is not table:
             continue
-        cells = [c for c in row.iter(f"{{{_W}}}tc") if _nearest(c, "tr") is row]
-        lines.append(
-            " | ".join(
-                " ".join(
-                    _paragraph_text(p)
-                    for p in cell.iter(f"{{{_W}}}p")
-                    if _nearest(p, "tc", "txbxContent") is cell
-                )
-                for cell in cells
-            )
-        )
+        cells, column = [], 0
+        for cell in row.iter(f"{{{_W}}}tc"):
+            if _nearest(cell, "tr") is not row:
+                continue
+            merged = cell.find(f"{{{_W}}}tcPr/{{{_W}}}vMerge")
+            if merged is None or merged.get(f"{{{_W}}}val") == "restart":
+                above[column] = _cell_text(cell)
+            cells.append(above.get(column, ""))
+            span = cell.find(f"{{{_W}}}tcPr/{{{_W}}}gridSpan")
+            width = "1" if span is None else span.get(f"{{{_W}}}val", "1")
+            column += int(width) if width.isdigit() else 1
+        lines.append(" | ".join(cells))
     for inner in table.iter(f"{{{_W}}}tbl"):
         if inner is not table and _nearest(inner, "tbl", "txbxContent") is table:
             lines.extend(_table_lines(inner))

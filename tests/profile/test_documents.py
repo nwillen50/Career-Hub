@@ -248,3 +248,29 @@ def test_docx_fill_in_fields_and_tracked_changes_are_read(tmp_path: Path) -> Non
         "Skills: Python, SQL617-555 x",
         "2025 | Tutor",
     ]
+
+
+def test_docx_prompts_are_left_out_and_merged_cells_repeat_their_label(tmp_path: Path) -> None:
+    from docx.oxml import parse_xml
+
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    document = docx.Document()
+    document.add_paragraph("Python, SQL")
+    prompt = (
+        f"<w:p {ns}><w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>"
+        "<w:r><w:t>[Job Title] at [Company]</w:t></w:r></w:sdtContent></w:sdt></w:p>"
+    )
+    document.element.body.insert(1, parse_xml(prompt))
+    table = document.add_table(rows=3, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "Courses"
+    table.cell(0, 2).merge(table.cell(1, 2)).text = "3.9"
+    table.cell(1, 0).merge(table.cell(2, 0)).text = "Fall 2024"
+    table.cell(1, 1).text, table.cell(2, 1).text = "CS 101 A", "CS 102 B"
+    table.cell(2, 2).text = "4.0"
+    document.save(str(tmp_path / "r.docx"))
+    assert read_document(tmp_path / "r.docx").text.splitlines() == [
+        "Python, SQL",
+        "Courses | 3.9",
+        "Fall 2024 | CS 101 A | 3.9",
+        "Fall 2024 | CS 102 B | 4.0",
+    ]
