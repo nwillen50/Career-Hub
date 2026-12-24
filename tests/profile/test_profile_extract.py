@@ -108,7 +108,7 @@ def test_the_prompt_has_no_name_contacts_or_identity_numbers(
 def test_an_invalid_answer_is_retried_and_then_nothing_is_saved(
     session: Session, tmp_path: Path
 ) -> None:
-    router = Router([FakeProvider("m", replies=["not json", '{"gpa": 9}'])])
+    router = Router([FakeProvider("m", replies=["not json", '{"courses": [{"x": 1}]}'])])
     with pytest.raises(ValidationFailed):
         extract_and_save(session, router, "resume", write(tmp_path, "r.txt", RESUME), DOC, ["m"])
     assert session.scalars(select(ProfileExtraction)).all() == []
@@ -143,11 +143,12 @@ def test_a_provider_that_trains_on_data_is_refused(session: Session, tmp_path: P
         )
 
 
-def test_oversized_answers_are_rejected_by_the_schema() -> None:
-    with pytest.raises(ValueError):
-        ProfileFacts.model_validate({"courses": [{"title": "x"}] * 81})
-    with pytest.raises(ValueError):
-        ProfileFacts.model_validate({"skills": ["x"] * 41})
+def test_oversized_answers_are_cut_to_the_limits() -> None:
+    facts = ProfileFacts.model_validate(
+        {"courses": [{"title": "x" * 999}] * 81, "skills": ["x"] * 41}
+    )
+    assert len(facts.courses) == 80 and len(facts.skills) == 40
+    assert len(facts.courses[0].title) == 200
 
 
 def test_a_resume_that_tells_the_model_what_to_do_stays_inside_the_data_markers(
