@@ -223,3 +223,20 @@ def test_a_chain_of_merges_can_be_split_in_any_order(session: Session) -> None:
         split_company(session, foundry, "Zeta")
     names = sorted(session.scalars(select(Company.name)))
     assert names == ["Zeta", "Zeta Collective", "Zeta Foundry"]
+
+
+def test_a_split_takes_the_users_copy_of_a_job_too(session: Session) -> None:
+    keep = world(session)
+    mine = Source(kind="manual", name="Added by you", url="manual://x", status="approved")
+    session.add(mine)
+    session.flush()
+    link = NormalizedJob("Acme Robotics", "9", "Pilot", "https://x/9", "Boston", "t")
+    store_jobs(session, mine, [link], close_missing=False)
+    board = Source(kind="lever", name="Acme Robotics", url="https://x/own", status="approved")
+    session.add(board)
+    session.flush()
+    store_jobs(session, board, [link])
+    split_company(session, keep, "Acme Robotics")
+    pilots = session.scalars(select(Job).where(Job.title == "Pilot").order_by(Job.id)).all()
+    assert [job.company.name for job in pilots] == ["Acme Robotics"] * 2
+    assert pilots[1].duplicate_of_id == pilots[0].id
