@@ -79,7 +79,7 @@ def test_joined_places_are_tidy() -> None:
     assert many is not None and many.count(";") == MAX_PLACES - 2
     for places, remote in (([f"City {n}" for n in range(99)], True), ([*"abcdefghij" * 3], True)):
         assert (join_places(places, remote) or "").endswith("; Remote")
-    assert (join_places([*(f"City {n}" for n in range(30)), "Remote (US)"]) or "").endswith(
+    assert (join_places([*(f"City {n}" for n in range(70)), "Remote (US)"]) or "").endswith(
         "; Remote"
     )
 
@@ -187,3 +187,26 @@ def test_a_search_site_that_names_one_office_has_the_same_job(
     store_jobs(session, board(session, "themuse"), [found], partial=True)
     store_jobs(session, board(session, "lever"), [offices("1", SF, NYC, **extra)])
     assert len(session.scalars(only_visible_copies(select(Job))).all()) == 1
+
+
+def test_a_us_city_without_its_state_is_not_maybe_in_another_country() -> None:
+    company = Company(name="Acme", name_key="acme")
+    for city, wanted, passed in (
+        ("San Francisco", "United Kingdom", False),
+        ("San Francisco", "United States", True),
+        ("Springfield", "United Kingdom", True),  # not known, so not rejected
+    ):
+        job = Job(company=company, title="Engineer", location=city, structured_fields={})
+        assert apply_filters(job, None, HardConstraints(locations=[wanted])).passed is passed
+
+
+def test_the_twentieth_office_counts() -> None:
+    offices = [f"City{n}, TX" for n in range(19)] + ["Boston, MA"]
+    place = from_lever(categories={"location": offices[0], "allLocations": offices}).location
+    job = Job(
+        company=Company(name="Acme", name_key="acme"),
+        title="Engineer",
+        location=place,
+        structured_fields={},
+    )
+    assert apply_filters(job, None, HardConstraints(locations=["Boston, MA"])).passed
