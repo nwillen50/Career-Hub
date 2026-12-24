@@ -202,12 +202,17 @@ def _run_one(
 def _measure(
     report: RankingReport, cases: Sequence[LabeledPosting], scores: dict[str, float | None]
 ) -> None:
-    """Fill in the top-10, pair-ordering, and mean-score measures."""
+    """Fill in the top-10, pair-ordering, and mean-score measures.
+
+    A posting that could not be scored (the model's answer failed) is left out of the pairs: it says
+    nothing about the rubric (CH-282). One the filters removed counts as last, because it is.
+    """
     ranked = sorted(cases, key=lambda c: (scores[c.id] is None, -(scores[c.id] or 0.0)))
     top = [c for c in ranked[:TOP_N] if scores[c.id] is not None]
     report.no_in_top = [c.id for c in top if c.label == "no"]
     right = total = 0
-    for a, b in combinations(cases, 2):
+    counted = [case for case in cases if case.id not in report.unscored]
+    for a, b in combinations(counted, 2):
         if a.label == b.label:
             continue
         better, worse = (a, b) if _RANK[a.label] > _RANK[b.label] else (b, a)

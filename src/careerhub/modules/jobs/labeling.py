@@ -9,7 +9,6 @@ labeled text is the public posting, never anything from the profile.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +19,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.files import write_private
 from careerhub.core.models import Assessment, Feedback, Job
 from careerhub.core.paths import data_dir
+from careerhub.core.yamlfile import edit_yaml_text, load_yaml
 from careerhub.modules.jobs.store import only_visible_copies
 
 LABELS = ("great", "okay", "no")
@@ -42,19 +42,27 @@ def label_id(job: Job) -> str:
 
 
 def _read() -> list[dict[str, Any]]:
+    """Return the labeled postings (none without a file).
+
+    Raises `LabelError` for a file that can't be read whole, so saving can't drop part of it.
+    """
     path = labels_path()
     if not path.exists():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = load_yaml(path.read_text(encoding="utf-8")) or {}
         cases = data["cases"]
-    except (OSError, yaml.YAMLError, KeyError, TypeError):
+    except (OSError, ValueError, yaml.YAMLError, KeyError, TypeError):  # ValueError: not UTF-8
         raise LabelError(
             "evals/ranking.yaml could not be read, so nothing was changed. Fix or move it first."
         ) from None
     if not isinstance(cases, list):
         raise LabelError("evals/ranking.yaml has no list of cases, so nothing was changed.")
-    return [dict(c) for c in cases if isinstance(c, dict)]
+    if not all(isinstance(case, dict) for case in cases):
+        raise LabelError(
+            "evals/ranking.yaml has a line that is not a labeled posting, so nothing was changed."
+        )
+    return [dict(case) for case in cases]
 
 
 def labeled_ids() -> set[str]:
@@ -92,7 +100,10 @@ def next_to_label(session: Session, skip: int = 0) -> Job | None:
 
 
 def save_label(job: Job, label: str, reason: str) -> None:
-    """Add (or replace) `job`'s label in the file. Raises `LabelError` for a bad label or file."""
+    """Add (or replace) `job`'s label in the file, keeping the user's own comments in it.
+
+    Raises `LabelError` for a bad label or file.
+    """
     if label not in LABELS:
         raise LabelError("Choose great, okay, or no.")
     note = " ".join(reason.split())
@@ -112,6 +123,5 @@ def save_label(job: Job, label: str, reason: str) -> None:
     )
     path = labels_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    write_private(temporary, yaml.safe_dump({"cases": cases}, sort_keys=False, allow_unicode=True))
-    os.replace(temporary, path)
+    before = path.read_text(encoding="utf-8") if path.exists() else None
+    write_private(path, edit_yaml_text(before, {"cases": cases}))
