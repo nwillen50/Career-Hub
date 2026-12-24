@@ -23,6 +23,10 @@ the user provides" and from "connections the user tags". Scraping school directo
    tag as `how_known`. Re-importing the same file changes nothing.
 4. **`hub people tag <id> <text>`** sets `how_known` (the user's explicit statement, replacing the
    old text; empty clears it). `hub people find <text>` finds ids by name or company.
+   Changed Dec 24, 2026 (CH-271): links are compared without `https://`, `www.`, a country, or a
+   final slash. Two people with different LinkedIn profiles never match. Someone who changed jobs
+   since the last import of the same list is recognized by their name and the list's tag, if exactly
+   one person has both and no other row accounts for them.
 5. Strength of a relationship is *not* decided here; CH-73 ranks paths from these facts.
 
 ## Evidence

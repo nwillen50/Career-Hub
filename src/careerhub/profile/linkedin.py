@@ -21,13 +21,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
 from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
+from careerhub.core.people import PeopleIndex, different_profiles
 from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
 
@@ -68,7 +68,8 @@ def import_connections(
     if not path.exists():
         return ImportReport(found=False)
     created = updated = unchanged = skipped = 0
-    for row in _read_rows(path):
+    rows, people = _read_rows(path), PeopleIndex(session)
+    for row in rows:
         name = f"{row.get('First Name', '')} {row.get('Last Name', '')}".strip()
         if not name:
             skipped += 1
@@ -77,7 +78,7 @@ def import_connections(
         # An alias added since the last import must still find people saved under the old name.
         keys = {company_key(employer), company_key(employer, aliases)} - {""}
         company = get_or_create_company(session, employer, aliases)
-        person = _find_person(session, name, url, company, keys)
+        person = _find_person(people, name, url, company, keys)
         wanted: dict[str, Any] = {
             "title": row.get("Position", "").strip() or None,
             "email": row.get("Email Address", "").strip() or None,
@@ -90,7 +91,8 @@ def import_connections(
             ours = ("email", "profile_url") if person.origin == ORIGIN else tuple(wanted)
             wanted.update({f: getattr(person, f) for f in ours if wanted[f] is None})
         if person is None:
-            session.add(Person(full_name=name, origin=ORIGIN, **wanted))
+            person = Person(full_name=name, origin=ORIGIN, **wanted)
+            session.add(person)
             created += 1
         elif any(getattr(person, field) != value for field, value in wanted.items()):
             for field, value in wanted.items():
@@ -98,6 +100,7 @@ def import_connections(
             updated += 1
         else:
             unchanged += 1
+        people.add(person)
     session.commit()
     return ImportReport(True, created, updated, unchanged, skipped)
 
@@ -124,7 +127,7 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
 
 
 def _find_person(
-    session: Session, name: str, url: str, company: Company | None, keys: set[str]
+    people: PeopleIndex, name: str, url: str, company: Company | None, keys: set[str]
 ) -> Person | None:
     """Find an existing person by profile URL, else by name and company.
 
@@ -135,17 +138,21 @@ def _find_person(
     is only enough for someone LinkedIn already gave us.
     """
     if url:
-        found = session.scalars(select(Person).where(Person.profile_url == url)).first()
-        if found is not None:
-            return found
-    query = select(Person).where(Person.full_name == name)
-    if company is not None:
-        query = query.join(Person.company).where(
-            or_(Company.id == company.id, Company.name_key.in_(keys))
-        )
-    else:
-        query = query.where(Person.company_id.is_(None), Person.origin == ORIGIN)
-    if url:
-        # A different URL means a different person who happens to share a name.
-        query = query.where(Person.profile_url.is_(None))
-    return session.scalars(query).first()
+        found = people.with_link(url)
+        if found:
+            return found[0]
+    for person in people.named(name):
+        # A different profile means a different person who happens to share a name. Every link in
+        # LinkedIn's own file is a profile; an alumni list may give a personal website instead.
+        from_linkedin = person.origin == ORIGIN
+        if url and person.profile_url:
+            if from_linkedin or different_profiles(url, person.profile_url):
+                continue
+        if company is None:
+            if person.company is None and from_linkedin:
+                return person
+        elif person.company is not None and (
+            person.company.id == company.id or person.company.name_key in keys
+        ):
+            return person
+    return None
