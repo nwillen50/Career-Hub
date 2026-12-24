@@ -239,3 +239,23 @@ def test_a_typo_in_the_rubric_is_named_and_takes_no_page_down(
     assert response.status_code == 200
     if path == "/status":
         assert "rubric.yaml" in response.text and "wieght" in response.text
+
+
+def test_a_broken_file_gets_the_fix_that_works(session: Session, data: Path) -> None:
+    """The starter files don't replace one that is there, so copying them fixed nothing (CH-292)."""
+    store = InMemoryKeyStore()
+    finish_setup(session, data, store)
+    (data / "profile/preferences.yaml").write_text("hard_constraint:\n  locations: [Boston]\n")
+    (data / "targets.yaml").write_text("targets:\n  - {nme: Acme, enabled: true}\n")
+    steps = gather_setup(session, store, lambda: False).steps
+    assert "hub profile show" in steps[3].fix and "Copy" not in steps[3].fix
+    assert "targets.yaml has invalid entries" in steps[5].detail and "0 companies" not in (
+        steps[5].detail
+    )
+    assert "Fix that entry" in steps[5].fix
+
+
+def test_the_alumni_step_works_as_it_is_written(session: Session) -> None:
+    view = gather_setup(session, InMemoryKeyStore(), lambda: False)
+    alumni = next(step for step in view.optional if step.title == "Alumni lists")
+    assert '--group "' in alumni.fix

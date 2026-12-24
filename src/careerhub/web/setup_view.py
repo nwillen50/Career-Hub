@@ -74,7 +74,7 @@ OPTIONAL = [
         "Apple Calendar for the weekly plan",
         "set `use_apple_calendar` to true in settings.json, run `hub plan`, and allow access.",
     ),
-    OptionalStep("Alumni lists", "`hub people import-alumni <file>`."),
+    OptionalStep("Alumni lists", '`hub people import-alumni <file> --group "Your school"`.'),
     OptionalStep("Run every night by itself", "`hub schedule install`, then the printed lines."),
 ]
 
@@ -124,13 +124,14 @@ def gather_setup(
                   "Put your files in `inputs/resume`, `inputs/transcript`, `inputs/linkedin` "
                   "in the data folder.")
     )  # fmt: skip
-    problem = ""
+    problem, broken = "", False
     try:
         has_files = load_profile_doc() is not None and load_preferences() is not None
         if not has_files:
             problem = "profile.md or preferences.yaml is missing."
     except (ProfileFileError, OSError, ValueError):  # ValueError: not valid UTF-8
         has_files, problem = False, "profile.md or preferences.yaml has a problem."
+        broken = True
     waiting = counts(session)["pending"]
     steps.append(
         SetupStep(
@@ -138,6 +139,7 @@ def gather_setup(
             has_files and waiting == 0,
             problem or (f"{waiting} facts are waiting for your review." if waiting else
                         "Both files are present and valid."),
+            "Run `hub profile show`: it names the file and the line to fix." if broken else
             "Copy the starter files from `docs/examples` to `profile/` and edit them (steps in "
             "`docs/setup.md`), then "
             "accept or reject the facts on the Profile tab.",
@@ -152,10 +154,13 @@ def gather_setup(
             "`hub profile ready`", ("/profile", "Profile"),
         )
     )  # fmt: skip
+    unreadable = ""
     try:
         followed = sum(1 for t in load_targets() if t.enabled)
-    except (TargetsError, OSError, ValueError):
-        followed = 0
+    except TargetsError as error:
+        followed, unreadable = 0, str(error)
+    except (OSError, ValueError):
+        followed, unreadable = 0, "targets.yaml has a problem."
     approved = session.scalar(
         select(func.count()).select_from(Source).where(Source.status == "approved",
                                                        Source.kind != "manual")
@@ -163,7 +168,9 @@ def gather_setup(
     steps.append(
         SetupStep(
             6, "Companies you follow, and an approved job source", followed > 0 and approved > 0,
-            f"{followed} companies followed; {approved} approved sources.",
+            f"{unreadable or f'{followed} companies followed;'} {approved} approved sources.",
+            "Fix that entry in `targets.yaml` in the data folder; `hub targets list` checks it."
+            if unreadable else
             "`hub targets import docs/seeds/engine-resident-companies.yaml`, "
             "`hub targets enable-matching`, `hub targets find-boards`, then "
             "approve what it found on System status.",

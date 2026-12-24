@@ -277,18 +277,15 @@ def _run(
             only_visible_copies(select(Job).where(Job.status != "closed")).order_by(Job.id)
         )
     )
-    jobs = extraction_order(jobs, _target_keys(aliases), aliases)
+    try:
+        followed = {company_key(t.name, aliases) for t in load_targets() if t.enabled}
+    except TargetsError as error:
+        followed = set()
+        report.problems.append(f"companies you follow are not read first: {error}")
+    jobs = extraction_order(jobs, followed, aliases)
     _understand_and_rank(session, setup, settings, jobs, report, light)
     for note, count in Counter(setup.router.skipped).items():
         report.problems.append(f"fell back past a model ({note}, {count}x)")
-
-
-def _target_keys(aliases: dict[str, str]) -> set[str]:
-    """Return the company keys of the targets the user switched on (none if the file is bad)."""
-    try:
-        return {company_key(t.name, aliases) for t in load_targets() if t.enabled}
-    except TargetsError:
-        return set()
 
 
 def extraction_order(jobs: list[Job], targets: set[str], aliases: dict[str, str]) -> list[Job]:

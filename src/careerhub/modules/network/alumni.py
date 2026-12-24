@@ -68,7 +68,7 @@ def _check(table: Table, path: Path, group: str | None) -> None:
     if "company" not in table.mapping:
         problems.append("Company")
     if "group" not in table.mapping and not (group and group.strip()):
-        problems.append("a Group column (or pass --group)")
+        problems.append('a Group column (or add --group "Your school")')
     if problems:
         raise ProfileFileError(f"{path.name} needs {', '.join(problems)}.")
 

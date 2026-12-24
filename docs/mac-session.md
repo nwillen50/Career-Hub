@@ -64,7 +64,7 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Put LinkedIn's `Connections.csv` in `inputs/linkedin/` and run
   `uv run hub people import-linkedin` (CH-231). Success: it says how many people it added, they
   appear on the Contacts tab, and a second run adds none.
-- [ ] Import an alumni list (`hub people import-alumni <file> --preview` first).
+- [ ] Import an alumni list (`hub people import-alumni <file> --group "Your school" --preview` first).
 - [ ] Approve one source (`hub sources list`, `hub sources approve <id>`), then
   `uv run hub ingest greenhouse --company <board>`.
 - [ ] `uv run hub nightly`, then open the shortlist page. Check explanations, warm paths, and the

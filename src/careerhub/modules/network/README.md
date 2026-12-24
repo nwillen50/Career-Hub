@@ -20,7 +20,7 @@ list you provide; nothing is scraped.
 ## Commands
 
 ```bash
-hub people import-alumni alumni.csv     # Name, Company, Group (+ Title, Email, URL)
+hub people import-alumni alumni.csv --group "Your school"   # or a Group column; Name and Company
 hub people find acme                    # by name or company
 hub people tag 12 former manager        # how you know them
 ```

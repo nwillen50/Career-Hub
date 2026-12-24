@@ -562,3 +562,11 @@ def test_a_score_model_that_may_not_see_the_data_does_not_stop_reading(env: Any)
     assert [p for p in report.problems if "check model_routes" in p] == [
         "scoring skipped: a 'score' provider may not see this data; check model_routes"
     ]
+
+
+def test_a_typo_in_the_companies_file_is_reported(env: Any) -> None:
+    engine, data = env
+    (data / "targets.yaml").write_text("targets:\n  - {nme: Acme, enabled: true}\n")
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
+    assert report.scored == 1
+    assert any("targets.yaml has invalid entries" in problem for problem in report.problems)
