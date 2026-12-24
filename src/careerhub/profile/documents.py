@@ -31,7 +31,7 @@ SUPPORTED = (".tex", ".pdf", ".docx", ".txt", ".md", *sorted(TEXTUTIL_FORMATS))
 
 
 _COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
-#: A line break, "\\" or "\\[2pt]". Read before commands: in "\\Python" there is no command "\Python".
+#: A line break: "\\" or "\\[2pt]". Read first, since "\\Python" holds no command "\Python".
 _LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]*\])?")
 _ENVIRONMENT = re.compile(r"\\(?:begin|end)\{[^}]*\}")
 _COMMAND_WITH_ARG = re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}")
