@@ -16,6 +16,8 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from careerhub.core.search import NO_DECOMPOSITION, fold
+
 #: ISO code -> common names (lowercase). The first name is shown to people.
 COUNTRIES: dict[str, tuple[str, ...]] = {
     "US": ("united states", "usa", "u.s.a.", "u.s.", "us", "america", "united states of america"),
@@ -251,13 +253,6 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
     return places
 
 
-# Letters that Unicode does not split into a base letter plus an accent, so NFKD alone leaves them.
-_NO_DECOMPOSITION = str.maketrans(
-    {"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe"}
-    | {"ð": "d", "þ": "th", "ı": "i", "ə": "e"}  # Icelandic, Turkish, Azerbaijani
-)
-
-
 def drop_accents(text: str) -> str:
     """Lowercase `text` and drop Latin accents only: other scripts and symbols are unchanged.
 
@@ -266,14 +261,7 @@ def drop_accents(text: str) -> str:
     """
     split = unicodedata.normalize("NFD", text.lower())
     kept = re.sub(r"[\u0300-\u036f]", "", split)
-    return unicodedata.normalize("NFC", kept).translate(_NO_DECOMPOSITION)
-
-
-def fold(text: str) -> str:
-    """Lowercase `text` and drop accents: "Zürich" equals "Zurich", "Łódź" equals "Lodz"."""
-    decomposed = unicodedata.normalize("NFKD", text.lower())
-    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
-    return stripped.translate(_NO_DECOMPOSITION)
+    return unicodedata.normalize("NFC", kept).translate(NO_DECOMPOSITION)
 
 
 #: Short forms that begin many city names, and the word they stand for.

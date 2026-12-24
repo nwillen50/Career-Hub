@@ -13,6 +13,7 @@ from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Interaction, Person
+from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
 from careerhub.modules.network.interactions import CHANNELS
 
@@ -69,14 +70,8 @@ def _matching(text: str) -> Select[Person]:
     query = select(Person).outerjoin(Company, Person.company_id == Company.id)
     if not text.strip():
         return query
-    # escape LIKE wildcards so a typed % or _ matches itself, not everyone
-    typed = text.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    like = f"%{typed}%"
     return query.where(
-        or_(
-            func.lower(Person.full_name).like(like, escape="\\"),
-            func.lower(Company.name).like(like, escape="\\"),
-        )
+        or_(contains(Person.full_name, text.strip()), contains(Company.name, text.strip()))
     )
 
 

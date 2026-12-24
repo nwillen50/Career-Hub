@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Person
+from careerhub.core.search import contains
 from careerhub.modules.network.schools import school_key
 
 
@@ -14,12 +15,12 @@ class UnknownPerson(KeyError):
 
 
 def find_people(session: Session, text: str, limit: int = 20) -> list[Person]:
-    """Return people whose name or company contains `text` (case-insensitive), by name."""
-    like = f"%{text.strip().lower()}%"
+    """Return people whose name or company contains `text` (ignoring case and accents), by name."""
+    wanted = text.strip()
     query = (
         select(Person)
         .outerjoin(Company, Person.company_id == Company.id)
-        .where(or_(func.lower(Person.full_name).like(like), func.lower(Company.name).like(like)))
+        .where(or_(contains(Person.full_name, wanted), contains(Company.name, wanted)))
         .order_by(Person.full_name, Person.id)
         .limit(limit)
     )

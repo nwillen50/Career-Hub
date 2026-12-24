@@ -67,7 +67,7 @@ def test_a_close_deadline_is_a_nudge_not_a_jump(session: Session) -> None:
         ("2026-12-23", 5, "The application deadline is tomorrow, so it ranks a little higher"),
         ("2026-12-25", 0, "The application deadline is in 3 days"),
         ("2027-02-01", 5, None),
-        ("2026-12-01", 5, None),
+        ("2026-12-01", 5, "The application deadline (Dec 1) has passed"),
     ],
 )
 def test_the_card_says_why_it_moved(

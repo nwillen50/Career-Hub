@@ -208,6 +208,9 @@ def _footnotes(
         when = {0: "today", 1: "tomorrow"}.get(left, f"in {left} days")
         moved = ", so it ranks a little higher" if adjustments["urgency_bonus"] > 0 else ""
         notes.append(f"The application deadline is {when}{moved}")
+    due = _deadline(job)
+    if due is not None and left is None:  # boards often keep listing a job after its deadline
+        notes.append(f"The application deadline ({due:%b} {due.day}) has passed")
     return tuple(notes)
 
 

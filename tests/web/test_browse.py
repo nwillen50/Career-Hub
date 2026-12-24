@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from test_today import add_job
 
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, Job, Source
+from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
@@ -96,8 +96,9 @@ def test_search_text_is_matched_literally_not_as_a_pattern_or_sql(session: Sessi
 
 
 def test_sorting_by_newest_company_and_deadline(session: Session) -> None:
-    a = add_job(session, 1, 90, company="Zed", deadline="2026-12-01")
-    b = add_job(session, 2, 80, company="Alpha", deadline="2026-11-01")
+    today = utcnow().date()  # far enough away that the time of day doesn't matter
+    a = add_job(session, 1, 90, company="Zed", deadline=str(today + timedelta(days=60)))
+    b = add_job(session, 2, 80, company="Alpha", deadline=str(today + timedelta(days=30)))
     c = add_job(session, 3, 70, company="Mid")
     a.first_seen_at = b.first_seen_at - timedelta(days=5)
     c.first_seen_at = b.first_seen_at + timedelta(days=5)
@@ -350,3 +351,26 @@ def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bo
     session.commit()
     if hour >= 20:
         assert len(gather_browse(session, query, now).cards) == (2 if shown else 0)
+
+
+def test_deadlines_that_have_passed_come_last(session: Session) -> None:
+    """After a few weeks they filled the first page of the deadline order (CH-279)."""
+    today = utcnow().date()
+    for n in range(1, 4):
+        add_job(session, n, 90, deadline=str(today - timedelta(days=n + 1)))
+    add_job(session, 4, 50)
+    add_job(session, 5, 40, deadline=str(today + timedelta(days=2)))
+    assert titles(session, sort="deadline")[:2] == ["Role 5", "Role 4"]
+
+
+def test_search_ignores_accents_and_case_in_any_alphabet(session: Session) -> None:
+    job = add_job(session, 1, 80, company="\u00d8rsted")
+    job.location = "Z\u00fcrich, Switzerland"
+    add_job(session, 2, 70, company="100% Data_Co")
+    session.commit()
+    for query in ({"place": "zurich"}, {"text": "\u00f8RSTED"}, {"company": "orsted"}):
+        assert titles(session, **query) == ["Role 1"]
+    assert titles(session, text="ZU\u0308RICH") == ["Role 1"]  # an accent typed on its own
+    for query in ({"company": "0% d"}, {"company": "a_c"}):
+        assert titles(session, **query) == ["Role 2"]
+    assert titles(session, company="a%c") == []

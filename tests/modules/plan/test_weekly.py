@@ -102,10 +102,11 @@ def test_tasks_come_from_the_shortlist_with_outreach_when_you_know_someone(
     job = ranked(session, deadline="2026-10-30")
     session.add(Person(full_name="Ada Sample", company_id=job.company_id, how_known="friend"))
     session.commit()
-    titles = [(t.title, t.minutes) for t in build_tasks(session, NY)]
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    titles = [(t.title, t.minutes) for t in build_tasks(session, NY, now=now)]
     assert ("Apply: Engineer at Acme", 90) in titles
     assert ("Message Ada Sample about Acme", 30) in titles
-    apply_task = next(t for t in build_tasks(session, NY) if t.title.startswith("Apply"))
+    apply_task = next(t for t in build_tasks(session, NY, now=now) if t.title.startswith("Apply"))
     assert apply_task.due == datetime(2026, 10, 31, 3, 59, tzinfo=UTC)  # 23:59 New York (EDT)
 
 
@@ -149,3 +150,27 @@ def test_hub_plan_command(
     (tmp_path / "settings.json").write_text(json.dumps({"calendar_files": ["/nope/missing.ics"]}))
     assert main(["plan"], store) == 1
     assert "Can't read a calendar file" in capsys.readouterr().out
+
+
+def test_jobs_past_their_deadline_leave_room_for_ones_that_can_be_planned(session: Session) -> None:
+    """Boards keep listing them; five of them left the plan empty (CH-279)."""
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    source = Source(kind="greenhouse", name="s", url="u", status="approved")
+    session.add(source)
+    session.commit()
+    deadlines = [None, "2026-10-20", *["2026-10-19"] * 6]
+    postings = [
+        NormalizedJob(f"Firm {n}", str(n), f"Role {n}", f"u{n}", "Boston", "T")
+        for n in range(len(deadlines))
+    ]
+    store_jobs(session, source, postings)
+    for job in session.scalars(select(Job)).all():
+        n = int(job.external_id)
+        job.structured_fields = {"fields": {"deadline": deadlines[n]}}
+        scored = Assessment(job_id=job.id, filter_passed=True, fit_score=50.0 + n, explanation="x")
+        session.add(scored)
+    session.commit()
+    assert [t.title for t in build_tasks(session, NY, now=now)] == [
+        "Apply: Role 1 at Firm 1",  # due today
+        "Apply: Role 0 at Firm 0",
+    ]

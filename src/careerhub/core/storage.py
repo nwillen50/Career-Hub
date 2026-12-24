@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from careerhub.core.paths import database_path
+from careerhub.core.search import fold
 from careerhub.core.secrets import KeyStore, get_or_create_database_key, is_valid_database_key
 
 #: How long a connection waits for another process's lock before giving up, in milliseconds.
@@ -69,6 +70,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         # x'...' passes the key as raw bytes, skipping the slow password-stretching step that
         # only human-chosen passwords need.
         conn.execute(f"PRAGMA key = \"x'{key}'\"")
+        conn.create_function("fold", 1, lambda t: None if t is None else fold(str(t)))
         try:
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
         except sqlcipher3.DatabaseError:

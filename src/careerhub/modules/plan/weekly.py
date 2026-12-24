@@ -140,6 +140,10 @@ def _find_spot(
     return reason
 
 
+#: More jobs than anyone has: the ranking is read whole, because many may have to be skipped.
+_EVERY_JOB = 1_000_000
+
+
 def end_of_day(day: date, zone: tzinfo) -> datetime:
     """Return the last instant of `day` in `zone`, as a UTC time (for deadlines)."""
     return datetime.combine(day, time(23, 59), zone).astimezone(UTC)
@@ -177,10 +181,17 @@ def build_tasks(
     done |= {job_id for job_id in session.scalars(applied) if job_id is not None}
     done |= set(session.scalars(copies))
     outreach: dict[int, PlanTask] = {}
-    ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
-    for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:
+    # Boards often keep listing a job after its deadline. It can't be planned any more, and must not
+    # take the place of one that can (CH-279).
+    ranked = ranked_jobs(session, _EVERY_JOB, **current_rank_adjustments())
+    todo = [
+        (job, assessment, due)
+        for job, assessment in ranked
+        if job.id not in done
+        and ((due := _deadline(job.structured_fields, zone)) is None or due >= now)
+    ]
+    for job, assessment, due in todo[: plan.tasks_per_plan]:
         score = assessment.fit_score or 0.0
-        due = _deadline(job.structured_fields, zone)
         label = f"{job.title} at {job.company.name}"
         tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]

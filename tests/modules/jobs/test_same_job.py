@@ -51,8 +51,9 @@ class Boards:
             ]
             store_jobs(self.session, source, jobs, now, partial=cut_off or source is self.search)
         scored = set(self.session.scalars(select(Assessment.job_id)))
+        deadline = (now + timedelta(days=4)).date().isoformat()  # never over during a test
         for job in self.session.scalars(select(Job)):
-            job.structured_fields = {"fields": {"deadline": "2026-12-05"}}
+            job.structured_fields = {"fields": {"deadline": deadline}}
             if job.id not in scored:
                 self.session.add(
                     Assessment(job_id=job.id, filter_passed=True, fit_score=80, explanation="x")

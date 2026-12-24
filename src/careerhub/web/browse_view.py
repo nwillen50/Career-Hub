@@ -16,11 +16,12 @@ from typing import Any, cast
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, String, func, or_, select
+from sqlalchemy import Select, String, case, func, or_, select
 from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Company, Job, Source, utcnow
+from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.store import only_visible_copies
@@ -160,12 +161,6 @@ class BrowseView:
         return self.query.page < self.pages
 
 
-def _like(text: str) -> str:
-    """Return `text` as a LIKE pattern that matches it literally anywhere."""
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
 def _posted(now: datetime) -> Any:
     """Return SQL for the day a job was posted: the source's date, else the user's day we saw it.
 
@@ -195,13 +190,12 @@ def _filtered(
         query = query.where(or_(Assessment.id.is_(None), Assessment.filter_passed.is_(True)))
     query = only_visible_copies(query)
     for word in q.text.split():  # every word must appear somewhere
-        pattern = _like(word)
         query = query.where(
             or_(
-                Job.title.ilike(pattern, escape="\\"),
-                Company.name.ilike(pattern, escape="\\"),
-                Job.location.ilike(pattern, escape="\\"),
-                summary.ilike(pattern, escape="\\"),
+                contains(Job.title, word),
+                contains(Company.name, word),
+                contains(Job.location, word),
+                contains(summary, word),
             )
         )
     if q.min_score is not None:
@@ -209,9 +203,9 @@ def _filtered(
     if q.max_score is not None:
         query = query.where(Assessment.fit_score <= q.max_score)
     if q.company:
-        query = query.where(Company.name.ilike(_like(q.company), escape="\\"))
+        query = query.where(contains(Company.name, q.company))
     if q.place:
-        query = query.where(Job.location.ilike(_like(q.place), escape="\\"))
+        query = query.where(contains(Job.location, q.place))
     if q.mode == "unknown":
         query = query.where(or_(mode.is_(None), mode == "unknown"))
     elif q.mode:
@@ -238,11 +232,14 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
     page = min(query.page, pages)
     deadline = func.json_extract(Job.structured_fields, "$.fields.deadline")
     posted = _posted(now)
+    today = now.astimezone(ZoneInfo(load_settings().timezone)).date().isoformat()
+    # Deadlines still ahead, soonest first; then jobs without one; then those whose has passed.
+    over = case((deadline.is_(None), 1), (deadline < today, 2), else_=0)
     order: tuple[Any, ...] = {
         "score": (Assessment.fit_score.desc().nulls_last(), posted.desc(), Job.id),
         "newest": (posted.desc(), Job.first_seen_at.desc(), Job.id),
-        "deadline": (deadline.is_(None), deadline, Assessment.fit_score.desc(), Job.id),
-        "company": (func.lower(Company.name), Assessment.fit_score.desc(), Job.id),
+        "deadline": (over, deadline, Assessment.fit_score.desc(), Job.id),
+        "company": (func.fold(Company.name), Assessment.fit_score.desc(), Job.id),
     }[query.sort]
     page_query = base.order_by(*order).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)
     rows = [(row[0], row[1]) for row in session.execute(page_query)]
