@@ -28,3 +28,7 @@ merged by mistake, nothing could say which jobs and people came from where.
 
 The Split button on the company view arrives with the interface work. A split after later edits
 is exact for what still sits where the merge put it, and leaves anything moved since.
+
+Changed Dec 24, 2026 (CH-281): a split also takes the jobs that arrived under the old name after the
+merge, by the company name their source gives (for Lever and Ashby, the board's name). People who
+arrived since stay, because nothing says which name they came under.
