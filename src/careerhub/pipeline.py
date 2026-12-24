@@ -167,7 +167,7 @@ def run_refresh(
     rewrites the shortlist page. No scoring, tailoring or backup, and no paid model calls. Raises
     `RunInProgress`, having done nothing, if another run is working.
     """
-    with only_run():
+    with only_run("refresh"):
         return _execute("refresh", engine, store, settings, client, now, light=True)
 
 
