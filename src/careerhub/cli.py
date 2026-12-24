@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+import shlex
 import sys
 from collections.abc import Callable
 from datetime import date, datetime
@@ -77,10 +78,12 @@ from careerhub.modules.jobs.manual import (
 from careerhub.modules.jobs.scoring import profile_snapshot
 from careerhub.modules.jobs.targets import (
     TargetsError,
+    copy_targets,
     load_targets,
     match_reason,
     merge_import,
     read_targets,
+    save_changes,
     save_targets,
     set_enabled,
     set_unsupported,
@@ -552,7 +555,7 @@ def _backup_list() -> int:
     if not found:
         print("No backups yet. The nightly run writes one.")
     for path in reversed(found):
-        print(f"{path}  ({path.stat().st_size // 1024} KB)")
+        print(f"{shlex.quote(str(path))}  ({path.stat().st_size // 1024} KB)")  # ready to paste
     return 0
 
 
@@ -570,8 +573,13 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
     total = sum(report.counts.values())
     print(f"Restored {backup.name} to {report.path}: {len(report.counts)} tables, {total} rows,")
     print("integrity check passed and row counts match the backup.")
-    print("Nothing was changed in your live data. To switch over, quit Career Hub, move")
-    print(f"{database_path()} aside, then copy {report.path} to that place.")
+    # The live database can have two side files (-wal, -shm) after a crash. Left in place, they make
+    # the restored one refuse to open, so all three move together (CH-273).
+    live, aside = database_path(), database_path().parent / f"replaced-{utcnow():%Y%m%dT%H%M%SZ}"
+    print("Nothing was changed in your live data. To switch over, quit Career Hub, then run:")
+    print(f"  mkdir {shlex.quote(str(aside))}")
+    print(f"  mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
+    print(f"  cp {shlex.quote(str(report.path))} {shlex.quote(str(live))}")
     return 0
 
 
@@ -829,11 +837,12 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
     try:
         targets = load_targets()
         try:
+            before = copy_targets(targets)
             report = find_boards(
                 session, targets, client, progress=lambda line: print(line, flush=True)
             )
         finally:
-            save_targets(targets)  # also when stopped with Ctrl-C: keep what was found
+            save_changes(before, targets)  # also when stopped with Ctrl-C: keep what was found
     except TargetsError as error:
         print(error)
         return 1
@@ -871,8 +880,9 @@ def _targets_add(session: Session, args: list[str], client: httpx.Client | None 
         return 2
     try:
         targets = load_targets()
+        before = copy_targets(targets)
         lines = track_company(session, targets, " ".join(words), url, client, _aliases())
-        save_targets(targets)
+        save_changes(before, targets)
     except TargetsError as error:
         print(error)
         return 1

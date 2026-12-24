@@ -67,7 +67,7 @@ from careerhub.modules.jobs.reactions import (
     reacted_job_ids,
     undo,
 )
-from careerhub.modules.jobs.targets import TargetsError, load_targets, save_targets
+from careerhub.modules.jobs.targets import TargetsError, copy_targets, load_targets, save_changes
 from careerhub.modules.network import UnknownPerson
 from careerhub.modules.network.interactions import (
     CHANNELS,
@@ -723,6 +723,7 @@ def create_app(
             name = job.company.name
             try:
                 targets = load_targets()
+                before = copy_targets(targets)
                 lines = track_company(
                     session,
                     targets,
@@ -731,7 +732,7 @@ def create_app(
                     track_client(),
                     (preferences.alias_keys() if (preferences := load_preferences()) else {}),
                 )
-                save_targets(targets)
+                save_changes(before, targets)
             except TargetsError:
                 lines = ["Your targets file has a problem, so nothing was changed."]
             except httpx.HTTPError:

@@ -90,6 +90,32 @@ def save_targets(targets: list[Target], path: Path | None = None) -> Path:
     return path
 
 
+def copy_targets(targets: list[Target]) -> list[Target]:
+    """Copy `targets` as they are now, to compare with after a long search (`save_changes`)."""
+    return [target.model_copy() for target in targets]
+
+
+def save_changes(before: list[Target], after: list[Target], path: Path | None = None) -> Path:
+    """Save what differs between `before` and `after`, keeping changes made to the file meanwhile.
+
+    A search for job boards takes minutes. Saving the whole list it started with dropped a company
+    followed in the browser during the search (CH-273).
+    """
+    old = {target.name: target for target in before}
+    now = {target.name: target for target in load_targets(path)}
+    for target in after:
+        if target.name not in old:
+            now.setdefault(target.name, target)
+        elif target.name in now:  # not one that was removed meanwhile
+            changed = {
+                name: value
+                for name, value in target.model_dump().items()
+                if value != getattr(old[target.name], name)
+            }
+            now[target.name] = now[target.name].model_copy(update=changed)
+    return save_targets(list(now.values()), path)
+
+
 def merge_import(existing: list[Target], incoming: list[Target]) -> tuple[list[Target], int]:
     """Add companies not already followed (matched by company key), disabled; return the count.
 
