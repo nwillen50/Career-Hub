@@ -41,8 +41,10 @@ _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.
 #: Tech names that look like web addresses and must stay (skills lists).
 _NOT_LINKS = frozenset({"asp.net", "vb.net", "socket.io", "node.js", "next.js", "vue.js"})
 # A phone number: optional country code, then 3-3-4 digits (or 3 digits in parentheses).
+# "617 - 555 - 0142" and "(617)  555-0142" count; "256 / 512 / 1024" (layer sizes) does not.
+_GAP = r"(?:[ \t]{0,2}[.-]{1,2}[ \t]{0,2}|[ \t]{2,3}|[\s./-]?)"
 _PHONE = re.compile(
-    r"(?<!\d)(?:\+\d{1,3}[\s./-]{0,3})?(?:\(\d{3}\)|\d{3})[\s./-]{0,3}\d{3}[\s./-]{0,3}\d{4}(?!\d)"
+    rf"(?<!\d)(?:\+\d{{1,3}}{_GAP})?(?:\(\d{{3}}\)|\d{{3}}){_GAP}\d{{3}}{_GAP}\d{{4}}(?!\d)"
 )
 # An international number written with country code and groups, like "+44 (0)20 7946 0958" or
 # "+33 1 42 68 53 00" (the area code can be one digit).
@@ -58,7 +60,13 @@ _UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
 _STREET = re.compile(
     r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,4}"
     r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl|"
-    r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy|square|sq|plaza)\b\.?" + _UNIT
+    r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy)\b\.?" + _UNIT
+)
+# "9 Harvard Square". Square is also an employer and a statistics word, so this one stays on a
+# single line, never starts from a year ("2024 Software Engineer, Square"), and skips "95 Chi Square tests".
+_SQUARE = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?!(?:Chi|Latin|Least|R)\b)"
+    r"(?:[A-Z][\w.'-]*[ \t]+){1,3}(?i:square|sq|plaza)\b\.?" + _UNIT
 )
 # A numbered street: "350 5th Avenue", "200 W 42nd St". "Place" and "Way" are left out, so an award
 # ("2024 1st Place") stays.
@@ -70,24 +78,25 @@ _NUMBERED_STREET = re.compile(
 )
 # The same with no capitals ("12 main street"), only for words that rarely mean anything else.
 _LOWER_STREET = re.compile(
-    r"\b\d{1,6}[a-z]?\s+(?:[a-z]+\s+){1,2}(?:street|avenue|ave|boulevard|blvd|parkway|pkwy)\b\.?"
-    + _UNIT
+    r"\b\d{1,6}[a-z]?\s+(?!wall street)(?:[a-z]+\s+){1,2}"
+    r"(?:street|avenue|ave|boulevard|blvd|parkway|pkwy)\b\.?" + _UNIT
 )
 #: A prize, not a place to live: "2025 Regional Hackathon First Place".
 _PRIZE = re.compile(r"\b(?:first|second|third|1st|2nd|3rd|\d{1,2}th)\s+place\b", re.IGNORECASE)
 # A state and its ZIP code. Each state's codes start with one digit, which tells "MA 02134" from a
 # course such as "CS 18000" or "MA 16100".
 _STATES = (
-    "CT MA ME NH NJ RI VT PR VI|DE NY PA|DC MD NC SC VA WV|AL FL GA MS TN|IN KY MI OH|"
-    "IA MN MT ND SD WI|IL KS MO NE|AR LA OK TX|AZ CO ID NM NV UT WY|AK CA HI OR WA GU"
-)
+    "CT MA ME NH NJ RI VT PR VI AE|DE NY PA|DC MD NC SC VA WV|AL FL GA MS TN AA|IN KY MI OH|"
+    "IA MN MT ND SD WI|IL KS MO NE|AR LA OK TX|AZ CO ID NM NV UT WY|AK CA HI OR WA GU AS MP AP"
+)  # AE, AA and AP are military addresses
 _STATE_ZIP = re.compile(
     r"\b(?:"
     + "|".join(
         rf"(?:{states.replace(' ', '|')})\s+{digit}"
         for digit, states in enumerate(_STATES.split("|"))
     )
-    + r")\d{4}(?:-\d{4})?\b"
+    + r"|TX\s+88(?=5)|NY\s+(?:00(?=5)|06(?=3)))"  # a few codes that break the rule
+    r"\d{3,4}(?:-\d{4})?\b"
 )
 
 
@@ -103,7 +112,7 @@ def _link_or_keep(match: re.Match[str]) -> str:
 
 def redact_address(text: str) -> str:
     """Remove street addresses and state-plus-ZIP endings."""
-    for pattern in (_NUMBERED_STREET, _STREET, _LOWER_STREET, _STATE_ZIP):
+    for pattern in (_NUMBERED_STREET, _STREET, _SQUARE, _LOWER_STREET, _STATE_ZIP):
         text = pattern.sub(
             lambda found: found.group(0) if _PRIZE.search(found.group(0)) else "[address]", text
         )
@@ -119,8 +128,9 @@ _ID_LABEL = (
 )
 # The value may be hidden in part ("***-**-6789") or written in groups ("900 12 3456").
 _LABELLED_ID = re.compile(
-    rf"(?i)\b({_ID_LABEL})\s*[:#]?\s*(?:[*\u2022x]{{2,}}[ -]?){{0,3}}[A-Za-z]{{0,3}}[\w-]*\d[\w-]*"
-    r"(?:[ \t]\d{2,9}(?![\w.,/-])){0,3}"
+    rf"(?i)\b({_ID_LABEL})\s*[:#]?\s*(?:"
+    r"[A-Za-z]?\d{2,4}(?: \d{2,4}(?![\w.,/-])){1,3}"  # only short groups: "900123456 2023 Fall"
+    r"|(?:[*\u2022x]{2,}[ -]?){0,3}[A-Za-z]{0,3}[\w-]*\d[\w-]*)"
 )
 _MASKED_SSN = re.compile(r"(?i)[*\u2022x]{3}[- ]?[*\u2022x]{2}[- ]?\d{4}(?!\d)")
 _DATE = (
