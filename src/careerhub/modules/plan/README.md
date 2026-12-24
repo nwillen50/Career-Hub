@@ -27,6 +27,9 @@ reason. See [ADR-0027](../../../../docs/decisions/0027-weekly-plan.md).
 A message to someone is left out when the Tracker says you reached out about a job at that company, or
 when any contact with someone there was logged in the last 30 days (CH-288).
 
+Jobs in your Tracker that you haven't applied to are planned first, those closing within a week before the
+others, also when they have no score. The best ranked jobs fill what is left (CH-296).
+
 ## Apple Calendar (CH-83)
 
 Set `use_apple_calendar: true` in `settings.json` (and optionally `apple_calendars: ["Home"]`; empty

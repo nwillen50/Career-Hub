@@ -13,7 +13,7 @@ import hashlib
 import math
 import re
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -145,6 +145,40 @@ class JobFields(BaseModel):
     role_focus: str | None = Field(default=None, max_length=120)
 
 
+#: A deadline this long before Career Hub first saw the posting can't be that posting's.
+_LONG_PAST = timedelta(days=180)
+
+
+def _states_day(text: str, day: date) -> bool:
+    """Say whether `text` has this day with its year ("Feb. 1, 2027", "1 February 2027")."""
+    month, number = rf"{day:%b}\w*\.?", rf"0?{day.day}(?:st|nd|rd|th)?"
+    forms = (
+        rf"{month}\s+{number},?\s+{day.year}",
+        rf"{number}\s+(?:of\s+)?{month},?\s+{day.year}",
+        rf"{day.isoformat()}",
+        rf"0?{day.month}/0?{day.day}/(?:{day.year}|{day:%y})",
+    )
+    return re.search(rf"\b(?:{'|'.join(forms)})\b", text, re.I) is not None
+
+
+def _deadline_year(job: Job, deadline: date | None) -> date | None:
+    """Return the deadline in the right year when the posting gives none (CH-296).
+
+    "Apply by February 1" leaves the year to the model, which doesn't know today's date. Read as
+    last year's, it would send a good job to the end of every list. The first such day after the
+    posting date is meant. A year that the posting does state is believed.
+    """
+    if deadline is None or _states_day(job.raw_text or "", deadline):
+        return deadline
+    earliest = job.posted_on or (job.first_seen_at.date() - _LONG_PAST)
+    try:
+        while deadline < earliest:
+            deadline = deadline.replace(year=deadline.year + 1)
+    except ValueError:  # February 29
+        return None
+    return deadline
+
+
 def posting_hash(job: Job) -> str:
     """Hash the posting as the model sees it, so changed text means re-extraction."""
     material = "\n".join([job.title, job.location or "", job.raw_text or ""])
@@ -188,6 +222,7 @@ def extract_and_save(
     ):
         return None
     fields = extract_fields(router, job, routes)
+    fields = fields.model_copy(update={"deadline": _deadline_year(job, fields.deadline)})
     job.structured_fields = {
         "fields": fields.model_dump(mode="json"),
         "prompt_version": PROMPT_VERSION,

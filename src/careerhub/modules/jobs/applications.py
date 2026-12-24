@@ -84,6 +84,8 @@ class TrackerRow:
     next_step: str | None
     deadline: str | None
     location: str | None = None
+    #: True when the posting is gone and the user hasn't applied: there is nothing to apply to.
+    posting_closed: bool = False
 
 
 def track(
@@ -328,6 +330,7 @@ def tracker_rows(
                 application.next_step,
                 _deadline(job),
                 job.location,
+                job.status == "closed" and application.status in TO_APPLY_STATUSES,
             )
         )
     return rows
@@ -352,7 +355,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "interviewing":
         return a.status == "interviewing"
     if view == "deadlines_week":
-        if a.status in CLOSED_STATUSES:
+        if a.status in CLOSED_STATUSES or job.status == "closed":
             return False
         try:
             due = date.fromisoformat((_deadline(job) or "")[:10])  # "...T17:00" is that day
@@ -361,9 +364,8 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
         today = user_day(now)
         return today <= due <= today + timedelta(days=7)
     if view == "interested_stale":
-        return a.status == "interested" and a.created_at <= now - timedelta(
-            days=STALE_INTEREST_DAYS
-        )
+        long_ago = now - timedelta(days=STALE_INTEREST_DAYS)
+        return a.status == "interested" and a.created_at <= long_ago and job.status != "closed"
     if view == "warm_path":
         return bool(warm_paths(session, job.company_id, limit=1, now=now))
     return a.status == "interested"  # "interested"

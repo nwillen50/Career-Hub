@@ -132,7 +132,8 @@ def store_jobs(
 
     Normally the listing is complete, so a job missing from it is closed. With `partial=True` (a
     search API that never lists everything, ADR-0011), nothing is closed because it is missing;
-    a job closes only after `PARTIAL_CLOSE_DAYS` days without being seen again. With
+    a job closes only after `PARTIAL_CLOSE_DAYS` days without being seen again, or at once when the
+    company's own board has closed it (CH-296). With
     `close_missing=False` (jobs the user added by hand) nothing is ever closed by a listing.
     `still_listed` are ids the source lists but whose postings could not be read: those jobs keep
     what was saved and count as seen.
@@ -210,13 +211,14 @@ def store_jobs(
         duplicates += original is not None
     gone: list[int] = []
     cutoff = now - timedelta(days=PARTIAL_CLOSE_DAYS)
+    ended = _ended_at_the_company(session, source) if source.kind in SEARCH_KINDS else set()
     for external_id, job in existing.items():
         if external_id in still_listed and job.status != "closed":
             job.last_seen_at = now
             continue
         if not close_missing or external_id in listed or job.status == "closed":
             continue
-        if not partial or job.last_seen_at <= cutoff:
+        if not partial or job.last_seen_at <= cutoff or job.id in ended:
             job.status = "closed"
             gone.append(job.id)
     closed = len(gone)
@@ -225,6 +227,31 @@ def store_jobs(
     session.commit()
     suggest_merges(session)
     return IngestReport(new, seen_again, reopened, closed, duplicates)
+
+
+def _ended_at_the_company(session: Session, search: Source) -> set[int]:
+    """Return the postings at a search site whose company, on a board the user follows, closed them.
+
+    A posting that another followed board still has open is not one of them.
+    """
+    session.flush()
+    boards = select(Source.id).where(
+        Source.kind.not_in((*SEARCH_KINDS, "manual")), Source.status == "approved"
+    )
+    found = {True: set[int](), False: set[int]()}
+    board, copy = aliased(Job), aliased(Job)
+    for link in (
+        board.id == copy.duplicate_of_id,
+        board.duplicate_of_id == copy.id,
+        board.duplicate_of_id == copy.duplicate_of_id,
+    ):
+        for job_id, closed in session.execute(
+            select(copy.id, board.status == "closed").where(
+                link, copy.source_id == search.id, board.source_id.in_(boards)
+            )
+        ):
+            found[bool(closed)].add(job_id)
+    return found[True] - found[False]
 
 
 def _original(session: Session, key: str, source: Source, here: Collection[str]) -> Job | None:

@@ -244,3 +244,13 @@ answers, as with no internet (CH-256).
 
 `hub targets find-boards` prints a first line with the longest it could take, then "Checking <name> (3 of 44)..."
 and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
+
+## Deadlines and closings (CH-296)
+
+- A deadline written without a year ("by February 1") is saved as the first such day after the posting date.
+  A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
+  list.
+- When the company's own board has closed a job and the search site's list no longer has it, its copy there
+  closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
+  (ADR-0025).
+- The Tracker says when a posting you haven't applied to has closed.

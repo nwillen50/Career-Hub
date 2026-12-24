@@ -21,6 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock, utcnow
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -208,8 +209,25 @@ def build_tasks(
         if job.id not in done
         and ((due := _deadline(job.structured_fields, zone)) is None or due >= now)
     ]
-    for job, assessment, due in todo[: plan.tasks_per_plan]:
-        score = assessment.fit_score or 0.0
+    # The jobs the user chose come first, and of those the ones that close this week (CH-296).
+    chosen = _chosen_jobs(session)
+    known = {job.dedupe_key for job, _, _ in todo}
+    waiting: list[tuple[Job, float, datetime | None]] = [
+        (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
+    ]
+    for job in chosen:  # one with no score yet, or that no longer passes the filters
+        due = _deadline(job.structured_fields, zone)
+        if job.dedupe_key not in known and job.id not in done and (due is None or due >= now):
+            waiting.append((job, 0.0, due))
+    wanted = {job.dedupe_key for job in chosen}
+    week = now + timedelta(days=7)
+    waiting.sort(
+        key=lambda row: (
+            row[0].dedupe_key not in wanted,
+            not (row[0].dedupe_key in wanted and row[2] is not None and row[2] <= week),
+        )
+    )
+    for job, score, due in waiting[: plan.tasks_per_plan]:
         label = f"{job.title} at {job.company.name}"
         tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]
@@ -229,6 +247,18 @@ def build_tasks(
             outreach[job.company_id] = task
     tasks += outreach.values()
     return tasks
+
+
+def _chosen_jobs(session: Session) -> list[Job]:
+    """Return the open jobs in the Tracker that the user still has to apply to."""
+    return list(
+        session.scalars(
+            select(Job)
+            .join(Application, Application.job_id == Job.id)
+            .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed")
+            .order_by(Job.id)
+        )
+    )
 
 
 def _message_order(task: PlanTask, now: datetime) -> tuple[int, float]:

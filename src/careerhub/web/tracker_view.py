@@ -40,6 +40,7 @@ class RowView:
     next_step: str
     overdue: bool
     location: str = ""
+    posting_closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ def to_rows(rows: list[TrackerRow], query: TrackerQuery, now: datetime) -> list[
             and r.follow_up_due <= now
             and r.status not in CLOSED_STATUSES,
             r.location or "",
+            r.posting_closed,
         )
         for r in rows
     ]

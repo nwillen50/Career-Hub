@@ -10,7 +10,7 @@
     </form>
     {{ row.company }}
   </td>
-  <td><a href="/jobs/{{ row.job_id }}">{{ row.title }}</a></td>
+  <td><a href="/jobs/{{ row.job_id }}">{{ row.title }}</a>{% if row.posting_closed %}<br><span class="muted">The posting has closed</span>{% endif %}</td>
   <td>
     <select name="status" form="row-{{ row.application_id }}" aria-label="Status for {{ row.title }} at {{ row.company }}">
       {% for key, label in status_choices %}<option value="{{ key }}"{% if key == row.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
