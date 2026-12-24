@@ -20,8 +20,8 @@ DEGREE_ORDER = ("none", "associate", "bachelor", "master", "phd")
 _TOKENS = {
     "phd": {"phd", "doctor", "doctorate", "doctoral", "dphil", "edd"},
     "master": set(
-        "master masters ms msc ma mba meng mfa mphil msw mse mscs mtech mcs mph mpp mpa macc march "
-        "med mres sm".split()
+        "master masters ms msc ma mba meng mfa mphil msw mscs mtech mcs mph mpp mpa macc mres "
+        "sm".split()
     ),
     "bachelor": set(
         "bachelor bachelors baccalaureate bs bsc ba beng bse bfa sb ab bba bsba btech bscs bsee "
@@ -29,14 +29,17 @@ _TOKENS = {
     ),
     "associate": {"associate", "associates", "aa", "aas"},
 }
-
+#: Master's degrees whose letters also mean something else ("Pre-Med", "March 2027", the department
+#: in "B.S. MSE"): they count only as the first word, or written with dots ("B.S. and M.Arch").
+_FIRST_ONLY = {"march", "med", "mse"}
+_DOTTED = re.compile(r"(?i)\bm\.\s?(?:arch|ed|s\.\s?e)\b")
 
 #: "B. S.", "M. Sc." and "Ph. D." are "BS", "MSc" and "PhD".
 _SPACED = re.compile(r"\b(ph|[a-z])\.\s+(?=(?:[a-z]|sc|tech|eng|com|arch|ed|phil)\b)")
 #: Schooling that is no degree, so not being able to read its level says nothing.
 _NO_DEGREE = re.compile(
     r"(?i)\b(?:high school|secondary school|ged|certificate|certification|exchange|study abroad"
-    r"|visiting|summer|bootcamp|non-degree|minor)\b"
+    r"|visiting|summer|bootcamp|non-degree)\b|^\s*minor\b"
 )
 
 
@@ -55,7 +58,10 @@ class Eligibility:
 def degree_level(text: str) -> str | None:
     """Return "associate", "bachelor", "master", or "phd" for a degree description, else None."""
     joined = _SPACED.sub(r"\1", text.lower()).replace(".", "")
-    words = set(re.sub(r"[^a-z\s]", " ", joined.replace("'", "")).split())
+    spelled = re.sub(r"[^a-z\s]", " ", joined.replace("'", "")).split()
+    words = set(spelled)
+    if _DOTTED.search(text) or (spelled and spelled[0] in _FIRST_ONLY):
+        words.add("master")
     for level in ("phd", "master", "bachelor", "associate"):  # highest first
         if words & _TOKENS[level]:
             return level
@@ -122,6 +128,16 @@ def rank(level: str | None) -> int:
     return DEGREE_ORDER.index(level) if level in DEGREE_ORDER else -1
 
 
+def _same_degree(entry: tuple[str, date | None], school: str, when: date | None) -> bool:
+    """Say whether an entry (school, graduation) and a resume's degree are the same one."""
+    name, graduation = entry
+    if " ".join(name.casefold().split()) != " ".join(school.casefold().split()):
+        return False
+    if graduation is None or when is None:
+        return True
+    return (graduation.year, graduation.month) == (when.year, when.month)
+
+
 def eligibility_from(
     doc: ProfileDoc,
     preferences: Preferences | None,
@@ -135,11 +151,11 @@ def eligibility_from(
     """
     best: str | None = None
     graduation: date | None = None
-    unread: list[date | None] = []
+    unread: list[tuple[str, date | None]] = []  # (school, graduation)
     for entry in doc.education:
         level = degree_level(entry.degree)
         if level is None and not _NO_DEGREE.search(entry.degree):
-            unread.append(entry.graduation)
+            unread.append((entry.school, entry.graduation))
         elif rank(level) > rank(best):
             best, graduation = level, entry.graduation
         elif (
@@ -151,17 +167,22 @@ def eligibility_from(
     # Accepted resume facts: profile.md wins, so they only raise the level or fill a missing date.
     for fact in extra_education or []:
         level, when = education_level(fact), parse_graduation(fact.graduation)
+        if level is not None:  # the resume may word a degree clearly that profile.md doesn't
+            same = [e for e in unread if _same_degree(e, fact.school, when)]
+            unread = [e for e in unread if e not in same]
+            when = next((d for _, d in same if d), when)  # profile.md's date wins
         if level is None and best in (None, "associate"):
             if not _NO_DEGREE.search(f"{fact.degree or ''} {fact.school}"):
-                unread.append(when)
+                unread.append((fact.school, when))
         elif rank(level) > rank(best):
             best, graduation = level, when
         elif level == best and graduation is None:
             graduation = when
     if unread and best != "phd":
         best = None
-        dates = [*unread, *([graduation] if graduation else [])]
-        graduation = None if None in unread else max(d for d in dates if d is not None)
+        dates = [when for _, when in unread]
+        known = [d for d in (*dates, graduation) if d is not None]
+        graduation = None if None in dates else max(known)
     authorization = preferences.work_authorization if preferences else None
     rights = set(preferences.work_rights) if preferences else set()
     if authorization in ("us_citizen", "work_authorized"):
