@@ -449,6 +449,7 @@ def create_app(
                 "sections": SECTION_LABELS,
                 "section": chosen,
                 "jobs": cards,
+                "all_handled": data.all_handled,
                 "by_place": by_place,
                 "place_groups": group_by_place([c.entry.location for c in cards])
                 if by_place

@@ -32,6 +32,7 @@ from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
 from careerhub.modules.jobs.muse import VIA
+from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, is_internship, ranked_jobs
 from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.jobs.visa import visa_flag
@@ -368,9 +369,9 @@ def render_shortlist(data: ShortlistData, now: datetime) -> str:
         )
     if not data.entries:
         parts.append(
-            '<section class="card"><h2>Nothing to show yet</h2><p>No jobs have been ranked. '
-            "Check that a source is approved (<code>hub sources list</code>) and that the nightly "
-            "run has completed.</p></section>"
+            '<section class="card"><h2>Nothing to show yet</h2><p>No ranked job is waiting for '
+            "you. If you haven't dealt with them all in the app, check that a source is approved "
+            "(<code>hub sources list</code>) and that the nightly run has completed.</p></section>"
         )
     if data.group_by == "place" and data.entries:
         parts.append(_render_grouped(data))
@@ -511,10 +512,13 @@ def shortlist_path() -> Path:
 
 
 def write_shortlist(session: Session, now: datetime, path: Path | None = None) -> Path:
-    """Build the page from the database and write it, readable only by the user."""
+    """Build the page from the database and write it, readable only by the user.
+
+    Like Today, it leaves out jobs already reacted to or tracked (CH-291).
+    """
     path = path or shortlist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    html = render_shortlist(gather_shortlist(session, now=now), now)
+    html = render_shortlist(gather_shortlist(session, now=now, hide=handled_job_ids(session)), now)
     copy_fonts(path.parent / "fonts")
     temporary = path.with_suffix(".tmp")
     write_private(temporary, html)

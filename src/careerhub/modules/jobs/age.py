@@ -54,6 +54,12 @@ def days_left(job: Job, now: datetime, zone: tzinfo) -> int | None:
     return left if left >= 0 else None
 
 
+def deadline_passed(job: Job, now: datetime, zone: tzinfo) -> bool:
+    """Say whether the posting's application deadline was before today, by the user's day."""
+    deadline = _parse(((job.structured_fields or {}).get("fields") or {}).get("deadline"))
+    return deadline is not None and deadline < now.astimezone(zone).date()
+
+
 def stated_date(payload: object, zone: tzinfo = UTC) -> date | None:
     """Return the posting date in a source's record, or None if it has none (or a future one).
 

@@ -91,6 +91,8 @@ class TodayData:
     explore: list[tuple[ShortlistEntry, str]] = field(default_factory=list)
     #: `now` in the user's timezone (the page's date and "overdue" days come from this).
     local_now: datetime | None = None
+    #: True when jobs are ranked but the user has dealt with every one of them.
+    all_handled: bool = False
 
     @property
     def jobs(self) -> list[ShortlistEntry]:
@@ -111,6 +113,7 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     settled = settled_job_ids(session)
     shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
+    entries_left = bool(shortlist.entries)
     shown = [entry.job_id or 0 for entry in shortlist.entries]
     picks = current_picks(session, local.date(), settings.exploration_picks, shown)
     entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
@@ -120,6 +123,7 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
         *_follow_ups(session, now, zone),
         _deadlines(session, local.date(), settled),
         local_now=local,
+        all_handled=not entries_left and bool(ranked_jobs(session, 1)),
         explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
 

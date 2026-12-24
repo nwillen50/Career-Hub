@@ -16,7 +16,8 @@ inputs existed. Deadlines are read from postings now. Nothing yet says how likel
    deadline is at most `urgent_within_days` (default 7) days away gains `urgency_bonus_points`
    (default 5 of 100) in `ranked_jobs`. The stored fit score never changes.
 2. **Days are the user's days** (the `timezone` setting), and today counts. A deadline that has passed
-   adds nothing.
+   adds nothing. Since CH-291 such a job also comes after the others, because boards often keep
+   listing it. It is still never hidden.
 3. **The card says so** in the same muted line as the age: "The application deadline is in 3 days, so
    it ranks a little higher".
 4. **Odds stay out** until there are outcomes to learn from. Recruiting timelines stay out: no source

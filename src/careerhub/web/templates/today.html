@@ -35,7 +35,8 @@
   {% else %}
   {% for entry in jobs %}{{ job_card(entry, loop.index, csrf) }}
   {% else %}
-  <p class="card">Nothing ranked yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.</p>
+  {% if all_handled %}<p class="card">You have dealt with every ranked job. New ones appear after the next run, and all of them are in <a href="/browse">Browse</a>.</p>
+  {% else %}<p class="card">Nothing ranked yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.</p>{% endif %}
   {% endfor %}
   {% endif %}
 </section>

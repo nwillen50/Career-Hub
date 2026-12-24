@@ -201,7 +201,7 @@ def build_tasks(
     outreach: dict[int, PlanTask] = {}
     # Boards often keep listing a job after its deadline. It can't be planned any more, and must not
     # take the place of one that can (CH-279).
-    ranked = ranked_jobs(session, _EVERY_JOB, **current_rank_adjustments())
+    ranked = ranked_jobs(session, _EVERY_JOB, now=now, **current_rank_adjustments())
     todo = [
         (job, assessment, due)
         for job, assessment in ranked

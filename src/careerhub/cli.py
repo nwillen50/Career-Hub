@@ -111,6 +111,7 @@ from careerhub.modules.network.schools_table import ambiguous_choices
 from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_run
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
+from careerhub.modules.plan.kept import minutes_done_this_week
 from careerhub.pipeline import run_nightly, run_refresh
 from careerhub.power import keep_awake, read_power_source
 from careerhub.profile.changes import check, force_rescore
@@ -368,6 +369,8 @@ def _plan(session: Session) -> int:
     settings = load_settings()
     preferences = load_preferences()
     budget = preferences.weekly_time_budget_hours if preferences else 5.0
+    done = minutes_done_this_week(session, utcnow())  # like the Plan tab (CH-291)
+    budget = round(max(budget - done / 60, 0.0), 2)
     try:
         plan = suggest_week(
             session, settings, budget, utcnow(), preferences.plan if preferences else None
@@ -377,7 +380,8 @@ def _plan(session: Session) -> int:
         return 1
     zone = ZoneInfo(settings.timezone)
     hours, minutes = divmod(plan.planned_minutes, 60)
-    print(f"Suggested plan ({hours}h{minutes:02d}m of {budget:g}h):")
+    spent = f" left; {done} minutes done this week" if done else ""
+    print(f"Suggested plan ({hours}h{minutes:02d}m of {budget:g}h{spent}):")
     print(_plan_sources(preferences))
     for problem in plan.problems:
         print(f"  Problem: {problem}")

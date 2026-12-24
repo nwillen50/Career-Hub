@@ -60,14 +60,13 @@ from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.scoring import (
     ScoringError,
-    current_rank_adjustments,
     profile_snapshot,
-    ranked_jobs,
     score_job,
 )
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.jobs.targets import TargetsError, load_targets
+from careerhub.modules.jobs.todo import jobs_to_prepare
 from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
@@ -533,9 +532,10 @@ def _tailor_top_jobs(
     doc: ProfileDoc,
     report: NightlyReport,
 ) -> None:
-    """Write tailoring notes for the shortlist's jobs, if a 'tailor' route and a resume exist.
+    """Write tailoring notes for the jobs the user chose and the ones on Today.
 
-    Optional: with no 'tailor' route configured this does nothing and says nothing.
+    Optional: with no 'tailor' route configured this does nothing and says nothing. It also needs a
+    resume.
     """
     try:
         routes = routes_for(settings, "tailor", setup.built)
@@ -551,7 +551,7 @@ def _tailor_top_jobs(
         return
     failures = 0
     epoch = profile_epoch(session, settings, doc, load_preferences())
-    for job, _assessment in ranked_jobs(session, MAX_JOBS, **current_rank_adjustments()):
+    for job, _assessment in jobs_to_prepare(session, MAX_JOBS):
         try:
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):
                 report.tailored += 1

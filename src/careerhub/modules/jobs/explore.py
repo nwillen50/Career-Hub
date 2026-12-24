@@ -16,7 +16,8 @@ from datetime import date, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Application, Assessment, ExplorationPick, Feedback, Job
+from careerhub.core.models import Application, Assessment, ExplorationPick, Feedback, Job, utcnow
+from careerhub.modules.jobs.age import deadline_passed
 from careerhub.modules.jobs.places import drop_accents
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
@@ -90,9 +91,10 @@ def choose(
     already = set(
         session.scalars(select(Job.dedupe_key).where(Job.id.in_(picked) | Job.id.in_(handled)))
     )
+    now, adjustments = utcnow(), current_rank_adjustments()
     ranked: list[tuple[Job, Assessment]] = [
         row
-        for row in ranked_jobs(session, MAX_SCAN + len(handled), **current_rank_adjustments())
+        for row in ranked_jobs(session, MAX_SCAN + len(handled), **adjustments)
         if row[0].id not in handled
     ]
     usual, rest = ranked[:USUAL], ranked[USUAL:]
@@ -105,6 +107,8 @@ def choose(
     new_company: list[tuple[Job, str]] = []
     for job, assessment in rest:  # already best first
         words = topic_words(role_focus(job))
+        if deadline_passed(job, now, adjustments["zone"]):
+            continue
         if job.dedupe_key in already or (assessment.fit_score or 0) < min_score:
             continue
         if (words | {_phrase(role_focus(job))}) & refused:

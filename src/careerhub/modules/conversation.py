@@ -20,7 +20,8 @@ from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolat
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
 from careerhub.modules.jobs.believable import believable_facts
-from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs, rubric_text
+from careerhub.modules.jobs.scoring import rubric_text
+from careerhub.modules.jobs.todo import undecided_jobs
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
@@ -75,7 +76,7 @@ def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str
 def build_context(
     session: Session, rubric: Rubric | None, name: str, aliases: Sequence[str], job_id: int | None
 ) -> str:
-    """Describe the job (or the top jobs) and the rubric, with personal details removed."""
+    """Describe the job (or the jobs on Today) and the rubric, with personal details removed."""
     blocks = []
     if job_id is not None:
         job = session.get(Job, job_id)
@@ -86,13 +87,13 @@ def build_context(
             blocks.append(_job_block(job, assessment, None))
     else:
         for rank, (job, assessment) in enumerate(
-            ranked_jobs(session, TOP_JOBS_IN_CONTEXT, **current_rank_adjustments()), start=1
+            undecided_jobs(session, TOP_JOBS_IN_CONTEXT), start=1
         ):
             blocks.append(_job_block(job, assessment, rank))
     if rubric is not None:
         # the whole context goes through personal_text below, which also covers the rubric
         blocks.append("How jobs are scored (the rubric):\n" + rubric_text(rubric))
-    return personal_text("\n\n".join(blocks) or "No ranked jobs yet.", name, aliases)
+    return personal_text("\n\n".join(blocks) or "No ranked jobs are waiting.", name, aliases)
 
 
 def recent_messages(session: Session, job_id: int | None = None) -> list[ConversationMessage]:
