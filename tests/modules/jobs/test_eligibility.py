@@ -277,6 +277,15 @@ def test_not_saying_where_you_can_work_hides_nothing() -> None:
         ("M.Arch", "master"),
         ("B.S. and M.Arch.", "master"),
         ("M.S.E. in Robotics", "master"),
+        ("MSE in Robotics", "master"),
+        ("BSE and MSE in Computer Science", "master"),
+        ("BSE/MSE Robotics", "master"),
+        ("B.S.E., MSE", "master"),
+        ("BA English, MEd Curriculum", "master"),
+        ("B.S. in MSE", "bachelor"),
+        ("BS Medical Laboratory Science (Med Tech)", "bachelor"),
+        ("B.S. Materials Science and Engineering (MSE)", "bachelor"),
+        ("BArch, March 2027", "bachelor"),
         ("BS/MS Computer Science", "master"),
     ],
 )
@@ -292,3 +301,19 @@ def test_a_resume_that_words_the_same_degree_clearly_settles_it() -> None:
     earlier = fact.model_copy(update={"degree": "Associate of Arts", "graduation": "May 2025"})
     me = eligibility_from(ProfileDoc(name="J", education=[vague]), None, [earlier])
     assert me.highest_degree is None  # another degree from the same school settles nothing
+
+
+@pytest.mark.parametrize("minor", ["Mathematics Minor", "Undergraduate minor in Math", "Minor: CS"])
+def test_a_minor_listed_on_its_own_changes_nothing(minor: str) -> None:
+    bachelor = Education(school="State", degree="B.S. CS", graduation=date(2027, 5, 15))
+    doc = ProfileDoc(name="J", education=[bachelor, Education(school="State", degree=minor)])
+    me = eligibility_from(doc, None)
+    assert (me.highest_degree, me.graduation) == ("bachelor", date(2027, 5, 15))
+
+
+def test_a_resume_degree_profile_md_has_too_settles_no_other_one() -> None:
+    first = Education(school="Tufts", degree="B.S. CS", graduation=date(2024, 5, 1))
+    second = Education(school="Tufts", degree="Joint Concentration")
+    fact = EducationFact(school="Tufts", degree="B.S. Computer Science", graduation="May 2024")
+    me = eligibility_from(ProfileDoc(name="J", education=[first, second]), None, [fact])
+    assert me.highest_degree is None  # the second may be a master's
