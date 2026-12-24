@@ -139,7 +139,7 @@ def test_review_findings_facts_that_no_longer_fit_the_schema_do_not_crash_the_ta
     write_files(session)
     row = ProfileExtraction(
         kind="resume", file_sha256="c" * 64, prompt_version=1, status="pending",
-        facts={"gpa": "not a number", "skills": 5},
+        facts={"courses": [{"no title": 1}]},
     )  # fmt: skip
     session.add(row)
     session.commit()
