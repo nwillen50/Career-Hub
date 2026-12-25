@@ -26,6 +26,7 @@ from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     CA_PROVINCES,
+    COUNTRIES,
     US_STATES,
     Place,
     city_country,
@@ -101,12 +102,14 @@ ABBREVIATIONS = {
 BUILT_IN_PLACES = (
     ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
      "staten island", "long island city"),
-    ("san francisco", "sf", "bay area", "south san francisco"),
+    ("san francisco", "sf", "bay area", "south san francisco", "san francisco bay area",
+     "sf bay area"),
+    ("bangalore", "bengaluru"), ("munich", "munchen", "muenchen"), ("zurich", "zuerich"),
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
     # With the state, because Cambridge is also in England and Somerville also in New Jersey.
     (
-        "boston", "greater boston",
+        "boston", "greater boston", "greater boston area", "boston area",
         "cambridge ma", "cambridge mass", "cambridge massachusetts",
         "somerville ma", "somerville mass", "somerville massachusetts",
         "brookline ma", "brookline mass", "brookline massachusetts",
@@ -114,6 +117,19 @@ BUILT_IN_PLACES = (
 )  # fmt: skip
 #: Places that name no place ("Multiple locations"), so they can't be outside yours.
 _VAGUE = re.compile(r"\b(?:multiple|various|several|flexible|nationwide|distributed|tbd)\b", re.I)
+#: Cities in New York State that aren't in New York City. In "SoHo, New York" the first part isn't
+#: one of them, so a model reads the posting before the place rules it out (CH-304).
+_UPSTATE = frozenset({
+    "albany", "armonk", "binghamton", "buffalo", "corning", "garden city", "hauppauge", "ithaca",
+    "melville", "new rochelle", "niagara falls", "poughkeepsie", "rochester", "rye",
+    "saratoga springs", "schenectady", "stony brook", "syracuse", "tarrytown", "troy", "utica",
+    "white plains", "yonkers",
+})  # fmt: skip
+#: An office or a part of a country, with no city: "Headquarters, United States".
+_NO_CITY = re.compile(
+    r"(?:the )?(?:hq|headquarters|(?:any|all|main|head|corporate)(?: us)? offices?|new england"
+    r"|(?:us )?(?:(?:north|south|mid)?(?:east|west)|north|south|central|midwest)(?: coast)?)"
+)
 _REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
 #: "Member of Technical Staff" is what many startups call every engineer, new graduates too.
 _TECHNICAL_STAFF = ["technical", "staff"]
@@ -210,6 +226,32 @@ def _says(names: Iterable[str], text: str) -> bool:
     return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
 
 
+def _is_new_york(wanted: Place) -> bool:
+    """Say whether the wanted place is New York City, by any of its names."""
+    return place_key(wanted.city or "") in BUILT_IN_PLACES[0] and wanted.country in ("US", None)
+
+
+def _in_a_list(city: str, mine: Place, place: Place) -> bool:
+    """Say whether the wanted city is one of several with commas: "Boston, New York, NY"."""
+    names, home = {city, *_metro_names(city)}, mine.country or city_country(mine.city)
+    parts = [part.strip() for part in place_key(place.text).split(",")]
+    for i, part in enumerate(parts[:60]):
+        others = [p for p in parts[:i] if city_country(p) and p not in names]
+        if part not in names or part == "washington":
+            continue
+        if state_code(part.upper()) is not None and not others:
+            continue  # the state of "Rochester, New York", but not of "Boston, New York"
+        after = parts[i + 1] if i + 1 < len(parts) else ""
+        known = city_country(after) is not None and after not in names
+        if known and (state_code(after) is None or city_country(city) is not None):
+            return True  # another city follows
+        if parts[i + 1 : i + 3] == ["washington", "dc"]:
+            return True
+        if i and home is not None and (not after or after in COUNTRIES.get(home, ())):
+            return True
+    return False
+
+
 def _names_mine_later(city: str, mine: Place, place: Place) -> bool:
     """Say whether the wanted city comes after something else: "HQ - New York, NY" (CH-302).
 
@@ -218,7 +260,8 @@ def _names_mine_later(city: str, mine: Place, place: Place) -> bool:
     "New York" of "Rochester, New York" is the state.
     """
     text = place_key(place.text)
-    if home := state_code(mine.region):
+    new_york = "NY" if _is_new_york(mine) and mine.country else None  # "New York, USA"
+    if home := state_code(mine.region) or new_york:
         names = {city, *_metro_names(city)}
         spelled = (home, US_STATES.get(home) or CA_PROVINCES.get(home, ""))
         with_state = [f"{name} {state}" for name in names for state in spelled]
@@ -245,7 +288,9 @@ def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
     if mine.city is None and mine.region is not None:  # a whole state: "New York", "California"
         if state is not None and state == mine.region and place.country == mine.country:
             return True
-    elif _names_mine_later(city, mine, place):
+    elif _names_mine_later(city, mine, place) or _in_a_list(city, mine, place):
+        return True
+    elif text == f"{city}, {(mine.country or '').lower()}":  # "Stuttgart, DE" isn't in Delaware
         return True
     elif (home := mine.country or city_country(mine.city)) and home != place.country:
         return False
@@ -279,6 +324,11 @@ def _could_include(place: Place, wanted: Place) -> bool:
     home = wanted.country or city_country(wanted.city)
     if _VAGUE.search(place.text):  # "Multiple locations", but not "Multiple locations, India"
         return home is None or may_be_in(place, home)
+    if place.city and place.region is None and _NO_CITY.fullmatch(place_key(place.city)):
+        return home is None or may_be_in(place, home)  # "Headquarters, United States"
+    if place.city and state_code(place.region) == "NY" and _is_new_york(wanted):
+        parts = [part.strip() for part in place_key(place.text).split(",")]
+        return "new york" in parts[1:] and parts[0] not in _UPSTATE
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
     elif place.city is not None and place.country == "US":  # "Massachusetts, US", "MA, US"

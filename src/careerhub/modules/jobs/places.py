@@ -206,7 +206,9 @@ def parse_place(text: str) -> Place:
     # Region wording alone ("Europe", "EMEA") is a region without a country.
     if len(parts) == 1 and parts[0].lower() in REGIONS:
         return Place(original, region=REGIONS[parts[0].lower()])
-    country = _country_of(parts[-1]) if len(parts) > 1 or len(parts[-1]) > 2 else None
+    alone = parts[-1].replace(".", "")  # "US" and "UK" are countries, "CA" and "DE" states too
+    named = len(parts) > 1 or len(alone) > 2 or _state_code(alone.upper()) is None
+    country = _country_of(alone if len(parts) == 1 else parts[-1]) if named else None
     if len(parts) == 1:
         only = parts[0]
         if country:
@@ -225,6 +227,10 @@ def parse_place(text: str) -> Place:
             return Place(original, city=city, region=state, country="US")
         return Place(original, city=city, region=province or state, country=None)
     if country:
+        whole = (_state_code(city) if country == "US" else _province_code(city)) or ""
+        a_city = ("", "NY", "WA")  # "New York, USA" and "Washington, USA" are the cities
+        if len(parts) == 2 and len(city) > 2 and country in ("US", "CA") and whole not in a_city:
+            return Place(original, region=whole, country=country)
         region = parts[1] if len(parts) > 2 else None
         return Place(original, city=city, region=region, country=country)
     state, province = _state_code(last), _province_code(last)

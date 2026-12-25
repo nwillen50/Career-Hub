@@ -189,7 +189,8 @@ accents are ignored. Entries in other scripts (such as Japanese) are not matched
 When a place gives its city and its state or country, the city is compared and the rest must agree, so
 "Rochester, New York" isn't New York City (CH-295). Your city also counts after a street, an office name or
 another city ("HQ - New York, NY"), with its own state beside it, and a region that isn't a known state
-("Suffolk County") never rules a place out (CH-302). Any other text is searched for the city's name.
+("Suffolk County") never rules a place out (CH-302). A list of cities with commas counts for each of them, and
+"SoHo, New York" or "Headquarters, United States" is read before anything is decided (CH-304). Any other text is searched for the city's name.
 Built-in metro names (NYC, Manhattan, SF, Bay Area, DC...) and your own `location_aliases` in
 `preferences.yaml` count too, as whole words only; yours count in any state.
 
