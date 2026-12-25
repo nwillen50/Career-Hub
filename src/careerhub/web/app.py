@@ -169,6 +169,11 @@ CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
+#: For a refused change. Not "reload": that would send the same refused request again.
+NOT_SAVED = (
+    "Not saved: this page was opened before Career Hub was restarted or its session ended. In "
+    "another tab, open the newest link that `hub web` printed. Then press Back here and save again."
+)
 #: The tabs, in order: (path, label).
 TABS = (
     ("/today", "Today"),
@@ -320,7 +325,11 @@ def create_app(
                     request,
                     403,
                     title="Open Career Hub with its link",
-                    message="Open Career Hub with the link `hub web` printed in your terminal.",
+                    message=(
+                        "Open Career Hub with the link `hub web` printed in your terminal."
+                        if request.method not in UNSAFE_METHODS
+                        else NOT_SAVED
+                    ),
                     heading="Open Career Hub with its link",
                     plain=True,
                 )
@@ -332,7 +341,7 @@ def create_app(
                     403,
                     title="Request refused",
                     heading="Request refused",
-                    message="That request did not come from this page. Reload and try again.",
+                    message=NOT_SAVED,
                     plain=True,
                 )
             else:
@@ -465,6 +474,7 @@ def create_app(
                 ),
                 "follow_ups": data.follow_ups,
                 "more_overdue": data.more_overdue,
+                "more_applications": data.more_applications,
                 "all_overdue": data.all_overdue,
                 "deadlines": data.deadlines,
             },
@@ -521,22 +531,24 @@ def create_app(
             },
         )  # fmt: skip
 
+    def skipped(value: str | None) -> int:
+        """Read how many postings the user skipped; anything unexpected is 0."""
+        ok = value and value.isascii() and value.isdigit() and int(value) < 10_000
+        return int(value) if value and ok else 0
+
     @app.get("/browse/label", response_class=HTMLResponse)
     def label_view(request: Request, skip: str | None = None) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
-        number = (
-            int(skip) if skip and skip.isascii() and skip.isdigit() and int(skip) < 10_000 else 0
-        )
         with open_session() as session:
-            return label_page(request, session, number)
+            return label_page(request, session, skipped(skip))
 
     @app.post("/browse/label")
     async def save_job_label(request: Request) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
-        raw = form.get("job", [""])[0]
+        raw, skip = form.get("job", [""])[0], skipped(form.get("skip", [""])[0])
         with open_session() as session:
             job = (
                 session.get(Job, int(raw))
@@ -544,12 +556,13 @@ def create_app(
                 else None
             )
             if job is None:
-                return label_page(request, session, 0, "That posting is gone.")
+                return label_page(request, session, skip, "That posting is gone.")
             try:
                 save_label(job, form.get("label", [""])[0], form.get("reason", [""])[0])
             except LabelError as error:
-                return label_page(request, session, 0, str(error))
-        return RedirectResponse("/browse/label", status_code=303)
+                return label_page(request, session, skip, str(error))
+        # The posting just labeled leaves the list, so the same number is the next one.
+        return RedirectResponse(f"/browse/label{f'?skip={skip}' if skip else ''}", status_code=303)
 
     @app.get("/plan", response_class=HTMLResponse)
     def plan_tab(request: Request, over: bool = False) -> Response:
@@ -1298,9 +1311,11 @@ def _start_session(request: Request, token: str, sessions: dict[str, str], cooki
             "Use the newest link in your terminal.",
             status_code=403,
         )
+    response = RedirectResponse("/today", status_code=303)
+    if request.cookies.get(cookie, "") in sessions:
+        return response  # a second tab: a new session would refuse every change in the first one
     sid = secrets.token_urlsafe(32)
     sessions[sid] = secrets.token_urlsafe(32)
-    response = RedirectResponse("/today", status_code=303)
     response.set_cookie(cookie, sid, httponly=True, samesite="strict", path="/")
     return response
 

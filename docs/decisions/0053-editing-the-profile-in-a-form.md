@@ -16,7 +16,8 @@ again, which can cost money.
 1. **The files stay the only copy.** The form reads the file when it opens and changes only the fields that
    were edited (`core/yamlfile.py`), so comments, notes and fields it doesn't show stay.
 2. **A save names the version it started from** (a hash of the file). If the file is different by then,
-   nothing is written and the form says so. There is no "save anyway".
+   nothing is written and the form says so. There is no "save anyway". After Back or a reload, the browser may put
+   typed text back into a newly read form; saving that is the user's choice, and the copy keeps the old text.
 3. **The old file is kept beside the new one**, as `profile.md.before-<time>`, like an accepted proposal.
 4. **A warning before the cost.** If the change makes the next run score jobs again, the first Save only says
    so and the second one saves. It isn't asked when that run would score them again anyway.

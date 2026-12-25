@@ -78,6 +78,9 @@ The Get started page (CH-203, `/get-started`, reachable from the Profile tab) li
 - A table row posts every field it shows. Each comes with a hidden `was_` copy, and `drop_unchanged`
   removes the ones the user didn't edit, so an old tab never undoes a newer change. Give any new
   editable row the same hidden fields.
+- Saving one row swaps only that row (`hx-select`), so typing in the others stays. Give a row's controls ids,
+  or the keyboard focus is lost after the swap (CH-309).
+- Browse's page links carry `as_of`: jobs reacted to since page 1 was built keep their place, so none is skipped.
 - An action pressed twice must do its work once: adding a job holds a lock, keeping a plan holds a
   lock, and the same contact logged within 10 seconds is one contact.
 - Work that waits for a model or a website runs in a thread (a plain `def` route, or

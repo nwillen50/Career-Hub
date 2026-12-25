@@ -14,6 +14,7 @@
   <form method="post" action="/browse/label">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="job" value="{{ job.id }}">
+    <input type="hidden" name="skip" value="{{ skip }}">
     <p><label for="reason">Why (one line, optional)</label>
     <input id="reason" name="reason" type="text" maxlength="300"></p>
     <p>

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -20,10 +20,11 @@ from sqlalchemy import Select, String, case, func, or_, select
 from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, Company, Job, Source, utcnow
+from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
 from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.reactions import handled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -48,6 +49,12 @@ def _score(value: str | None) -> int | None:
     return int(value) if value and ok else None
 
 
+def _moment(value: str | None) -> int | None:
+    """Read a time in microseconds from the URL; anything unexpected means none."""
+    ok = value and value.isascii() and value.isdigit() and int(value) < 10**16
+    return int(value) if value and ok else None
+
+
 @dataclass(frozen=True)
 class BrowseQuery:
     """The checked request: search text, filters, sort, page (1-based), and grouping."""
@@ -66,6 +73,9 @@ class BrowseQuery:
     reacted: str = ""
     #: True to list the jobs the hard filters removed, each with its reason.
     filtered: bool = False
+    #: When page 1 was built (microseconds), for the page links of "hide": a job reacted to since
+    #: then still takes its place, or the next page would start too far down and skip jobs.
+    as_of: int | None = None
 
     @classmethod
     def clean(cls, raw: Mapping[str, str | None]) -> BrowseQuery:
@@ -93,6 +103,7 @@ class BrowseQuery:
             else None,
             raw.get("reacted") if raw.get("reacted") in REACTED else "",  # type: ignore[arg-type]
             raw.get("filtered") == "1",
+            _moment(raw.get("as_of")),
         )
 
     def params(self, **change: str | int | bool | None) -> str:
@@ -111,6 +122,7 @@ class BrowseQuery:
             "source": self.source,
             "reacted": self.reacted,
             "filtered": "1" if self.filtered else "",
+            "as_of": self.as_of,
             **change,
         }
         if values["page"] == 1:
@@ -221,11 +233,28 @@ def _filtered(
     return cast("Select[tuple[Any, ...]]", query)
 
 
+def _handled_since(session: Session, moment: datetime) -> set[int]:
+    """Return the jobs first reacted to or tracked at `moment` or later."""
+    recent: set[int] = set()
+    before: set[int] = set()
+    for model in (Feedback, Application):
+        for job_id, first in session.execute(
+            select(model.job_id, func.min(model.created_at)).group_by(model.job_id)
+        ):
+            (before if first < moment else recent).add(job_id)
+    return with_other_postings(session, recent - before)
+
+
 def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = None) -> BrowseView:
     """Return the cards for one page of `query`, best first unless another sort is chosen."""
     now = now or utcnow()
     # As on Today: also the other postings of a job the user has dealt with.
     handled = handled_job_ids(session) if query.reacted else set()
+    if query.reacted == "hide":
+        query = replace(query, as_of=query.as_of or int(now.timestamp() * 1_000_000))
+        handled = handled - _handled_since(
+            session, datetime.fromtimestamp((query.as_of or 0) / 1_000_000, UTC)
+        )
     base = _filtered(query, now, handled)
     total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, -(-total // PAGE_SIZE))

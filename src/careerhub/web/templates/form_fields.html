@@ -5,7 +5,7 @@
   {% if hint %}<span class="muted" id="{{ name }}-hint">{{ hint }}</span><br>{% endif %}
   {% if error %}<strong class="field-error" id="{{ name }}-error">{{ error }}</strong>{% endif %}
   {% set about = ([name ~ "-error"] if error else []) + ([name ~ "-hint"] if hint else []) %}
-  {% set attributes %}id="{{ name }}" name="{{ name }}" autocomplete="off"{% if about %} aria-describedby="{{ about|join(' ') }}"{% endif %}{% if error %} aria-invalid="true"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% endset %}
+  {% set attributes %}id="{{ name }}" name="{{ name }}"{% if about %} aria-describedby="{{ about|join(' ') }}"{% endif %}{% if error %} aria-invalid="true"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% endset %}
   {% if rows %}<textarea {{ attributes }} rows="{{ rows }}" cols="60">{{ form.values.get(name, "") }}</textarea>
   {% else %}<input type="text" {{ attributes }} value="{{ form.values.get(name, '') }}">{% endif %}</p>
 {% endmacro %}
