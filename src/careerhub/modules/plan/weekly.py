@@ -291,5 +291,5 @@ def _deadline(structured: dict[str, object], zone: tzinfo) -> datetime | None:
     raw = fields.get("deadline") if isinstance(fields, dict) else None
     try:
         return end_of_day(date.fromisoformat(str(raw)), zone) if raw else None
-    except ValueError:
+    except (ValueError, OverflowError):  # "9999-12-31", for "open until filled"
         return None

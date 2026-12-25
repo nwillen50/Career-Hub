@@ -245,6 +245,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After the first full run, open Today. Success: no US job says you need a work visa for the United States
   once "Working in the United States" is answered in your rules.
 - [ ] Mark one job Interested and open Plan. Success: applying to it is in the plan before jobs you didn't choose.
+- [ ] After updating, open the app once before the next night (CH-307). Success: Today, Tracker and Contacts show
+  what they showed before, and no job is listed twice.
 
 ## Editing your profile in the app (CH-298)
 

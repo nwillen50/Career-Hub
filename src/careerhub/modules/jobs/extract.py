@@ -149,6 +149,8 @@ class JobFields(BaseModel):
 _LONG_PAST = timedelta(days=180)
 #: The posting date may be its last edit, and boards are often edited after a deadline (CH-303).
 _JUST_PASSED = timedelta(days=90)
+#: A year further back is not a model's guess but a stand-in for "none" ("1970-01-01").
+_GUESS_YEARS = 10
 #: How many characters of a posting's end are always sent: the pay and work mode that a source gives
 #: outside the text are added there.
 _KEPT_END = 300
@@ -188,6 +190,8 @@ def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None)
         earliest = min(job.posted_on, read_on or job.posted_on) - _JUST_PASSED
     else:
         earliest = job.first_seen_at.date() - _LONG_PAST
+    if deadline.year < earliest.year - _GUESS_YEARS:
+        return None
     try:
         while deadline < earliest:
             deadline = deadline.replace(year=deadline.year + 1)
