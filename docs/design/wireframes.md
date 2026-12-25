@@ -208,7 +208,7 @@ or profile text).
 +--------------------------------------------------------------------------------+
 | Profile                                                                        |
 | Is your profile ready?  Scoring is on since 2026-10-24.                        |
-| About you (profile/profile.md): name, education, skills, interests, About     |
+| About you (profile/profile.md): name, education, skills, interests, About [Edit]|
 | Where you would work (profile/preferences.yaml): locations, work modes, rules |
 | How jobs are scored (profile/rubric.yaml): criteria and weights                |
 | Weekly plan settings (profile/preferences.yaml)                                |
@@ -217,8 +217,9 @@ or profile text).
 +--------------------------------------------------------------------------------+
 ```
 
-- Read-only except Accept and Reject on extracted facts. Editing stays in the files for the MVP; each
-  section names its file. When scoring is off, the first section lists what is missing, in plain
+- Read-only except Accept and Reject on extracted facts, and **Edit** (CH-298): a page with one labelled
+  box per field, Save and Cancel. A mistake is shown beside its box, and a change that makes jobs be
+  scored again is said before it is saved. Each section names its file. When scoring is off, the first section lists what is missing, in plain
   words, and says to run `hub profile ready`.
 - Shown only on this Mac; nothing on it is sent anywhere.
 

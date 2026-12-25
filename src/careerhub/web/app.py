@@ -122,6 +122,7 @@ from careerhub.web.people_view import (
 )
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
+from careerhub.web.profile_form import FormPage, add_profile_form_routes
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
 from careerhub.web.source_actions import add_source_routes
@@ -573,7 +574,7 @@ def create_app(
         )
 
     @app.get("/profile", response_class=HTMLResponse)
-    def profile_tab(request: Request) -> Response:
+    def profile_tab(request: Request, saved: str = "") -> Response:
         if open_session is None:
             return tab("/profile")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -591,6 +592,7 @@ def create_app(
                 "title": "Profile",
                 "heading": "Profile",
                 "profile": view,
+                "saved": bool(saved),
             },
         )
 
@@ -657,6 +659,20 @@ def create_app(
         return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
 
     add_job_routes(app, open_session, track_client, add_job_page)
+
+    def about_you_page(request: Request, form: FormPage) -> Response:
+        problem = bool(form.errors or form.problem)
+        context = {
+            "tabs": TABS,
+            "current": "/profile",
+            "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
+            "title": "Problem: Edit about you" if problem else "Edit about you",
+            "heading": "Edit about you",
+            "form": form,
+        }
+        return templates.TemplateResponse(request, "profile_form.html", context)
+
+    add_profile_form_routes(app, open_session, about_you_page)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId, listed: str = "") -> Response:
