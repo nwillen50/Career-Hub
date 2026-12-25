@@ -58,6 +58,7 @@ that supersedes the old one.
 | [0050](0050-keeping-a-weekly-plan.md) | The weekly plan is saved only when the user keeps it; progress comes from their marks and the Tracker | Accepted |
 | [0051](0051-exploration-picks.md) | The daily exploration pick is chosen by simple rules from well-scored jobs, with no model call | Accepted |
 | [0052](0052-inferred-interests.md) | Interests inferred from reactions count only once the user confirms them; `profile.md` is never edited | Accepted |
+| [0053](0053-editing-the-profile-in-a-form.md) | The Profile page's forms write the same plain files, and never over a newer version | Accepted |
 
 ## Template
 

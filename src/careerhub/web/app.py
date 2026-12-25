@@ -101,7 +101,8 @@ from careerhub.modules.rubric_effect import (
 from careerhub.profile.facts import UnknownExtraction, decide
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
-from careerhub.profile.rubric import load_rubric
+from careerhub.profile.rubric import load_rubric, write_starter_rubric
+from careerhub.web import rules_form
 from careerhub.web.add_job import AddJobForm, add_job_routes
 from careerhub.web.browse_view import (
     AGES,
@@ -122,6 +123,7 @@ from careerhub.web.people_view import (
 )
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
+from careerhub.web.profile_form import ABOUT_YOU, FormPage, add_form_routes, open_form, read_typed
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
 from careerhub.web.source_actions import add_source_routes
@@ -573,7 +575,7 @@ def create_app(
         )
 
     @app.get("/profile", response_class=HTMLResponse)
-    def profile_tab(request: Request) -> Response:
+    def profile_tab(request: Request, saved: str = "") -> Response:
         if open_session is None:
             return tab("/profile")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -591,6 +593,7 @@ def create_app(
                 "title": "Profile",
                 "heading": "Profile",
                 "profile": view,
+                "saved": saved,
             },
         )
 
@@ -657,6 +660,37 @@ def create_app(
         return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
 
     add_job_routes(app, open_session, track_client, add_job_page)
+
+    def form_page(template: str, heading: str) -> Callable[[Request, FormPage], Response]:
+        def render(request: Request, form: FormPage) -> Response:
+            problem = bool(form.errors or form.problem)
+            context = {
+                "tabs": TABS,
+                "current": "/profile",
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
+                "title": f"Problem: {heading}" if problem else heading,
+                "heading": heading,
+                "form": form,
+                "authorizations": rules_form.AUTHORIZATIONS,
+            }
+            return templates.TemplateResponse(request, template, context)
+
+        return render
+
+    add_form_routes(
+        app, open_session, "you", ABOUT_YOU, open_form, read_typed,
+        form_page("profile_form.html", "Edit about you"),
+    )  # fmt: skip
+    add_form_routes(
+        app, open_session, "rules", rules_form.RULES, rules_form.open_form, rules_form.read_typed,
+        form_page("rules_form.html", "Edit your rules"),
+    )  # fmt: skip
+
+    @app.post("/profile/rubric/start")
+    def start_rubric() -> Response:
+        """Write the starter rubric, when there is none yet and the user asks for it."""
+        write_starter_rubric()
+        return RedirectResponse("/profile#rubric-h", status_code=303)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId, listed: str = "") -> Response:
