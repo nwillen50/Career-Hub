@@ -90,7 +90,7 @@
 </section>
 
 <section aria-labelledby="facts-h"><h2 id="facts-h">Facts waiting for your review</h2>
-  <p class="muted">Read from your resume and transcript by a model. Nothing counts until you accept it.
+  <p class="muted">Read from your resume and transcript by a model. Nothing counts until you accept it. Accepting facts makes the next nightly run score jobs again, which can cost money.
   Accepted: {{ profile.fact_counts.get("accepted", 0) }}. Rejected: {{ profile.fact_counts.get("rejected", 0) }}.</p>
   {% for item in profile.pending %}
   <article class="card">

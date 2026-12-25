@@ -452,8 +452,8 @@ def _understand_and_rank(
         return
     if doc is not None:
         _extract_profile_facts(session, setup, settings, doc, report)
-    if doc is not None and "scoring" not in paused and readiness.on:
-        _tailor_top_jobs(session, setup, settings, doc, report)
+    if doc is not None and readiness.on:
+        _tailor_top_jobs(session, setup, settings, doc, report, epoch)
     pick_for(
         session,
         utcnow().astimezone(ZoneInfo(settings.timezone)).date(),
@@ -528,6 +528,7 @@ def _tailor_top_jobs(
     settings: Settings,
     doc: ProfileDoc,
     report: NightlyReport,
+    epoch: int | None = None,
 ) -> None:
     """Write tailoring notes for the jobs the user chose and the ones on Today.
 
@@ -547,7 +548,6 @@ def _tailor_top_jobs(
         report.problems.append("tailoring skipped: the resume could not be read (hub profile show)")
         return
     failures = 0
-    epoch = profile_epoch(session, settings, doc, load_preferences())
     for job, _assessment in jobs_to_prepare(session, MAX_JOBS):
         try:
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):

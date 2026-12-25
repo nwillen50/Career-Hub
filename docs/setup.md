@@ -97,7 +97,7 @@ uv run hub nightly
 Then open **Today**. If the list is empty, System status says why under "Problems from the last run".
 
 The nightly run also reads your resume and transcript. Accept or reject what it found on the
-**Profile** page.
+**Profile** page. The run after that scores your jobs again with those facts, which costs a few cents.
 
 ## 7. Let it run by itself
 

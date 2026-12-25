@@ -48,6 +48,8 @@ class PlanTask:
     #: What kind of work it is, and for which job, so a kept plan can follow it (CH-241).
     kind: str = "apply"
     job_id: int | None = None
+    #: The user marked the job Interested, so it goes before jobs that are only ranked.
+    chosen: bool = False
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,13 @@ def plan_week(
     # The cap spreads work across days, but must never be smaller than the longest task.
     daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in tasks), 0)
     ordered = sorted(
-        tasks, key=lambda t: (t.due is None, t.due or datetime.max.replace(tzinfo=UTC), -t.priority)
+        tasks,
+        key=lambda t: (
+            not t.chosen,
+            t.due is None,
+            t.due or datetime.max.replace(tzinfo=UTC),
+            -t.priority,
+        ),
     )
     for task in ordered:
         if plan.planned_minutes + task.minutes > budget_minutes:
@@ -231,8 +239,11 @@ def build_tasks(
         )
     )
     for job, score, due in waiting[: plan.tasks_per_plan]:
+        mine = job.dedupe_key in wanted
         label = f"{job.title} at {job.company.name}"
-        tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
+        tasks.append(
+            PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id, mine)
+        )
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]
         if not contacts or job.company_id in messaged:
             continue
@@ -242,7 +253,7 @@ def build_tasks(
         early = end_of_day(eve, zone) if eve else None
         title = f"Message {contacts[0].name} about {job.company.name}"
         minutes = plan.outreach_minutes
-        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)
+        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id, mine)
         # One message covers every job at the company: keep the one that is due first, among those
         # that can still be sent in time.
         other = outreach.get(job.company_id)

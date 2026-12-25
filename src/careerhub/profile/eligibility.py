@@ -212,7 +212,14 @@ def eligibility_from(
         known = [d for d in (*dates, graduation) if d is not None]
         graduation = None if None in dates else max(known)
     authorization = preferences.work_authorization if preferences else None
-    rights = set(preferences.work_rights) if preferences else set()
-    if authorization in ("us_citizen", "work_authorized"):
+    return Eligibility(best, graduation, authorization, work_rights_of(preferences))
+
+
+def work_rights_of(preferences: Preferences | None) -> tuple[str, ...] | None:
+    """Return the countries where the user can already work, or None when that isn't known."""
+    if preferences is None:
+        return None
+    rights = set(preferences.work_rights)
+    if preferences.work_authorization in ("us_citizen", "work_authorized"):
         rights.add("US")
-    return Eligibility(best, graduation, authorization, tuple(sorted(rights)) or None)
+    return tuple(sorted(rights)) or None
