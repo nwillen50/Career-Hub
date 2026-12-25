@@ -1,0 +1,19 @@
+{# One labelled box: its hint, its mistake, and what was typed. Used by the Profile forms. #}
+{% macro box(form, name, label, hint="", rows=0) %}
+{% set error = form.errors.get(name) %}
+<p><label for="{{ name }}">{{ label }}</label><br>
+  {% if hint %}<span class="muted" id="{{ name }}-hint">{{ hint }}</span><br>{% endif %}
+  {% if error %}<strong class="field-error" id="{{ name }}-error">{{ error }}</strong>{% endif %}
+  {% set about = ([name ~ "-error"] if error else []) + ([name ~ "-hint"] if hint else []) %}
+  {% set attributes %}id="{{ name }}" name="{{ name }}" autocomplete="off"{% if about %} aria-describedby="{{ about|join(' ') }}"{% endif %}{% if error %} aria-invalid="true"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% endset %}
+  {% if rows %}<textarea {{ attributes }} rows="{{ rows }}" cols="60">{{ form.values.get(name, "") }}</textarea>
+  {% else %}<input type="text" {{ attributes }} value="{{ form.values.get(name, '') }}">{% endif %}</p>
+{% endmacro %}
+{# What went wrong, or the warning about cost, above the boxes. #}
+{% macro notices(form, address) %}
+{% if form.problem %}<section class="card error" role="alert"><p>{{ form.problem }}</p>{% if form.reopen %}<p><a href="{{ address }}">Open the form again</a></p>{% endif %}</section>{% endif %}
+{% if form.errors %}<section class="card error" role="alert"><p>Nothing was saved yet. Please fix {{ "this" if form.errors|length == 1 else "these" }}:</p>
+<ul>{% for name, error in form.errors.items() %}<li><a href="#{{ name }}">{{ error }}</a></li>{% endfor %}</ul></section>{% endif %}
+{% if form.rescore %}<section class="card" role="alert"><p><strong>Not saved yet.</strong> With this change, the next nightly run scores your jobs again, which can cost money if your scoring model isn't free. What changed:</p>
+<ul>{% for reason in form.rescore %}<li>{{ reason }}</li>{% endfor %}</ul><p>Press Save again to go ahead.</p></section>{% endif %}
+{% endmacro %}

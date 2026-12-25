@@ -19,6 +19,7 @@ ADR-0043).
 | `add_job` | `/add-job`: add a job by link, with the rules of `hub add-job` | CH-247 | Built |
 | `source_actions` | Approve, reject, or stop using a job source from System status | CH-240 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
+| `profile_form` | `/profile/you`: edit `profile.md` in a form; mistakes beside their field, a warning before jobs are scored again | CH-298 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
 | `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
@@ -80,3 +81,10 @@ The Get started page (CH-203, `/get-started`, reachable from the Profile tab) li
   lock, and the same contact logged within 10 seconds is one contact.
 - Work that waits for a model or a website runs in a thread (a plain `def` route, or
   `run_in_threadpool`), so the other pages keep answering.
+
+## Forms that edit a file (CH-298)
+
+`profile_form` fills its boxes from the file and posts the file's version back. A box left as shown is never
+written, so comments and layout stay. If the file is a different one by then, nothing is saved. The boxes and
+messages come from `templates/form_fields.html`; the writing is `profile/edit.py`. See
+[ADR-0053](../../../docs/decisions/0053-editing-the-profile-in-a-form.md).

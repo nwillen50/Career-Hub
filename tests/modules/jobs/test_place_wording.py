@@ -222,3 +222,52 @@ def test_levers_work_mode_reaches_the_model(mode: str) -> None:
     assert job.raw_text == f"Build.\nWorkplace: {mode.replace('-', '')}"
     unsaid = lever.normalize({**posting, "workplaceType": "unspecified"}, "Acme")
     assert unsaid.raw_text is None
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "HQ - New York, NY"),
+        ("New York, NY", "3 Times Square, New York, NY 10036, United States"),
+        ("New York, NY", "San Francisco, CA, New York, NY"),
+        ("New York, NY", "Boston, MA and New York, New York"),
+        ("Boston, MA", "Kendall Square, Cambridge, MA"),
+        ("San Francisco, CA", "SoMa, San Francisco, CA"),
+        ("London, UK", "Shoreditch, London, UK"),
+        ("London, UK", "1 High St, Shoreditch, London, United Kingdom"),
+        ("Toronto, ON", "Toronto, Ontario, Canada"),
+        ("Montreal, QC", "Montréal, Québec, Canada"),
+        ("Vancouver, BC", "Vancouver, British Columbia, Canada"),
+        ("Washington, DC", "Washington, D.C., United States"),
+        ("San Francisco, CA", "San Francisco, Calif., United States"),
+        ("Boston, MA", "Boston, Suffolk County, United States"),
+        ("Munich, Bavaria, Germany", "Munich, Bayern, Germany"),
+    ],
+)
+def test_my_city_counts_wherever_and_however_it_is_written(wanted: str, place: str) -> None:
+    assert in_city(wanted, place)  # CH-302
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "Rochester, New York, United States"),
+        ("New York, NY", "Downtown, Rochester, NY"),
+        ("New York, NY", "Manhattan, KS"),
+        ("Boston, MA", "Back Bay, Boston, Lincolnshire, United Kingdom"),
+        ("Washington, DC", "Seattle, Washington, United States"),
+        ("London, UK", "Downtown, London, Ontario, Canada"),
+        ("Toronto, ON", "Toronto, OH, United States"),
+        ("Paris, France", "Lamar County, Paris, TX"),
+    ],
+)
+def test_a_place_that_only_sounds_like_my_city_does_not_count(wanted: str, place: str) -> None:
+    assert not in_city(wanted, place)
+
+
+@pytest.mark.parametrize("place", ["MA, US", "MA, United States"])
+def test_a_state_alone_may_include_my_city(place: str) -> None:
+    mine = HardConstraints(locations=["Boston, MA"], remote_ok=False)
+    result = check(place, mine=mine)
+    assert result.passed and "doesn't say which city" in result.uncertain[0]
+    assert not check("TX, US", mine=mine).passed
