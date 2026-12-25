@@ -104,7 +104,9 @@ Anything of the user's own that goes into a Personal-tier prompt (profile text, 
 profile extraction) passes through `personal_text`: emails, links, and phone numbers become
 `[email]`, `[link]`, `[phone]`, and the name becomes `[name]`. Names match whole words only. "O'Brien" matches with any
 apostrophe or none, "Sample, Jane" and "Nicholas (Nick) Willen" match by their parts, and a two-letter
-nickname ("TJ") only with the same capitals (CH-306). List
+nickname ("TJ") only with the same capitals (CH-306). "Müller" and "Mueller" are one name. Labelled birth dates
+and SSN-shaped numbers go too. In a question, and in a page pasted as a job, only full names are
+removed: your contacts' ("[contact]") and yours (CH-308). List
 nicknames and handles in `profile.md` front matter under `aliases:` (for example `["Nick",
 "nwillen50"]`) and they are removed too.
 

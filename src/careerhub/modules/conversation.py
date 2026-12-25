@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, ConversationMessage, Job
+from careerhub.core.models import Assessment, ConversationMessage, Job, Person
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
@@ -26,7 +26,7 @@ from careerhub.modules.proposals import ConversationProposal, ProposalError, pro
 from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
 from careerhub.profile.files import ProfileFileError
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import personal_text, remove_full_name
 from careerhub.profile.rubric import Rubric
 from careerhub.prompts import load_prompt, render
 
@@ -105,6 +105,16 @@ def recent_messages(session: Session, job_id: int | None = None) -> list[Convers
     return rows[::-1]
 
 
+def without_contacts(session: Session, text: str) -> str:
+    """Replace the full names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
+
+    Nothing is lost: the model is never given anything about a contact it could answer from.
+    """
+    for name in session.scalars(select(Person.full_name)):
+        text = remove_full_name(text, name, "[contact]")
+    return text
+
+
 def ask(
     session: Session,
     router: Router,
@@ -122,7 +132,7 @@ def ask(
     request = LLMRequest(
         prompt=render(
             load_prompt(PROMPT_NAME, PROMPT_VERSION),
-            question=personal_text(question, name, aliases),
+            question=personal_text(without_contacts(session, question), name, aliases),
             context=context,
         ),
         tier=PrivacyTier.PERSONAL,
