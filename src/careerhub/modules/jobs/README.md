@@ -259,3 +259,9 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
   closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
   (ADR-0025).
 - The Tracker says when a posting you haven't applied to has closed.
+
+## More than one Muse search (CH-310)
+
+A source is known by its address. For a second search, end the address with a name for it, for example
+`hub sources add themuse "Muse data" "https://www.themuse.com/#data" --category "Data Science"`. Adding other
+options to an address that is already saved changes nothing, and the command says so.

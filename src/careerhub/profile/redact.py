@@ -183,11 +183,15 @@ _DATE = (
     r"|[A-Za-z]{3,9}\.?[\s/.\-]*\d{1,2}(?:st|nd|rd|th)?,?[\s/.\-]*\d{4})"
 )
 # "Born", "DOB" and "birthday" are other things too ("Born-Oppenheimer", New York's DOB, a birthday
-# app), so after them only punctuation, a format, or "on" and "in" may come before the date.
+# app), so before the date there may only be signs and format words ("MM/DD/YYYY"), a colon, or one
+# of a few words ("DOB and place of birth", "Born in Boston on", "Birthday was", "Born Monday").
 _LABELLED_DOB = re.compile(
     r"(?i)\b(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
-    r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s?\([^)\d]{0,20}\))?"
-    rf"(?:[\s,|#-]{{0,30}}|\s{{0,9}}:[^\d.!?]{{0,30}}?|\s{{1,9}}(?:on|in|is)\b[^\d.!?]{{0,30}}?)){_DATE}"
+    r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s{0,3}[(\[][^)\]\d]{0,20}[)\]])?"
+    r"(?:(?:[^\w.!?]|\b(?:mm?|dd?|yy(?:yy)?)\b){0,30}"
+    r"|\s{0,9}(?:[/&][^\d.!?:]{0,25})?:[^\d.!?]{0,30}?"  # "DOB/Gender:"
+    r"|\s{1,9}(?:in|on|is|was|of|at|and|abroad|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+    rf"[^\d.!?]{{0,30}}?)){_DATE}"
 )
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
