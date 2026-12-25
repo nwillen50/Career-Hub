@@ -128,6 +128,7 @@ _UPSTATE = frozenset({
 #: An office or a part of a country, with no city: "Headquarters, United States".
 _NO_CITY = re.compile(
     r"(?:the )?(?:hq|headquarters|(?:any|all|main|head|corporate)(?: us)? offices?|new england"
+    r"|(?:northern|southern) california|washington state|england"
     r"|(?:us )?(?:(?:north|south|mid)?(?:east|west)|north|south|central|midwest)(?: coast)?)"
 )
 _REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
@@ -243,7 +244,7 @@ def _in_a_list(city: str, mine: Place, place: Place) -> bool:
         others = [p for p in parts[:i] if city_country(p) and p not in names]
         if part not in names or part == "washington":
             continue
-        if state_code(part.upper()) is not None and not others:
+        if i and state_code(part.upper()) is not None and not others:
             continue  # the state of "Rochester, New York", but not of "Boston, New York"
         after = parts[i + 1] if i + 1 < len(parts) else ""
         here = city_country(part) == home

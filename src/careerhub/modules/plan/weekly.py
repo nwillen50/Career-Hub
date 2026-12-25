@@ -14,7 +14,7 @@ Rules:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import select
@@ -258,7 +258,9 @@ def build_tasks(
         # that can still be sent in time.
         other = outreach.get(job.company_id)
         if other is None or _message_order(task, now) < _message_order(other, now):
-            outreach[job.company_id] = task
+            other, task = task, other or task
+        # It serves the job the user chose too, so it keeps that job's place in the week.
+        outreach[job.company_id] = replace(other, chosen=other.chosen or task.chosen)
     tasks += outreach.values()
     return tasks
 

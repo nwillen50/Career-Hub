@@ -292,6 +292,7 @@ def hidden(session: Session, wanted: str, place: str) -> bool:
         ("San Francisco, CA", ["San Francisco, New York, USA", "San Francisco, New York"]),
         ("New York, NY", ["San Francisco, New York", "Boston, New York, USA", "London, New York",
                           "San Francisco, CA, New York, United States"]),
+        ("New York, NY", ["New York, London, UK", "New York, Toronto, Canada"]),
         ("London, UK", ["London, New York", "London, Paris, France"]),
         ("Chicago, IL", ["Chicago, Washington, DC"]),
         # Lists with a city that isn't on Career Hub's own list.
@@ -313,6 +314,8 @@ def hidden(session: Session, wanted: str, place: str) -> bool:
         # No city, or one that a model has to look up.
         ("Boston, MA", ["Headquarters, United States", "East Coast, USA",
                         "New England, United States"]),
+        ("San Francisco, CA", ["Northern California, USA"]),
+        ("London, UK", ["England, United Kingdom"]),
         ("New York, NY", ["SoHo, New York", "HQ, New York", "Midtown, New York, United States"]),
     ],
 )  # fmt: skip

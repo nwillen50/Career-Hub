@@ -199,6 +199,14 @@ def _accented_forms() -> dict[str, str]:
 _ACCENTED = _accented_forms()
 
 
+#: The apostrophe of "O'Brien" as a keyboard, a word processor, and a Hawaiian name write it.
+_APOSTROPHES = "'\u2018\u2019\u02bb\u02bc`"
+#: What stands around the parts of a name: "Sample, Jane", 'Nicholas "Nick" Willen', "@jsample".
+_AROUND = ' ,;()[]"\u201c\u201d@'
+#: From here on (Chinese, Japanese, Korean) a letter has no accents, and a name may be two letters.
+_NO_ACCENTS = "\u2e80"
+
+
 def _letter_pattern(ch: str) -> str:
     """Match one letter of a name with or without its accent, or damaged by a wrong encoding.
 
@@ -206,6 +214,10 @@ def _letter_pattern(ch: str) -> str:
     encoding turns an accented letter into one to five odd characters, the first not ASCII or (after
     `normalize`) a digit.
     """
+    if ch in _APOSTROPHES:
+        return rf"[{_APOSTROPHES}]?\s?"  # "O'Brien", "O\u2019Brien", "OBrien", "O Brien"
+    if ch >= _NO_ACCENTS:
+        return re.escape(ch)
     if ch.isascii():
         return f"[{ch}{_ACCENTED[ch.lower()]}]" if ch.lower() in _ACCENTED else re.escape(ch)
     if not ch.isalpha():
@@ -227,13 +239,17 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     Parts are split on spaces and hyphens. Matches whole words only (the name "Ann" leaves
     "Annual" alone), ignoring case, accents (left out, added, or damaged), and letter spacing.
     A part shorter than 3 letters ("Wu") is removed only next to a longer part of the name
-    ("Wu, Wei"). Aliases are nicknames and handles listed in `profile.md`.
+    ("Wu, Wei"). Aliases are nicknames and handles listed in `profile.md`; one of 2 letters ("TJ")
+    is removed only when written with the same capitals.
     """
     text = normalize(text)
     name = normalize(name)
-    pieces = [p for p in re.split(r"[\s\-]+", name) if p]
-    long_parts = {p for p in [name.strip(), *pieces] if len(p) >= 3}
-    long_parts |= {a.strip() for a in map(normalize, aliases) if len(a.strip()) >= 3}
+    pieces = [p for p in re.split(rf"[\s\-{re.escape(_AROUND)}]+", name) if p]
+    # A username may have been typed as a whole address: "github.com/jsample".
+    known = [a.rstrip("/ ").rpartition("/")[2].strip(_AROUND) for a in map(normalize, aliases)]
+    long_parts = {
+        p for p in [name.strip(), *pieces, *known] if len(p) >= (2 if p >= _NO_ACCENTS else 3)
+    }
     short_parts = {p for p in pieces if len(p) < 3 and p.isalpha()}
     for short in short_parts:  # "Wu, Wei" and "Wei Wu"
         for long in sorted({p for p in pieces if len(p) >= 3}, key=len, reverse=True):
@@ -246,9 +262,13 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
         for order in (forward, backward):
             text = re.sub(rf"(?<!\w)(?:{order})(?!\w)", "[name]", text, flags=re.IGNORECASE)
     for part in sorted(long_parts, key=len, reverse=True):
-        text = re.sub(
-            rf"(?<!\w){_letters_pattern(part)}(?!\w)", "[name]", text, flags=re.IGNORECASE
-        )
+        whole = rf"(?<!\w){_letters_pattern(part)}(?!\w)"
+        if part >= _NO_ACCENTS:  # these scripts put no spaces between words
+            whole = _letters_pattern(part)
+        text = re.sub(whole, "[name]", text, flags=re.IGNORECASE)
+    for nickname in known:
+        if len(nickname) == 2:
+            text = re.sub(rf"(?<!\w){re.escape(nickname)}(?!\w)", "[name]", text)
     return re.sub(r"\[name\](?:\s+\[name\])+", "[name]", text)  # "Nick Willen" -> one marker
 
 

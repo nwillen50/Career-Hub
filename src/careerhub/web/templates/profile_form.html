@@ -8,7 +8,7 @@
   <input type="hidden" name="version" value="{{ form.version }}">
   {% if form.rescore %}<input type="hidden" name="confirmed" value="1">{% endif %}
   {{ box(form, "name", "Your name", "Never sent to a model. It is here so it can be removed from your resume first.") }}
-  {{ box(form, "aliases", "Nicknames and usernames", "Removed too. One per line.", 2) }}
+  {{ box(form, "aliases", "Nicknames and usernames", "Removed too. Only the name itself, one per line, such as Nick or jsample.", 2) }}
   {% for row in range(form.schools) %}
   <fieldset><legend>School {{ row + 1 }}</legend>
     {{ box(form, "school_%d"|format(row), "School") }}
