@@ -67,6 +67,8 @@ def edited_profile(original: str | None, changes: Mapping[str, Any]) -> str:
             fields.pop(name, None)
         else:
             fields[name] = value
+    if original is not None and fields == before and "about" not in changes:
+        return original
     if fields != before:  # otherwise not even its spacing changes
         front = edit_yaml_text(front, fields).rstrip()
     text = f"---\n{front}\n---\n{body}"
@@ -87,7 +89,8 @@ def edited_preferences(original: str | None, changes: Mapping[str, Any]) -> str:
         group, _, last = name.rpartition(".")
         holder = fields.setdefault(group, {}) if group else fields
         if value is None:
-            holder.pop(last, None)
+            if last in holder:  # emptied, not deleted: the comments around it stay
+                holder[last] = None
         else:
             holder[last] = value
     if fields == before and original is not None:

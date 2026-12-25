@@ -51,7 +51,7 @@ MAX_ITEMS = 300
 MAX_ABOUT = 20_000
 #: The most schools read from a form (a form shows the schools saved, and one or two empty rows).
 MAX_SCHOOLS = 50
-_COMMA = re.compile(r",(?![^()]*\))")  # not the commas in "Java (Spring, Hibernate)"
+_GROUP = re.compile(r"\((?:[^()]|\([^()]*\))*\)")  # "(Spring, Hibernate)", also "(EC2 (spot), S3)"
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029\ufeff\ufffe\uffff]")
 CHANGED = (
     "The file was changed after you opened this page, so nothing was saved. Copy anything you "
@@ -110,6 +110,13 @@ def shown_values(doc: ProfileDoc | None) -> dict[str, str]:
     return values
 
 
+def _split_commas(line: str) -> list[str]:
+    """Split at the commas that aren't inside brackets."""
+    masked = _GROUP.sub(lambda group: "_" * len(group[0]), line)
+    cuts = [-1, *(i for i, char in enumerate(masked) if char == ","), len(line)]
+    return [line[a + 1 : b].strip() for a, b in zip(cuts, cuts[1:], strict=False)]
+
+
 def split_items(text: str, known: list[str], commas: bool = True) -> list[str]:
     """Read a list typed one per line or (with `commas`) with commas, without repeats.
 
@@ -118,8 +125,8 @@ def split_items(text: str, known: list[str], commas: bool = True) -> list[str]:
     kept = {one_line(item): item for item in known}
     found: dict[str, str] = {}
     for line in map(one_line, text.split("\n")):
-        whole = line in kept or not commas
-        for item in [line] if whole else map(str.strip, _COMMA.split(line)):
+        whole = line in kept or not commas or len(line) > MAX_ABOUT
+        for item in [line] if whole else _split_commas(line):
             if item:
                 found.setdefault(item.casefold(), kept.get(item, item))
     return list(found.values())
@@ -156,10 +163,11 @@ def read_changes(
         changes["name"] = name
     for key in LISTS:
         if key in changed:
-            changes[key] = split_items(typed[key], getattr(doc, key) if doc else [])
-            if any(len(item) > MAX_LINE for item in changes[key]):
+            known = getattr(doc, key) if doc else []
+            changes[key] = split_items(typed[key], known)
+            if any(len(item) > MAX_LINE and item not in known for item in changes[key]):
                 errors[key] = f"One of these is over {MAX_LINE} characters. Put each on its line."
-            elif len(changes[key]) > MAX_ITEMS:
+            elif len(changes[key]) > max(MAX_ITEMS, len(known)):
                 errors[key] = f"That is more than {MAX_ITEMS}. Keep the ones that matter most."
     if "about" in changed:
         changes["about"] = typed["about"]
@@ -207,7 +215,7 @@ def _schools(
             elif now["graduation"]:
                 errors[names["graduation"]] = "Write the month and year, such as May 2027."
             else:
-                entry.pop("graduation", None)
+                entry["graduation"] = None  # not deleted: the comments around it stay
         result.append(entry)
     return result
 
@@ -216,10 +224,12 @@ def rescore_reasons(
     session: Session,
     before: tuple[ProfileDoc | None, Preferences | None],
     after: tuple[ProfileDoc, Preferences | None],
+    unread: bool = False,
 ) -> list[str]:
     """Say why this edit makes the next nightly run score jobs again (empty if it doesn't).
 
     Also empty when that run scores them again anyway: nothing scored yet, or an earlier change.
+    `unread` says that preferences.yaml has a mistake in it: that alone is not such a change.
     """
     settings = load_settings()
     try:
@@ -237,9 +247,10 @@ def rescore_reasons(
             save=False,
         )
 
-    if before[0] is not None and compare(before[0], before[1]).reasons:
+    earlier = compare(before[0], before[1]).reasons if before[0] is not None else []
+    if earlier and not unread:
         return []
-    return compare(*after).reasons
+    return [reason for reason in compare(*after).reasons if reason not in earlier]
 
 
 def open_form() -> FormPage:
@@ -294,12 +305,14 @@ def submit(
 
 
 def _about_you_reasons(session: Session, before: str | None, after: str) -> list[str]:
+    preferences, unread = None, False
     try:
         preferences = load_preferences()
     except ProfileFileError:
-        preferences = None  # a broken file stops the run by itself
+        unread = True
     old = parse_profile_doc(before) if before is not None else None
-    return rescore_reasons(session, (old, preferences), (parse_profile_doc(after), preferences))
+    new = parse_profile_doc(after)
+    return rescore_reasons(session, (old, preferences), (new, preferences), unread)
 
 
 ABOUT_YOU = FileForm(profile_doc_path, read_changes, edited_profile, _about_you_reasons)

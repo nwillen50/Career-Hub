@@ -40,5 +40,8 @@ again, which can cost money.
 
 ## Consequences
 
+Comments can still be lost in rare cases: a file that has the same key twice or shares a list with `&` and `*`
+is rewritten without them, and so are comments inside a `[ ... ]` list that is edited. The copy keeps them.
+
 Copies add up in the `profile/` folder; nothing deletes them. The rubric and `settings.json` are still edited
 by hand.

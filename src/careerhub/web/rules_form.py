@@ -103,7 +103,8 @@ def read_changes(
             known = getattr(preferences.hard_constraints, name)
             # "Boston, MA" and "Acme, Inc." are one item each.
             value = split_items(text, known, commas=name == "excluded_title_words")
-            if any(len(item) > MAX_LINE for item in value) or len(value) > MAX_ITEMS:
+            too_long = any(len(item) > MAX_LINE and item not in known for item in value)
+            if too_long or len(value) > max(MAX_ITEMS, len(known)):
                 errors[name] = f"Up to {MAX_ITEMS} lines of {MAX_LINE} characters fit here."
         elif name in MODES:
             value = bool(text)

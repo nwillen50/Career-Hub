@@ -20,6 +20,7 @@ from careerhub.modules.jobs.scoring import profile_snapshot
 from careerhub.profile.changes import check
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.rubric import load_rubric
+from careerhub.web.profile_form import split_items
 
 session = test_profile_tab.session  # the fixture
 PROFILE = """---
@@ -246,3 +247,28 @@ def test_saving_needs_the_token(session: Session) -> None:
     body = urlencode(opened(client) | {"name": "Eve"})
     assert post(client, "/profile/you", body, token="wrong").status_code == 403
     assert path.read_text(encoding="utf-8") == PROFILE
+
+
+def test_a_long_item_already_in_the_file_does_not_block_a_new_one(session: Session) -> None:
+    path = profile_path(session)
+    long = ("built robots " * 20).strip()
+    path.write_text(PROFILE.replace("- Python  # daily", f"- {long}"), encoding="utf-8")
+    client = web(session)
+    fields = opened(client)
+    assert send(client, fields | {"skills": fields["skills"] + "\r\nGo"})[0] == 303
+
+
+def test_commas_inside_brackets_do_not_split() -> None:
+    nested = "AWS (S3, EC2 (spot), Lambda)"
+    assert split_items(f"{nested}, SQL", []) == [nested, "SQL"]
+    assert split_items("1) robots, 2) AI", []) == ["1) robots", "2) AI"]
+
+
+def test_a_broken_rules_file_does_not_hide_the_warning(session: Session) -> None:
+    path = profile_path(session)
+    scored_already()
+    path.with_name("preferences.yaml").write_text("typo: 1\n", encoding="utf-8")
+    client = web(session)
+    status, page = send(client, opened(client) | {"interests": "health"})
+    assert status == 200 and "can cost money" in page and "preferences (" not in page
+    assert send(client, opened(client) | {"name": "Jo Sample"})[0] == 303  # nothing to warn about
