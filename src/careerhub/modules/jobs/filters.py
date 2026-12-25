@@ -226,6 +226,10 @@ def _says(names: Iterable[str], text: str) -> bool:
     return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
 
 
+def _country_code(text: str) -> str | None:
+    return next((code for code, names in COUNTRIES.items() if text in names), None)
+
+
 def _is_new_york(wanted: Place) -> bool:
     """Say whether the wanted place is New York City, by any of its names."""
     return place_key(wanted.city or "") in BUILT_IN_PLACES[0] and wanted.country in ("US", None)
@@ -242,9 +246,13 @@ def _in_a_list(city: str, mine: Place, place: Place) -> bool:
         if state_code(part.upper()) is not None and not others:
             continue  # the state of "Rochester, New York", but not of "Boston, New York"
         after = parts[i + 1] if i + 1 < len(parts) else ""
+        here = city_country(part) == home
         known = city_country(after) is not None and after not in names
-        if known and (state_code(after) is None or city_country(city) is not None):
+        if known and (state_code(after) is None or here) and (here or home == place.country):
             return True  # another city follows
+        region = state_code(after.upper()) or _country_code(after) or after.endswith(" county")
+        if here and home == place.country and after and not region:
+            return True  # a city that isn't on our list: "Boston, Charlotte, NC"
         if parts[i + 1 : i + 3] == ["washington", "dc"]:
             return True
         if i and home is not None and (not after or after in COUNTRIES.get(home, ())):
@@ -329,6 +337,9 @@ def _could_include(place: Place, wanted: Place) -> bool:
     if place.city and state_code(place.region) == "NY" and _is_new_york(wanted):
         parts = [part.strip() for part in place_key(place.text).split(",")]
         return "new york" in parts[1:] and parts[0] not in _UPSTATE
+    told = state_code(place.region) or state_code(place.city)
+    if wanted.city is None and wanted.region and place.city and place.country == home and not told:
+        return True  # "Toronto, Canada" doesn't say its province
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
     elif place.city is not None and place.country == "US":  # "Massachusetts, US", "MA, US"
@@ -555,9 +566,9 @@ def prefilter(
     # "Germany" is a guess, and a model may find the posting is remote.
     # "Austin, Texas, United States" names one, and "United States" may be anywhere in it.
     listed = parse_places([job.location or ""])
-    sure = all(place.city and place.country and "," in place.text for place in listed) and all(
-        "," in wanted for wanted in constraints.locations
-    )
+    sure = all(
+        (place.city or place.region) and place.country and "," in place.text for place in listed
+    ) and all("," in wanted for wanted in constraints.locations)
     if not listed or not sure or _REMOTE_HINTS.search(job.location or ""):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases)

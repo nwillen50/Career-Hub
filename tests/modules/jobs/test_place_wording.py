@@ -294,10 +294,15 @@ def hidden(session: Session, wanted: str, place: str) -> bool:
                           "San Francisco, CA, New York, United States"]),
         ("London, UK", ["London, New York", "London, Paris, France"]),
         ("Chicago, IL", ["Chicago, Washington, DC"]),
+        # Lists with a city that isn't on Career Hub's own list.
+        ("Boston, MA", ["Boston, Charlotte, NC", "New York, Boston, Stamford, CT"]),
+        ("Seattle, WA", ["Seattle, Portland, OR"]),
         # A whole state with its country, and New York with its country.
-        ("California, USA", ["San Francisco, CA"]),
+        ("California, USA", ["San Francisco, CA", "San Francisco, United States"]),
+        ("California, US", ["San Francisco, CA"]),
+        ("Georgia, US", ["Atlanta, GA"]),
         ("Texas, United States", ["Austin, Texas, United States"]),
-        ("Ontario, Canada", ["Toronto, Ontario, Canada"]),
+        ("Ontario, Canada", ["Toronto, Ontario, Canada", "Toronto, Canada"]),
         ("New York, USA", ["SoHo, New York, NY"]),
         # Other names of the same city, and a country's code that is also a state's.
         ("San Francisco Bay Area, CA", ["San Francisco, CA"]),
@@ -337,6 +342,9 @@ def test_a_job_that_may_be_in_my_city_is_read_first(
         ("Portland, OR", "Portland, Maine, USA"),
         ("San Francisco Bay Area, CA", "Los Angeles, CA"),
         ("Bangalore, India", "Mumbai, India"),
+        ("Boston, MA", "Texas, USA"),
+        ("Cambridge, MA", "Cambridge, London, UK"),
+        ("Vancouver, WA", "Vancouver, Toronto, Canada"),
     ],
 )
 def test_a_place_that_is_surely_elsewhere_is_not_read(

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 
+from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.profile.edit import edited_preferences, edited_profile
 
 RULES = """# top
@@ -82,3 +84,24 @@ def test_emptying_parts_of_the_profile_keeps_the_other_comments() -> None:
 def test_a_file_with_only_comments_keeps_them() -> None:
     original = "# just notes\n# min_salary_usd: 90000\n"
     assert edited_preferences(original, {PLACES: ["Rome"]}).startswith(original)
+
+
+def test_emptying_a_list_in_the_starter_file_keeps_the_comments() -> None:
+    starter = Path(__file__).parents[2] / "docs/examples/preferences.yaml"
+    text = starter.read_text(encoding="utf-8")
+    for name in ("work_rights", "hard_constraints.excluded_title_words"):
+        assert comments(edited_preferences(text, {name: []})) == comments(text), name
+
+
+def test_an_added_school_is_not_split_by_the_next_comment() -> None:
+    text = PROFILE + "\n"
+    one = {"school": "One", "degree": "BS", "graduation": date(2027, 5, 15)}
+    schools = [one, {"school": "Two", "degree": "MS"}, {"school": "Three", "degree": "PhD"}]
+    added = "degree: MS\n  - school: Three\n    degree: PhD\n"
+    assert edited_profile(text, {"education": schools}) == text.replace("degree: MS\n", added)
+
+
+def test_a_first_item_goes_above_the_next_comment() -> None:
+    text = "excluded: 1\nskills: []  # none yet\n# hours\nhours: 5\n"
+    edited = edit_yaml_text(text, {"excluded": 1, "skills": ["Go"], "hours": 5})
+    assert edited.index("Go") < edited.index("# hours")

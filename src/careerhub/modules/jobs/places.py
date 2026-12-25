@@ -217,7 +217,7 @@ def parse_place(text: str) -> Place:
             return Place(original, region=state, country="US")
         return Place(original, city=only if only.lower() not in REGIONS else None)
     city, last = parts[0], parts[-1]
-    ambiguous = len(last) == 2 and last.upper() in COUNTRIES
+    ambiguous = len(last) == 2 and last.upper() in COUNTRIES and last.upper() != "US"
     if ambiguous:
         foreign = FOREIGN_CITIES.get(city.lower())
         state, province = _state_code(last), _province_code(last)

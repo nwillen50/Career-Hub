@@ -9,7 +9,6 @@ with the prompt version, and a posting already extracted with this version is sk
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import math
 import re
@@ -179,7 +178,7 @@ def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None)
     "Apply by February 1" leaves the year to the model, which doesn't know today's date. Read as
     last year's, it would send a good job to the end of every list. The first such day after the
     posting date is meant, or one that had only just passed by then. A year that the posting does
-    state is believed.
+    state is believed, and so is a later one: a job shown too long costs less than one lost.
     """
     text = " ".join((job.raw_text or "").split())
     if deadline is None or _states_day(text, deadline):
@@ -194,12 +193,6 @@ def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None)
             deadline = deadline.replace(year=deadline.year + 1)
     except ValueError:  # February 29
         return None
-    # "Class of 2027. Apply by December 1" read as December 2027, unless it says that month.
-    first = job.posted_on or job.first_seen_at.date()
-    if not re.search(rf"\b{deadline:%b}\w*\.?,? {deadline.year}\b", text, re.I):
-        with contextlib.suppress(ValueError):  # February 29 again: the year read is the right one
-            while (before := deadline.replace(year=deadline.year - 1)) >= first:
-                deadline = before
     return deadline
 
 

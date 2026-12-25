@@ -71,9 +71,9 @@ def shown(session: Session) -> list[str]:
         # Edited after it closed: Greenhouse's posting date is the last edit (CH-303).
         ("Apply by December 15. EOE.", date(2026, 12, 21), "2026-12-15", date(2026, 12, 15)),
         ("Apply by December 31.", date(2027, 1, 3), "2026-12-31", date(2026, 12, 31)),
-        # A guess that is a year too late comes back too, unless the posting names that month.
-        ("Class of 2027. Apply by December 1.", date(2026, 10, 1), "2027-12-01", date(2026, 12, 1)),
-        ("Apply by February 1.", date(2027, 1, 11), "2028-02-01", date(2027, 2, 1)),
+        # A later year is believed: an old posting may still be open (CH-304).
+        ("Apply by January 15.", date(2025, 10, 1), "2027-01-15", date(2027, 1, 15)),
+        ("Bewerbungsfrist: 15. Oktober", date(2026, 10, 1), "2027-10-15", date(2027, 10, 15)),
         ("Open until September 2027.", date(2026, 8, 1), "2027-09-30", date(2027, 9, 30)),
         ("Apply by February 29.", date(2027, 12, 1), "2028-02-29", date(2028, 2, 29)),
         # A year is believed however it is written.

@@ -78,9 +78,9 @@ def _quoted(value: Any) -> Any:
     safety net then gave up the user's comments for a plain rewrite (CH-282).
     """
     if isinstance(value, Mapping):
-        return {key: _quoted(item) for key, item in value.items()}
+        return CommentedMap((key, _quoted(item)) for key, item in value.items())
     if isinstance(value, list):
-        return [_quoted(item) for item in value]
+        return CommentedSeq([_quoted(item) for item in value])
     if isinstance(value, str) and "\n" not in value:
         try:
             same = load_yaml(value) == value
@@ -139,8 +139,13 @@ def _sync(old: Any, new: Any) -> None:
                 tokens = notes.pop(key, None)  # "key:  # note" goes after the []
                 old[key] = CommentedSeq()
                 old[key].fa.set_flow_style()
-                if tokens and tokens[2]:
-                    notes[key] = [None, None, tokens[2], None]
+                if tokens and (tokens[1] or tokens[2]):  # above the key, and beside it
+                    notes[key] = [None, tokens[1], tokens[2], None]
+                if tail:
+                    _give_tail(old, key, tail)
+            elif key in old and isinstance(old[key], list) and not old[key] and value:
+                tail = _take_tail(old, key)  # what comes next stays below the first items
+                old[key] = value
                 if tail:
                     _give_tail(old, key, tail)
             elif key in old and _same_kind(old[key], value):
