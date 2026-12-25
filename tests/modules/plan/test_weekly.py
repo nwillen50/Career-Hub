@@ -203,3 +203,24 @@ def test_a_message_is_due_the_day_before_also_when_the_clocks_change(session: Se
     session.commit()
     (task,) = outreach(session, datetime(2026, 10, 28, 13, tzinfo=UTC))
     assert task.due is not None and task.due.astimezone(NY).date() == date(2026, 10, 31)
+
+
+def test_a_job_marked_interested_is_planned_before_better_ranked_ones(session: Session) -> None:
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    source = Source(kind="greenhouse", name="s", url="u", status="approved")
+    session.add(source)
+    session.commit()
+    store_jobs(
+        session,
+        source,
+        [NormalizedJob(f"Firm {n}", str(n), f"Role {n}", f"u{n}", "Boston", "T") for n in range(5)],
+    )
+    for job in session.scalars(select(Job)).all():
+        n = int(job.external_id)
+        session.add(Assessment(job_id=job.id, filter_passed=True, fit_score=90.0 - n))
+        session.add(Person(full_name=f"Ada {n}", company_id=job.company_id, how_known="friend"))
+        if n == 4:
+            track(session, job.id, "interested")
+    session.commit()
+    plan = suggest_week(session, Settings(), budget_hours=5, now=now)
+    assert "Apply: Role 4 at Firm 4" in [block.task.title for block in plan.blocks]

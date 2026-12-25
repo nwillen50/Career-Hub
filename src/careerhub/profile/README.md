@@ -6,8 +6,9 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | --- | --- | --- | --- |
 | `models` | `ProfileDoc`, `Preferences`, `HardConstraints`, `Timeline` | CH-55 | Built |
 | `files` | Finds and reads `profile.md` and `preferences.yaml` | CH-55 | Built |
+| `edit` | Changes a profile file for the user: keeps comments and a copy, never overwrites a newer file | CH-298 | Built |
 | `linkedin` | Imports `Connections.csv` into `Person` and `Company` rows | CH-56 | Built |
-| `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions | CH-57 | Built |
+| `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions; writes the starter one when asked | CH-57 | Built |
 | `inputs` | Finds the LaTeX resume and the transcript PDF | CH-57 | Built |
 | `profile` | `load_profile()` assembles everything; `format_profile()` prints it | CH-57 | Built |
 | `documents` | Reads the text of a resume or transcript: PDF, Word, LaTeX, text | CH-90 | Built |
@@ -160,7 +161,8 @@ truth: nothing else has its own default hours.
 (`profile/scored-snapshot.json`). Scoring and tailoring re-run only when it has changed
 meaningfully: a list item (skill, school, location, date) added, removed, or changed by more than
 `score_typo_distance` letters (default 2), or at least `score_free_text_change_percent` (default 5)
-of the words in About or the accepted resume facts changed since the snapshot. Small edits add up.
+of the words in About or the accepted resume facts changed since the snapshot (a typo fixed in a word
+doesn't count). Small edits add up.
 `hub profile show` says whether the next run will re-score and why; `hub score --all` forces it, and
 removes saved model answers so every job gets a new one. Any change to `rubric.yaml` also counts, with
 or without a new `version` (CH-285).
