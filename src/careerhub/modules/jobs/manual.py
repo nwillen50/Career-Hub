@@ -35,6 +35,8 @@ from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
 from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
 from careerhub.modules.jobs.targets import TargetsError, load_targets
+from careerhub.profile.files import load_profile_doc
+from careerhub.profile.redact import remove_full_name
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
@@ -274,6 +276,21 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
     return job
 
 
+def _without_your_name(text: str) -> str:
+    """Remove the user's full name from a pasted page.
+
+    LinkedIn and Handshake print it on every page of someone signed in, and a posting may go to a
+    model that trains on what it reads.
+    """
+    doc = load_profile_doc()
+    if doc is None or not doc.name.strip():
+        return text
+    first, last = doc.name.split()[0], doc.name.split()[-1]
+    for name in (doc.name, *(f"{given} {last}" for given in (first, *doc.aliases))):
+        text = remove_full_name(text, name)
+    return text
+
+
 def add_job(
     session: Session,
     url: str,
@@ -317,7 +334,8 @@ def add_job(
             )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
-        item = NormalizedJob(company, digest, title, url, None, text.strip(), {"added": "manual"})
+        pasted = _without_your_name(text.strip())
+        item = NormalizedJob(company, digest, title, url, None, pasted, {"added": "manual"})
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [
         n for n, v in (("company", company), ("title", title), ("description text", text)) if not v

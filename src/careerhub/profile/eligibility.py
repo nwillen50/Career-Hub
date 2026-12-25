@@ -30,14 +30,15 @@ _TOKENS = {
     "associate": {"associate", "associates", "aa", "aas"},
 }
 #: Master's degrees whose letters also mean something else, so capitals and neighbours decide:
-#: not "Pre-Med", "Med Tech" or "March 2027", and not the department in "B.S. MSE".
+#: not "Pre-Med", "Med Tech" or "March 2027", and not the department in "B.S. MSE". "BSE MSE" counts
+#: as two degrees: read too low, it would hide master's jobs (CH-303).
 _MIXED = re.compile(
     r"(?<![-\w])M(?:\.\s?(?i:arch|ed)|Arch|ARCH|Ed|ED)\b(?!\.?\s*\d)"
     r"|(?<![(\w])(?i:m\.\s?s\.\s?e|mse)\b"
 )
 _DEPARTMENT = re.compile(
-    r"(?i)\b(?:bachelor(?:'?s)?(?:\s+degree)?(?:\s+of\s+\w+)?|b\.?\s?(?:s\.?\s?[ce]?|a|eng))\.?"
-    r"\s+(?:in\s+)?mse\b"
+    r"(?i)\b(?:bachelor(?:'?s)?(?:\s+degree)?(?:\s+of\s+\w+)?|b\.?\s?(?:s\.?\s?c?|a|eng)"
+    r"|b\.?\s?s\.?\s?e(?=\.?\s+in\b))\.?\s+(?:in\s+)?mse\b"
 )
 #: The same in capitals: "PRE MED", "MED TECH", "MED SCHOOL".
 _MEDICAL = re.compile(r"\bPRE\s+MED\b|\bMED(?=\s+(?:TECH|SCHOOL|LAB|SCI))")
@@ -211,7 +212,14 @@ def eligibility_from(
         known = [d for d in (*dates, graduation) if d is not None]
         graduation = None if None in dates else max(known)
     authorization = preferences.work_authorization if preferences else None
-    rights = set(preferences.work_rights) if preferences else set()
-    if authorization in ("us_citizen", "work_authorized"):
+    return Eligibility(best, graduation, authorization, work_rights_of(preferences))
+
+
+def work_rights_of(preferences: Preferences | None) -> tuple[str, ...] | None:
+    """Return the countries where the user can already work, or None when that isn't known."""
+    if preferences is None:
+        return None
+    rights = set(preferences.work_rights)
+    if preferences.work_authorization in ("us_citizen", "work_authorized"):
         rights.add("US")
-    return Eligibility(best, graduation, authorization, tuple(sorted(rights)) or None)
+    return tuple(sorted(rights)) or None
