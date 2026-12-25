@@ -316,8 +316,13 @@ def city_country(city: str | None) -> str | None:
 
 
 def state_code(region: str | None) -> str | None:
-    """Return a US state's code for "MA" or "Massachusetts", and any other region as it is."""
-    return (_state_code(region) or region) if region else None
+    """Return the code of a US state or Canadian province, for its name or its code.
+
+    None also for any other region: "Bayern" and "Bavaria" are one place, and "Suffolk County" says
+    nothing about the state, so a region that isn't on the list must never rule a place out.
+    """
+    plain = (region or "").replace(".", "").strip()
+    return (_state_code(plain) or _province_code(plain)) if plain else None
 
 
 def may_be_in(place: Place, country: str) -> bool:

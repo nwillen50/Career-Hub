@@ -25,6 +25,8 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
+    CA_PROVINCES,
+    US_STATES,
     Place,
     city_country,
     country_matches,
@@ -208,6 +210,25 @@ def _says(names: Iterable[str], text: str) -> bool:
     return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
 
 
+def _names_mine_later(city: str, mine: Place, place: Place) -> bool:
+    """Say whether the wanted city comes after something else: "HQ - New York, NY" (CH-302).
+
+    The first part may be a street, a neighborhood, or another city. A city counts there only with
+    its own state beside it, or, outside those, as a part of its own in the right country: the
+    "New York" of "Rochester, New York" is the state.
+    """
+    text = place_key(place.text)
+    if home := state_code(mine.region):
+        names = {city, *_metro_names(city)}
+        spelled = (home, US_STATES.get(home) or CA_PROVINCES.get(home, ""))
+        with_state = [f"{name} {state}" for name in names for state in spelled]
+        with_state += [n for n in names if state_code(n.rpartition(" ")[2].upper()) == home]
+        return _says(with_state, text)
+    parts = [part.strip() for part in text.split(",")]
+    country = mine.country or city_country(mine.city)
+    return city in parts[1:] and state_code(mine.city) is None and country == place.country
+
+
 def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
     """Say whether `place` is the `wanted` city, or goes by one of its other names.
 
@@ -222,14 +243,16 @@ def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
         return bool(city) and (_names_city(city, text) or _says(_metro_names(city), text))
     state = state_code(place.region)
     if mine.city is None and mine.region is not None:  # a whole state: "New York", "California"
-        if state == mine.region and place.country == mine.country:
+        if state is not None and state == mine.region and place.country == mine.country:
             return True
+    elif _names_mine_later(city, mine, place):
+        return True
     elif (home := mine.country or city_country(mine.city)) and home != place.country:
         return False
     elif (there := state_code(mine.region)) and state and there != state:
         return False
     here = place_key(place.city)
-    named = f"{here} {place_key(state or '')}".strip()
+    named = f"{here} {place_key(state or place.region or '')}".strip()
     return bool(city) and (_names_city(city, here) or _says(_metro_names(city), named))
 
 
@@ -258,8 +281,9 @@ def _could_include(place: Place, wanted: Place) -> bool:
         return home is None or may_be_in(place, home)
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
-    elif place.city is not None and place.country == "US":  # "Massachusetts, US"
-        place = parse_place(place.city)
+    elif place.city is not None and place.country == "US":  # "Massachusetts, US", "MA, US"
+        code = state_code(place.city)
+        place = Place(place.text, region=code, country="US") if code else parse_place(place.city)
     if place.city is not None:
         return False
     if home is None:
