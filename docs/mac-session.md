@@ -239,3 +239,11 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   a warning names it. Put the right name back: the warning goes and your events are avoided.
 - [ ] Open the Tracker in two tabs. Change a status in one, then save a next step in the other. Success: both
   changes are kept.
+
+## Editing your profile in the app (CH-298)
+
+- [ ] On Profile, press **Edit** beside About you, add a skill and save. Success: `profile.md` has it, your
+  comments are still there, and a `profile.md.before-...` copy sits beside it. If jobs were scored before,
+  the page first says that the next run scores them again.
+- [ ] With VoiceOver on, clear your name and press Save. Success: it lands on the name box and reads the
+  mistake. Nothing was saved.

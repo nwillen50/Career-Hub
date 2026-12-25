@@ -37,18 +37,20 @@ uv run hub models check
 
 ## 3. Describe yourself
 
-Copy the three starter files, then edit them in any text editor:
+In the app, open **Profile** and press **Edit** beside About you: your name (so it can be removed), school,
+graduation date, skills and interests. Then copy the two other starter files and edit them in any text
+editor:
 
 ```bash
 HUB="$HOME/Library/Application Support/CareerHub"
 mkdir -p "$HUB/profile" "$HUB/inputs/resume" "$HUB/inputs/transcript" "$HUB/inputs/linkedin"
-cp -n docs/examples/profile.md docs/examples/preferences.yaml docs/examples/rubric.yaml "$HUB/profile/"
+cp -n docs/examples/preferences.yaml docs/examples/rubric.yaml "$HUB/profile/"
 open "$HUB/profile"
 ```
 
 | File | What it holds |
 | --- | --- |
-| `profile.md` | Your name (so it can be removed), school, graduation date, skills, interests |
+| `profile.md` | About you. The form writes it; you can edit it by hand too ([example](examples/profile.md)) |
 | `preferences.yaml` | Your rules: places, work modes, minimum pay, words that rule a job out |
 | `rubric.yaml` | What makes a job a good fit, and how much each part counts |
 
