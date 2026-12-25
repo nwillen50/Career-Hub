@@ -58,9 +58,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 5. End to end on real data
 
-- [ ] Put your real `profile.md`, `preferences.yaml`, and resume in the CareerHub data folder
-  (not the repo). `uv run hub profile ready`, then `uv run hub profile facts` and accept or reject
-  facts.
+- [ ] Fill in About you and your rules on the Profile page, press **Use the starter criteria**, and put your
+  resume in `inputs/resume/` in the CareerHub data folder (not the repo). `uv run hub profile ready`, then
+  `uv run hub profile facts` and accept or reject facts.
 - [ ] Put LinkedIn's `Connections.csv` in `inputs/linkedin/` and run
   `uv run hub people import-linkedin` (CH-231). Success: it says how many people it added, they
   appear on the Contacts tab, and a second run adds none.
@@ -239,3 +239,19 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   a warning names it. Put the right name back: the warning goes and your events are avoided.
 - [ ] Open the Tracker in two tabs. Change a status in one, then save a next step in the other. Success: both
   changes are kept.
+
+## Your first real nights (CH-305)
+
+- [ ] After the first full run, open Today. Success: no US job says you need a work visa for the United States
+  once "Working in the United States" is answered in your rules.
+- [ ] Mark one job Interested and open Plan. Success: applying to it is in the plan before jobs you didn't choose.
+
+## Editing your profile in the app (CH-298)
+
+- [ ] On Profile, press **Edit** beside About you, add a skill and save. Success: `profile.md` has it, your
+  comments are still there, and a `profile.md.before-...` copy sits beside it. If jobs were scored before,
+  the page first says that the next run scores them again.
+- [ ] With VoiceOver on, clear your name and press Save. Success: it lands on the name box and reads the
+  mistake. Nothing was saved.
+- [ ] Press **Edit** beside your rules, add a place and save. Success: the place is in `preferences.yaml`, your
+  comments and the settings the form doesn't show are still there.
