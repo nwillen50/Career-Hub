@@ -31,7 +31,8 @@ SHOWN_FOR = timedelta(days=1)
 #: Words that say little about a field.
 _COMMON = frozenset(
     "and the for with new general other software engineer engineering developer development "
-    "systems system technology technical team work role applied tools data".split()
+    "systems system technology technical team work role applied tools data "
+    "computer intelligence".split()  # from the short forms below: AI and BI are different fields
 )
 #: Fields that are usually shortened: "applied ML" is about machine learning (CH-297).
 _SHORT_FOR = {

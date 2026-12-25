@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<p class="muted">This is what Career Hub knows about you. It stays on this Mac. To change anything, edit the file named in each section; this page only reads them, except for what waits for your answer.</p>
+{% set saved_note %}<p class="card" role="status">Saved. The next nightly run uses it. If there was an earlier version, it is kept in the same folder.</p>{% endset %}
+<p class="muted">This is what Career Hub knows about you. It stays on this Mac. Edit <a href="/profile/you">About you</a> and <a href="/profile/rules">your rules</a> here; the other sections name the file to edit.</p>
 
 <p><a href="/get-started">Setup checklist (Get started)</a></p>
 
@@ -19,7 +20,8 @@
 </section>
 
 <section aria-labelledby="you-h"><h2 id="you-h">About you</h2>
-  <p class="muted">From <code>profile/profile.md</code>.</p>
+  {% if saved == "you" %}{{ saved_note }}{% endif %}
+  <p class="muted">From <code>profile/profile.md</code>. <a href="/profile/you">Edit<span class="visually-hidden"> about you</span></a></p>
   {% if profile.has_profile_file %}
   <dl class="card facts">
     <dt>Name</dt><dd>{{ profile.name }}</dd>
@@ -28,7 +30,7 @@
     <dt>Interests</dt><dd>{{ profile.interests|join(", ") or "none set" }}</dd>
     <dt>About</dt><dd>{{ profile.about or "nothing written" }}</dd>
   </dl>
-  {% else %}<p class="card muted">There is no <code>profile.md</code> yet.</p>{% endif %}
+  {% else %}<p class="card muted">Nothing is written yet. <a href="/profile/you">Fill it in</a>.</p>{% endif %}
 </section>
 
 <section aria-labelledby="interests-h"><h2 id="interests-h">What your reactions suggest</h2>
@@ -49,10 +51,11 @@
 </section>
 
 <section aria-labelledby="rules-h"><h2 id="rules-h">Where you would work, and the rules</h2>
-  <p class="muted">From <code>profile/preferences.yaml</code>. Jobs that break one of these are filtered out.</p>
+  {% if saved == "rules" %}{{ saved_note }}{% endif %}
+  <p class="muted">From <code>profile/preferences.yaml</code>. Jobs that break one of these are filtered out. <a href="/profile/rules">Edit<span class="visually-hidden"> your rules</span></a></p>
   {% if profile.has_preferences_file %}
   <dl class="card facts">{% for label, value in profile.constraints %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
-  {% else %}<p class="card muted">There is no <code>preferences.yaml</code> yet.</p>{% endif %}
+  {% else %}<p class="card muted">No rules yet, so nothing is filtered out by place or pay. <a href="/profile/rules">Set them</a>.</p>{% endif %}
 </section>
 
 <section aria-labelledby="rubric-h"><h2 id="rubric-h">How jobs are scored</h2>
@@ -65,7 +68,11 @@
     <tbody>{% for name, weight, description in profile.rubric %}<tr><td>{{ name }}</td><td>{{ weight }}</td><td>{{ description }}</td></tr>{% endfor %}</tbody>
   </table>
   </div>
-  {% else %}<p class="card muted">There is no <code>rubric.yaml</code> yet.</p>{% endif %}
+  {% else %}<form method="post" action="/profile/rubric/start" class="card">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>There are no criteria yet, and scoring needs them. The starter ones are: the field, the level, the place, the company's stage, what you would learn, and pay. You can change them later in the file.</p>
+    <p><button type="submit">Use the starter criteria</button></p>
+  </form>{% endif %}
 </section>
 
 <section aria-labelledby="plan-h"><h2 id="plan-h">Your weekly plan settings</h2>
@@ -83,7 +90,7 @@
 </section>
 
 <section aria-labelledby="facts-h"><h2 id="facts-h">Facts waiting for your review</h2>
-  <p class="muted">Read from your resume and transcript by a model. Nothing counts until you accept it.
+  <p class="muted">Read from your resume and transcript by a model. Nothing counts until you accept it. Accepting facts makes the next nightly run score jobs again, which can cost money.
   Accepted: {{ profile.fact_counts.get("accepted", 0) }}. Rejected: {{ profile.fact_counts.get("rejected", 0) }}.</p>
   {% for item in profile.pending %}
   <article class="card">

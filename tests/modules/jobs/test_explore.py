@@ -125,7 +125,6 @@ def test_a_pick_leaves_today_once_it_is_handled_or_gone(usual: Session, how: str
 
 def test_topic_words_ignore_filler_and_odd_values() -> None:
     assert topic_words("Applied ML, Computer Vision systems") == {
-        "computer",
         "vision",
         "machine",
         "learning",
@@ -182,3 +181,11 @@ def test_a_shortened_interest_is_not_a_different_field(
     add(usual, "Known", 85, focus)
     add(usual, "New", 80, "marine biology")
     assert chosen(usual, interests=(interest,)) == ["New"]
+
+
+def test_fields_that_only_share_a_vague_word_are_different(usual: Session) -> None:
+    refused = add(usual, "BI", 80, "BI reporting")
+    react(usual, refused.id, "not_interested", "field")
+    add(usual, "Research", 79, "artificial intelligence")
+    assert chosen(usual) == ["Research"]  # CH-303
+    assert topic_words("AI") == topic_words("artificial intelligence")
