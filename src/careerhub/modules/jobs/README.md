@@ -265,3 +265,11 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
 A source is known by its address. For a second search, end the address with a name for it, for example
 `hub sources add themuse "Muse data" "https://www.themuse.com/#data" --category "Data Science"`. Adding other
 options to an address that is already saved changes nothing, and the command says so.
+
+## Certain before hiding (CH-311)
+
+A model's reading can be slightly wrong, so a job is only noted, never hidden, when the posting itself casts
+doubt: a graduation window whose year isn't in the text, a bachelor's named as an alternative to a higher degree,
+"U.S. person" or "permanent resident" for someone authorized to work, and a title that offers an early level
+beside an excluded one ("Intern/New Grad", "Engineer I/II"). Criterion names in a score count without the weight
+or punctuation a model copied along. Lever's own pay fields are read, as Ashby's are.

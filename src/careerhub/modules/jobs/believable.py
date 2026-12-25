@@ -7,6 +7,7 @@ as what the posting says. The saved answer is left as it is; readers of it go th
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
@@ -35,6 +36,18 @@ def believable_window(earliest: date | None, latest: date | None) -> bool:
     A window of one day is a misread "class of 2027", not a rule about that day.
     """
     return earliest is None or latest is None or earliest < latest
+
+
+def states_year(text: str | None, day: date | None) -> bool:
+    """Say whether a posting's `text` has the year of `day` ("2027", "'27", "2026/27").
+
+    "Within 12 months of graduating" leaves the year to the model, which doesn't know today's date
+    (as with deadlines, CH-296). With no text or no date there is nothing to doubt.
+    """
+    if day is None or not (text or "").strip():
+        return True
+    short = rf"['\u2018\u2019/\u2013-]\s?{day:%y}"
+    return re.search(rf"(?:(?<!\d){day.year}|{short})(?!\d)", text or "") is not None
 
 
 def _day(value: object) -> date | None:

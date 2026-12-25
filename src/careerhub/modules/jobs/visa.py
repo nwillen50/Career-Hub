@@ -48,7 +48,10 @@ def visa_flag(
 ) -> VisaFlag | None:
     """Return the flag for a job, or None when it needs none."""
     texts = list(fields.locations) if fields and fields.locations else [location or ""]
-    countries = foreign_countries(parse_places(texts), work_rights)
+    # The text may name only the office abroad of a job the board lists in several (CH-290).
+    offices = parse_places([location or ""])
+    places = parse_places(texts) + (offices if len(offices) > 1 else [])
+    countries = foreign_countries(places, work_rights)
     if not countries:
         return None
     names = " or ".join(COUNTRY_NAMES.get(code, code) for code in countries)

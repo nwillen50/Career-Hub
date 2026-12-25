@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.believable import believable_pay, believable_window
+from careerhub.modules.jobs.believable import believable_pay, believable_window, states_year
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     CA_PROVINCES,
@@ -136,6 +136,33 @@ _REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
 _TECHNICAL_STAFF = ["technical", "staff"]
 
 
+#: Levels a title may offer side by side: "Intern/New Grad", "Engineer I/II", "Junior to Senior".
+_EARLY = (
+    r"(?:(?:new|recent|university|college)[ -](?:college[ -])?grad(?:uate)?s?|entry[ -]level"
+    r"|early[ -]career|associate|junior|jr\.?|intern(?:ship)?s?|i|1)"
+)
+_LEVEL = rf"(?:{_EARLY}|mid(?:[ -]level)?|senior|sr\.?|staff|principal|lead|i{{2,3}}|iv|[2-4])"
+_LEVELS_OFFERED = re.compile(
+    rf"(?<!\w){_LEVEL}(?:\s*(?:[/&+|]|(?<=\s)(?:or|and|to)(?=\s)|(?<=i)[-\u2013](?=i))\s*{_LEVEL})+"
+    r"(?!\w)",
+    re.I,
+)
+
+
+def _without_offers(title: str, excluded: list[list[str]]) -> str:
+    """Return `title` without each list of levels that offers an early one the user didn't exclude.
+
+    "Software Engineer, Intern/New Grad" is a new-grad job too, so "intern" there is no certain hit.
+    """
+
+    def keep(offer: re.Match[str]) -> str:
+        early = [_words(found) for found in re.findall(rf"(?<!\w){_EARLY}(?!\w)", offer[0], re.I)]
+        wanted = [e for e in early if not any(_contains(e, [{w} for w in x]) for x in excluded)]
+        return " | " if wanted else offer[0]
+
+    return _LEVELS_OFFERED.sub(keep, title)
+
+
 def _loose_forms(word: str) -> set[str]:
     """Return the other words that count as `word` (plurals, endings, abbreviations)."""
     forms = {word + suffix for suffix in _SUFFIXES}
@@ -163,6 +190,8 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
     title = title[:_TITLE_LIMIT]
     all_words = _words(title)
     parts = [_words(part) for part in _PHRASE_BREAK.split(title)]
+    entries = [words for e in _ENTRY_BREAK.split("\n".join(excluded)) if (words := _words(e))]
+    rest = _words(_without_offers(title, entries))
     exact: set[str] = set()
     loose: dict[str, str] = {}
     for entry in _ENTRY_BREAK.split("\n".join(excluded)):
@@ -177,8 +206,11 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
             where = [_without_technical_staff(part) for part in where]
             loose[name] = "'Technical Staff' in the title is a job name, not the level 'staff'"
         if any(_contains(part, same) for part in where):
-            loose.pop(name, None)
-            exact.add(name)
+            if _contains(rest, same):
+                loose.pop(name, None)
+                exact.add(name)
+            else:
+                loose[name] = f"the title offers '{name}', which you excluded, beside another level"
         elif name in loose:
             continue
         elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
@@ -417,6 +449,20 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
     return True, ""
 
 
+_BACHELOR = r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?)(?!\w)"
+_HIGHER = (
+    r"(?<!\w)(?:(?i:master|doctorate|ph\.?\s?d)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?"
+    r"|MBA|M\.?Eng)(?!\w)"
+)
+_OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s*(?:(?i:an?)\s)?\s*"
+#: "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years".
+_BACHELOR_WILL_DO = re.compile(
+    rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
+)
+#: "US persons" are citizens and permanent residents, and the model has no choice for them.
+_US_PERSON = re.compile(r"\b(?:permanent residents?|green[ -]?card|U\.?S\.? persons?)\b", re.I)
+
+
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
     """Say whether `graduation` is in the window, by month: a May date often means "May 2027"."""
     month = (graduation.year, graduation.month)
@@ -425,12 +471,17 @@ def _in_window(graduation: date, earliest: date | None, latest: date | None) -> 
 
 
 def _eligibility(
-    fields: JobFields | None, me: Eligibility, reasons: list[str], uncertain: list[str]
+    fields: JobFields | None,
+    me: Eligibility,
+    reasons: list[str],
+    uncertain: list[str],
+    posting: str = "",
 ) -> None:
     """Add the eligibility rules (CH-113): degree level, graduation window, work authorization.
 
     These are the only eligibility rules. Degree field and job level (new grad, entry, intern) are
-    never filters. A fact we lack makes the job `uncertain`, not rejected.
+    never filters. A fact we lack makes the job `uncertain`, not rejected, and so does an answer
+    that the `posting`'s own words put in doubt.
     """
     if fields is None:
         return
@@ -441,6 +492,8 @@ def _eligibility(
         elif rank(needed) > rank(me.highest_degree):
             if fields.equivalent_experience_ok == "yes":
                 uncertain.append(f"requires a {needed} degree (equivalent experience is accepted)")
+            elif rank(me.highest_degree) >= rank("bachelor") and _BACHELOR_WILL_DO.search(posting):
+                uncertain.append(f"read as requiring a {needed} degree, but it names a bachelor's")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
     low, high = fields.graduation_earliest, fields.graduation_latest
@@ -451,12 +504,18 @@ def _eligibility(
             uncertain.append("targets a graduation window, but its dates don't make sense")
         elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
-            reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
+            broken = high if high and _in_window(me.graduation, low, None) else low
+            if states_year(posting, broken):
+                reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
+            else:
+                uncertain.append("targets a graduation window, but doesn't state its year")
     if fields.work_authorization == "clearance_required":
         uncertain.append("requires a security clearance")
     elif fields.work_authorization == "us_citizen_required":
         if me.work_authorization is None:
             uncertain.append("requires US citizenship; set work_authorization in preferences.yaml")
+        elif me.work_authorization == "work_authorized" and _US_PERSON.search(posting):
+            uncertain.append("open to US citizens and permanent residents only")
         elif me.work_authorization != "us_citizen":
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")
 
@@ -508,7 +567,8 @@ def apply_filters(
         elif ok is None:
             uncertain.append(why)
     me = eligibility or Eligibility()
-    _eligibility(fields, me, reasons, uncertain)
+    posting = f"{job.title}\n{job.raw_text}" if job.raw_text else ""
+    _eligibility(fields, me, reasons, uncertain, posting)
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)
         if flag is not None and flag.posting_refuses:  # known facts only; "not stated" passes
