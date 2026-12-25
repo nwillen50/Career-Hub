@@ -160,3 +160,37 @@ def test_hostile_long_input_runs_in_linear_time() -> None:
 def test_about_is_redacted_before_it_is_cut() -> None:
     doc = ProfileDoc(name="Zed Qux", about="x" * 1490 + " nick@example.com")
     assert "nick@" not in scoring.profile_text(doc)
+
+
+@pytest.mark.parametrize(
+    ("name", "aliases", "text"),
+    [
+        ("Sean O'Brien", [], "Sean O\u2019Brien"),  # as Word and Pages write it
+        ("Sean O\u2019Brien", [], "SEAN O'BRIEN"),
+        ("Sean O'Brien", [], "Sean OBrien"),
+        ("Sample, Jane", [], "Jane Sample"),
+        ("Nicholas (Nick) Willen", [], "Nick Willen"),
+        ('Nicholas "Nick" Willen', [], "Nick"),
+        ("Jane Sample", ["@jsample"], "jsample"),
+        ("Jane Sample", ["TJ"], "TJ Sample"),
+        ("Wei Wang", ["\u738b\u4f1f"], "\u738b\u4f1f"),
+    ],
+)
+def test_a_name_is_removed_however_the_form_and_the_resume_write_it(
+    name: str, aliases: list[str], text: str
+) -> None:
+    assert personal_text(f"{text}\nBuilt a robot", name, aliases) == "[name]\nBuilt a robot"
+
+
+def test_a_name_without_accents_does_not_remove_numbers() -> None:
+    text = "Served 100 users"
+    assert personal_text(text, "\u738b\u5c0f\u660e") == text
+
+
+@pytest.mark.parametrize("alias", ["https://github.com/jsample/", "github.com/jsample"])
+def test_a_username_typed_as_an_address_is_removed(alias: str) -> None:
+    assert personal_text("jsample: robots", "Jane Sample", [alias]) == "[name]: robots"
+
+
+def test_a_chinese_name_is_removed_inside_a_sentence() -> None:
+    assert "\u738b\u4f1f" not in personal_text("\u6211\u662f\u738b\u4f1f\u3002", "\u738b\u4f1f")

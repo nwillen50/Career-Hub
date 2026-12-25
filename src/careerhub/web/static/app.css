@@ -75,3 +75,9 @@ textarea { font: inherit; color: var(--text); background: var(--surface); border
 .steps { padding-left: var(--space-5); }
 .steps h2 { font-size: 1.1rem; }
 .step-state { font-weight: 600; margin-left: var(--space-2); }
+.stacked input[type="text"], .stacked textarea { width: 100%; }
+.stacked fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); margin: 0 0 var(--space-3); }
+.stacked label { font-weight: 600; }
+.field-error { color: var(--overdue); display: block; }
+[aria-invalid="true"] { border: 2px solid var(--overdue); }
+.card + .stacked { margin-top: var(--space-4); }

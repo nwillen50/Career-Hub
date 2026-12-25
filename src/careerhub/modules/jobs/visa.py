@@ -14,7 +14,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.places import COUNTRY_NAMES, Place, parse_places
+from careerhub.modules.jobs.places import COUNTRY_NAMES, Place, parse_places, place_key
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,14 @@ def visa_flag(
 ) -> VisaFlag | None:
     """Return the flag for a job, or None when it needs none."""
     texts = list(fields.locations) if fields and fields.locations else [location or ""]
-    countries = foreign_countries(parse_places(texts), work_rights)
+    # The text may name only the office abroad of a job the board lists in several (CH-290).
+    offices = parse_places([location or ""])
+    places = parse_places(texts)
+    # "Pune, IN" on the board is the "Pune, India" of the text, not a second office in Indiana.
+    known = {place_key(place.city) for place in places if place.city and place.country}
+    if len(offices) > 1:
+        places += [o for o in offices if not o.city or place_key(o.city) not in known]
+    countries = foreign_countries(places, work_rights)
     if not countries:
         return None
     names = " or ".join(COUNTRY_NAMES.get(code, code) for code in countries)
