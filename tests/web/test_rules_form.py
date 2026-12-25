@@ -20,6 +20,7 @@ from careerhub.core.paths import data_dir
 from careerhub.profile.edit import edited_preferences
 from careerhub.profile.files import load_preferences
 from careerhub.profile.models import Preferences
+from careerhub.profile.readiness import missing_items
 from careerhub.profile.rubric import load_rubric, starter_rubric
 from careerhub.web.rules_form import read_changes, read_pay
 
@@ -153,6 +154,19 @@ def test_new_places_are_warned_about_but_left_out_words_are_not(session: Session
     status, page = send(client, opened(client) | {"locations": "Chicago, IL"})
     assert status == 200 and "can cost money" in page and "Chicago" not in path.read_text()
     assert send(client, boxes(page))[0] == 303 and "Chicago" in path.read_text()
+
+
+def test_the_forms_alone_make_the_profile_ready(session: Session) -> None:
+    client = web(session)
+    you = {"name": "Jane Sample", "school_0": "U", "degree_0": "BS CS", "graduation_0": "May 2027"}
+    you |= {"skills": "Python", "interests": "robotics", "version": "new"}
+    assert post(client, "/profile/you", urlencode(you)).status_code == 303
+    assert send(client, opened(client) | {"locations": "Boston, MA"})[0] == 303
+    post(client, "/profile/rubric/start", "")
+    folder = data_dir() / "inputs" / "resume"
+    folder.mkdir(parents=True)
+    (folder / "resume.txt").write_text("Built a tool.", encoding="utf-8")
+    assert missing_items(session) == []
 
 
 @pytest.mark.parametrize(
