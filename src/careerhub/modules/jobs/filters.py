@@ -454,13 +454,21 @@ _HIGHER = (
     r"(?<!\w)(?:(?i:master|doctorate|ph\.?\s?d)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?"
     r"|MBA|M\.?Eng)(?!\w)"
 )
-_OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s*(?:(?i:an?)\s)?\s*"
+_OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
 #: "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years".
 _BACHELOR_WILL_DO = re.compile(
     rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
 )
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
 _US_PERSON = re.compile(r"\b(?:permanent residents?|green[ -]?card|U\.?S\.? persons?)\b", re.I)
+#: "Green card holders are not eligible", "no permanent residents": citizens only after all.
+_NOT_CITIZENS = r"(?:permanent residents|green[ -]?card holders)"
+_CITIZENS_ONLY = re.compile(
+    rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_NOT_CITIZENS}"
+    rf"|\b{_NOT_CITIZENS}\s+(?:(?:are|will|do|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
+    r"|not\s+(?:accepted|eligible|considered))\b",
+    re.I,
+)
 
 
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
@@ -514,7 +522,11 @@ def _eligibility(
     elif fields.work_authorization == "us_citizen_required":
         if me.work_authorization is None:
             uncertain.append("requires US citizenship; set work_authorization in preferences.yaml")
-        elif me.work_authorization == "work_authorized" and _US_PERSON.search(posting):
+        elif (
+            me.work_authorization == "work_authorized"
+            and _US_PERSON.search(posting)
+            and not _CITIZENS_ONLY.search(posting)
+        ):
             uncertain.append("open to US citizens and permanent residents only")
         elif me.work_authorization != "us_citizen":
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")

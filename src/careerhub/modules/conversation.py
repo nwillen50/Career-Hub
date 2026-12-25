@@ -110,6 +110,8 @@ def recent_messages(session: Session, job_id: int | None = None) -> list[Convers
 _TITLES = frozenset(
     "dr prof mr mrs ms jr sr ii iii iv mba phd md jd mph rn cpa cfa pmp esq pe msc bsc".split()
 )
+#: The titles that come before a name.
+_COURTESY = frozenset("dr prof mr mrs ms".split())
 
 
 def without_contacts(session: Session, text: str) -> str:
@@ -127,6 +129,10 @@ def without_contacts(session: Session, text: str) -> str:
             for w in plain
             if w.replace(".", "").lower() not in _TITLES and "/" not in w and re.search(r"\w", w)
         ]
+        # "J.D. Example MBA" and "J.R. Example PhD" start with initials, not with a degree.
+        named = [w for w in plain if w.strip(".").lower() not in _COURTESY]
+        if named and words and named[0] != words[0] and re.fullmatch(r"(?:\w\.?){2}", named[0]):
+            words.insert(0, named[0])
         if len(words) >= 2:
             text = remove_full_name(text, f"{words[0]} {words[-1]}", "[contact]")
     return text

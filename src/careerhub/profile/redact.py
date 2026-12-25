@@ -189,8 +189,12 @@ _LABELLED_DOB = re.compile(
     r"(?i)\b(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
     r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s{0,3}[(\[][^)\]\d]{0,20}[)\]])?"
     r"(?:(?:[^\w.!?]|\b(?:mm?|dd?|yy(?:yy)?)\b){0,30}"
-    r"|\s{0,9}(?:[/&][^\d.!?:]{0,25})?:[^\d.!?]{0,30}?"  # "DOB/Gender:"
-    r"|\s{1,9}(?:in|on|is|was|of|at|and|abroad|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+    r"|\s{0,9}:[^\d.!?]{0,30}?"
+    # "DOB/Gender:", but not "Birthday & Anniversary App: React"
+    r"|\s{0,9}(?:[/&]|and\b)[^\d.!?:]{0,20}\b(?:birth|sex|gender|age|nationality|citizenship)\b"
+    r"[^\d.!?]{0,30}?"
+    r"|(?<=born)\s{1,9}(?:at|and|abroad)\b[^\d.!?]{0,30}?"
+    r"|\s{1,9}(?:in|on|is|was|of|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
     rf"[^\d.!?]{{0,30}}?)){_DATE}"
 )
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
