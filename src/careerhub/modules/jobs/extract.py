@@ -9,6 +9,7 @@ with the prompt version, and a posting already extracted with this version is sk
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import math
 import re
@@ -155,21 +156,24 @@ _KEPT_END = 300
 
 
 def _states_day(text: str, day: date) -> bool:
-    """Say whether `text` has this day with its year ("Feb. 1, 2027", "1/2/2027", "1-Feb-2027")."""
+    """Say whether `text` has this day with its year ("Feb. 1, 2027", "1/2/2027", "1-Feb-2027").
+
+    `text` has single spaces only: long runs of them would make the search very slow.
+    """
     month, number = rf"{day:%b}\w*\.?", rf"0?{day.day}(?:st|nd|rd|th)?"
-    hour = r"(?:,?\s+(?:at|by)\s+[\d:]+\s*(?:[ap]\.?m\.?)?(?:\s+[a-z]{2,4})?)?"  # "at 5 pm ET"
+    hour = r"(?:,? (?:at |by )?[\d:]+ ?(?:[ap]\.?m\.?)?(?: [a-z]{2,4})?)?"  # "at 5 pm ET"
     short = rf"(?:{day.year}|{day:%y})"
     forms = (
-        rf"{month}\s+{number}{hour},?\s+{day.year}",
+        rf"{month}\s*{number}{hour}(?:,\s*|\s+)\(?{day.year}",
         rf"{number}[\s-]+(?:of\s+)?{month},?[\s-]+{day.year}",
         rf"{day.year}[-/.]0?{day.month}[-/.]0?{day.day}",
         rf"0?{day.month}[-/.]0?{day.day}[-/.]{short}",
         rf"0?{day.day}[-/.]0?{day.month}[-/.]{short}",  # the day first, as in Europe
     )
-    return re.search(rf"\b(?:{'|'.join(forms)})\b", text, re.I) is not None
+    return re.search(rf"\b(?:{'|'.join(forms)})(?:\b|(?=T\d))", text, re.I) is not None
 
 
-def _deadline_year(job: Job, deadline: date | None) -> date | None:
+def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None) -> date | None:
     """Return the deadline in the right year when the posting gives none (CH-296).
 
     "Apply by February 1" leaves the year to the model, which doesn't know today's date. Read as
@@ -177,10 +181,12 @@ def _deadline_year(job: Job, deadline: date | None) -> date | None:
     posting date is meant, or one that had only just passed by then. A year that the posting does
     state is believed.
     """
-    if deadline is None or _states_day(job.raw_text or "", deadline):
+    text = " ".join((job.raw_text or "").split())
+    if deadline is None or _states_day(text, deadline):
         return deadline
     if job.posted_on:
-        earliest = job.posted_on - _JUST_PASSED
+        # A deadline read back then isn't moved by a later edit of the posting date.
+        earliest = min(job.posted_on, read_on or job.posted_on) - _JUST_PASSED
     else:
         earliest = job.first_seen_at.date() - _LONG_PAST
     try:
@@ -188,6 +194,12 @@ def _deadline_year(job: Job, deadline: date | None) -> date | None:
             deadline = deadline.replace(year=deadline.year + 1)
     except ValueError:  # February 29
         return None
+    # "Class of 2027. Apply by December 1" read as December 2027, unless it says that month.
+    first = job.posted_on or job.first_seen_at.date()
+    if not re.search(rf"\b{deadline:%b}\w*\.?,? {deadline.year}\b", text, re.I):
+        with contextlib.suppress(ValueError):  # February 29 again: the year read is the right one
+            while (before := deadline.replace(year=deadline.year - 1)) >= first:
+                deadline = before
     return deadline
 
 
@@ -235,7 +247,11 @@ def _repair_deadline(session: Session, job: Job) -> None:
         deadline = date.fromisoformat(str(saved["fields"].get("deadline")))
     except ValueError:  # there is none
         deadline = None
-    right = _deadline_year(job, deadline)
+    try:
+        read_on = date.fromisoformat(str(saved.get("extracted_at"))[:10])
+    except ValueError:
+        read_on = None
+    right = _deadline_year(job, deadline, read_on)
     fields = {**saved["fields"], "deadline": right.isoformat() if right else None}
     job.structured_fields = {**saved, "fields": fields, "deadline_checked": True}
     session.commit()
