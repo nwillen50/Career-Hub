@@ -16,6 +16,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from careerhub.core.files import free_backup_name
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.proposals import (
@@ -23,7 +24,6 @@ from careerhub.modules.proposals import (
     ProposalError,
     RubricChange,
     declined_recently,
-    free_backup_name,
     same_pending,
     write_whole,
 )
