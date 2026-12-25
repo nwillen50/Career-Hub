@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
+from functools import lru_cache
 from itertools import pairwise
 
 #: Longer input is cut before redaction (callers cut much shorter afterwards), bounding the work.
@@ -72,8 +73,9 @@ _NATIONAL = re.compile(r"(?<!\d)0\d{3,4}\s\d{5,6}(?!\d)")
 # digits, the same separator every time, so a range of dates does not count).
 _TRUNK = re.compile(
     r"(?<![\w.,/+-])(?=\(?(?:\d\)?[ .-]?){10,11}(?![ .-]?\d))"
+    r"(?!0\d{3}[ \t]+\d\d[ \t]+(?:19|20)\d\d(?!\d))"  # "COMP 0015 01 2023": course, section, year
     r"(?:\(0\d{1,4}\)[ ]?\d{2,8}(?:[ -]\d{2,4}){0,4}|0\d{1,4}([ .-])\d{2,8}(?:\1\d{2,4}){0,4}"
-    r"|0\d{9,10})(?!\d)"
+    r"|0\d{9,10})(?![ .-]?\d)"  # to the last digit: "05-20-2024 10 weeks" is a date
 )
 # The same separator every time: "4.0 4.0 3.9 3.9 3.8" is a row of GPAs.
 _SPACED_DIGITS = re.compile(r"(?<!\d)\d([\s.-])(?:\d\1){7,}\d(?!\d)")
@@ -180,8 +182,12 @@ _DATE = (
     r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s/.\-]*[A-Za-z]{3,9}\.?,?[\s/.\-]*(?:\d{4}|\d{2})"
     r"|[A-Za-z]{3,9}\.?[\s/.\-]*\d{1,2}(?:st|nd|rd|th)?,?[\s/.\-]*\d{4})"
 )
+# "Born", "DOB" and "birthday" are other things too ("Born-Oppenheimer", New York's DOB, a birthday
+# app), so after them only punctuation, a format, or "on" and "in" may come before the date.
 _LABELLED_DOB = re.compile(
-    rf"(?i)\b(date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\b\.?[^\d.!?]{{0,30}}?{_DATE}"
+    r"(?i)\b(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
+    r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s?\([^)\d]{0,20}\))?"
+    rf"(?:[\s,|#-]{{0,30}}|\s{{0,9}}:[^\d.!?]{{0,30}}?|\s{{1,9}}(?:on|in|is)\b[^\d.!?]{{0,30}}?)){_DATE}"
 )
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
@@ -199,7 +205,7 @@ def redact_identity_numbers(text: str) -> str:
 
 def _redact_birth_and_ssn(text: str) -> str:
     """Remove labelled birth dates, which many resumes abroad carry, and SSN-shaped numbers."""
-    text = _LABELLED_DOB.sub(lambda m: f"{m.group(1)}: [birth date]", text)
+    text = _LABELLED_DOB.sub(lambda m: f"{m.group(1) or m.group(2)}: [birth date]", text)
     text = _BORN_YEAR.sub("born: [birth date]", text)
     return _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
 
@@ -339,18 +345,29 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     return re.sub(r"\[name\](?:\s+\[name\])+", "[name]", text)  # "Nick Willen" -> one marker
 
 
+@lru_cache(maxsize=4)
+def _initial_pairs(text: str) -> frozenset[tuple[str, str]]:
+    """Return the first letters of every two words in a row (kept, as it is asked per contact).
+
+    "T.J." and "D'Angelo" count as one word, as in a contact's name, and also as two: "Acme.Jane".
+    """
+    found: set[tuple[str, str]] = set()
+    for word in (r"\w+", rf"\w[\w.{_APOSTROPHES}]*"):
+        found |= set(pairwise(_plain(w[0]) for w in re.findall(word, normalize(text))))
+    return frozenset(found)
+
+
 def remove_full_name(text: str, name: str, marker: str = "[name]") -> str:
     """Replace `name` where it stands in full ("Jane Sample"), leaving its single words alone.
 
     For text that isn't about the user (a pasted posting, a question), where removing every "Will"
     or "Grace" would damage more than it protects. A name of one word is left alone too.
     """
-    parts = re.split(r"[\s-]+", re.sub(r"\(.*?\)|,.*", " ", normalize(name)).strip())
+    parts = [p for p in re.split(r"[\s-]+", re.sub(r"\(.*?\)|,.*", " ", normalize(name))) if p]
     if len(parts) < 2:
         return text
     # Building the pattern is slow for thousands of contacts, so look at the initials first.
-    initials = [_plain(word[0]) for word in re.findall(r"\w+", normalize(text))]
-    if (_plain(parts[0][0]), _plain(parts[1][0])) not in pairwise(initials):
+    if (_plain(parts[0][0]), _plain(parts[1][0])) not in _initial_pairs(text):
         return text
     whole = r"[\s-]+".join(_letters_pattern(part) for part in parts)
     return re.sub(rf"(?<!\w){whole}(?!\w)", marker, normalize(text), flags=re.IGNORECASE)

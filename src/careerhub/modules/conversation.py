@@ -105,6 +105,12 @@ def recent_messages(session: Session, job_id: int | None = None) -> list[Convers
     return rows[::-1]
 
 
+#: What LinkedIn names carry before or after the name itself.
+_TITLES = frozenset(
+    "dr prof mr mrs ms jr sr ii iii iv mba phd md cpa cfa pmp esq pe msc bsc".split()
+)
+
+
 def without_contacts(session: Session, text: str) -> str:
     """Replace the full names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
 
@@ -112,6 +118,10 @@ def without_contacts(session: Session, text: str) -> str:
     """
     for name in session.scalars(select(Person.full_name)):
         text = remove_full_name(text, name, "[contact]")
+        # "Dr. John A. Smith MBA" is "John Smith" in a question.
+        words = [w for w in name.partition(",")[0].split() if w.strip(".").lower() not in _TITLES]
+        if len(words) >= 2:
+            text = remove_full_name(text, f"{words[0]} {words[-1]}", "[contact]")
     return text
 
 

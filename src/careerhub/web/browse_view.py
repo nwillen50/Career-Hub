@@ -49,6 +49,10 @@ def _score(value: str | None) -> int | None:
     return int(value) if value and ok else None
 
 
+#: A page link is good for one sitting. In a bookmark or a tab from yesterday, "hide" hides all.
+AS_OF_HOURS = 12
+
+
 def _moment(value: str | None) -> int | None:
     """Read a time in microseconds from the URL; anything unexpected means none."""
     ok = value and value.isascii() and value.isdigit() and int(value) < 10**16
@@ -251,7 +255,9 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
     # As on Today: also the other postings of a job the user has dealt with.
     handled = handled_job_ids(session) if query.reacted else set()
     if query.reacted == "hide":
-        query = replace(query, as_of=query.as_of or int(now.timestamp() * 1_000_000))
+        this_moment = int(now.timestamp() * 1_000_000)
+        recent = query.as_of and this_moment - query.as_of < AS_OF_HOURS * 3_600_000_000
+        query = replace(query, as_of=query.as_of if recent else this_moment)
         handled = handled - _handled_since(
             session, datetime.fromtimestamp((query.as_of or 0) / 1_000_000, UTC)
         )

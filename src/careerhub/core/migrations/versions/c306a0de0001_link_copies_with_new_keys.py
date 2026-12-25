@@ -43,12 +43,11 @@ def upgrade() -> None:
             {"key": key},
         ).scalars()
         for other in others:
-            bind.execute(
-                sa.text(
-                    "UPDATE job SET duplicate_of_id = :first WHERE :other IN (id, duplicate_of_id)"
-                ),
-                {"first": first, "other": other},
-            )
+            for column in ("id", "duplicate_of_id"):  # one at a time, so each uses its index
+                bind.execute(
+                    sa.text(f"UPDATE job SET duplicate_of_id = :first WHERE {column} = :other"),
+                    {"first": first, "other": other},
+                )
 
 
 def downgrade() -> None:
