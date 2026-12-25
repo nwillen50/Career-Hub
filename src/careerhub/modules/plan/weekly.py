@@ -215,8 +215,11 @@ def build_tasks(
     waiting: list[tuple[Job, float, datetime | None]] = [
         (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
     ]
+    chosen_at: dict[str, int] = {}
     for job in chosen:  # one with no score yet, or that no longer passes the filters
         due = _deadline(job.structured_fields, zone)
+        if chosen_at.setdefault(job.dedupe_key, job.source_id) != job.source_id:
+            continue  # the same job, chosen at another site too (CH-303)
         if job.dedupe_key not in known and job.id not in done and (due is None or due >= now):
             waiting.append((job, 0.0, due))
     wanted = {job.dedupe_key for job in chosen}
