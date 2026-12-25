@@ -11,6 +11,7 @@ The Profile page's forms use this. Three promises:
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from collections.abc import Callable, Mapping
 from datetime import datetime
@@ -28,7 +29,7 @@ from careerhub.profile.files import (
     split_profile,
     validate_model,
 )
-from careerhub.profile.models import ProfileDoc
+from careerhub.profile.models import Preferences, ProfileDoc
 
 #: The version of a file that doesn't exist yet.
 NO_FILE = "new"
@@ -72,6 +73,29 @@ def edited_profile(original: str | None, changes: Mapping[str, Any]) -> str:
     expected = validate_model(ProfileDoc, {**fields, "about": body.strip()}, "profile.md")
     if parse_profile_doc(text) != expected:
         raise ProfileFileError("profile.md could not be changed safely, so it was left alone.")
+    return text
+
+
+def edited_preferences(original: str | None, changes: Mapping[str, Any]) -> str:
+    """Return the text of `preferences.yaml` with `changes` made and all else as it was.
+
+    `changes` maps names such as "hard_constraints.locations" to new values; None removes one.
+    """
+    before = parse_yaml(original or "", "preferences.yaml")
+    fields = copy.deepcopy(before)
+    for name, value in changes.items():
+        group, _, last = name.rpartition(".")
+        holder = fields.setdefault(group, {}) if group else fields
+        if value is None:
+            holder.pop(last, None)
+        else:
+            holder[last] = value
+    if fields == before and original is not None:
+        return original
+    text = edit_yaml_text(original, fields)
+    expected = validate_model(Preferences, fields, "preferences.yaml")
+    if validate_model(Preferences, parse_yaml(text, "preferences.yaml"), "") != expected:
+        raise ProfileFileError("preferences.yaml could not be changed safely, so it was left alone")
     return text
 
 

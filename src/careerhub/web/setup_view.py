@@ -140,9 +140,8 @@ def gather_setup(
             problem or (f"{waiting} facts are waiting for your review." if waiting else
                         "Both files are present and valid."),
             "Run `hub profile show`: it names the file and the line to fix." if broken else
-            "Press Edit beside About you on the Profile tab, copy `preferences.yaml` and "
-            "`rubric.yaml` from `docs/examples` to `profile/` (steps in `docs/setup.md`), then "
-            "accept or reject the facts on the Profile tab.",
+            "On the Profile tab, press Edit beside About you and beside your rules, press Use the "
+            "starter criteria, then accept or reject the facts there.",
             ("/profile", "Profile"),
         )
     )  # fmt: skip

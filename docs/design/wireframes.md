@@ -209,8 +209,8 @@ or profile text).
 | Profile                                                                        |
 | Is your profile ready?  Scoring is on since 2026-10-24.                        |
 | About you (profile/profile.md): name, education, skills, interests, About [Edit]|
-| Where you would work (profile/preferences.yaml): locations, work modes, rules |
-| How jobs are scored (profile/rubric.yaml): criteria and weights                |
+| Where you would work (profile/preferences.yaml): locations, rules       [Edit]|
+| How jobs are scored (profile/rubric.yaml): criteria, or [Use the starter ones]|
 | Weekly plan settings (profile/preferences.yaml)                                |
 | Resume and transcript (inputs/): file kind and size only, never the text      |
 | Facts waiting for your review:   [Accept these facts] [Reject them]            |

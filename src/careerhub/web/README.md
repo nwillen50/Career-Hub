@@ -20,6 +20,7 @@ ADR-0043).
 | `source_actions` | Approve, reject, or stop using a job source from System status | CH-240 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
 | `profile_form` | `/profile/you`: edit `profile.md` in a form; mistakes beside their field, a warning before jobs are scored again | CH-298 | Built |
+| `rules_form` | `/profile/rules`: edit the rules in `preferences.yaml`, with the code of `profile_form` | CH-298 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
 | `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |

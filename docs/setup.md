@@ -37,22 +37,27 @@ uv run hub models check
 
 ## 3. Describe yourself
 
-In the app, open **Profile** and press **Edit** beside About you: your name (so it can be removed), school,
-graduation date, skills and interests. Then copy the two other starter files and edit them in any text
-editor:
+In the app, open **Profile**:
+
+1. Press **Edit** beside About you: your name (so it can be removed before a model reads your resume),
+   school, graduation date, skills and interests.
+2. Press **Edit** beside your rules: places, how you would work, lowest pay, words that rule a job out.
+3. Press **Use the starter criteria**. They say what makes a job a good fit, and how much each part counts.
+
+These are saved as plain files, which you can also edit by hand. To see them, and to make the folders for the
+next step:
 
 ```bash
 HUB="$HOME/Library/Application Support/CareerHub"
 mkdir -p "$HUB/profile" "$HUB/inputs/resume" "$HUB/inputs/transcript" "$HUB/inputs/linkedin"
-cp -n docs/examples/preferences.yaml docs/examples/rubric.yaml "$HUB/profile/"
-open "$HUB/profile"
+open "$HUB"
 ```
 
-| File | What it holds |
-| --- | --- |
-| `profile.md` | About you. The form writes it; you can edit it by hand too ([example](examples/profile.md)) |
-| `preferences.yaml` | Your rules: places, work modes, minimum pay, words that rule a job out |
-| `rubric.yaml` | What makes a job a good fit, and how much each part counts |
+| File in `profile/` | What it holds | Example |
+| --- | --- | --- |
+| `profile.md` | About you | [profile.md](examples/profile.md) |
+| `preferences.yaml` | Your rules, and the weekly plan's settings | [preferences.yaml](examples/preferences.yaml) |
+| `rubric.yaml` | The criteria and their weights. Change these in the file | [rubric.yaml](examples/rubric.yaml) |
 
 Every option is in the [profile README](../src/careerhub/profile/README.md).
 

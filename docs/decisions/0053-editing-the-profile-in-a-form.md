@@ -21,13 +21,16 @@ again, which can cost money.
 4. **A warning before the cost.** If the change makes the next run score jobs again, the first Save only says
    so and the second one saves. It isn't asked when that run would score them again anyway.
 5. **Lists are typed one per line or with commas.** A comma inside brackets doesn't split. An item already in
-   the file stays whole.
+   the file stays whole. Places and companies are one per line only: "Boston, MA" and "Acme, Inc." have commas.
 6. **Nicknames and usernames are in the form too**, because they are removed before a model reads the resume
    and someone who starts with the form would not know about them otherwise.
+7. **The starter rubric is written only when the user presses its button**, and never over a file. ADR-0009
+   turned down writing it unasked.
 
 ## Evidence
 
-`tests/profile/test_edit.py` (the writer) and `tests/web/test_profile_form.py` (the form).
+`tests/profile/test_edit.py` (the writer), `tests/web/test_profile_form.py` and
+`tests/web/test_rules_form.py` (the forms).
 
 ## Alternatives considered
 

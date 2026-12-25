@@ -9,6 +9,14 @@
   {% if rows %}<textarea {{ attributes }} rows="{{ rows }}" cols="60">{{ form.values.get(name, "") }}</textarea>
   {% else %}<input type="text" {{ attributes }} value="{{ form.values.get(name, '') }}">{% endif %}</p>
 {% endmacro %}
+{# One labelled list to choose from; `choices` is a list of (value, label). #}
+{% macro choice(form, name, label, choices, hint="") %}
+<p><label for="{{ name }}">{{ label }}</label><br>
+  {% if hint %}<span class="muted" id="{{ name }}-hint">{{ hint }}</span><br>{% endif %}
+  <select id="{{ name }}" name="{{ name }}"{% if hint %} aria-describedby="{{ name }}-hint"{% endif %}>
+  {% for value, text in choices %}<option value="{{ value }}"{% if form.values.get(name, "") == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
+  </select></p>
+{% endmacro %}
 {# What went wrong, or the warning about cost, above the boxes. #}
 {% macro notices(form, address) %}
 {% if form.problem %}<section class="card error" role="alert"><p>{{ form.problem }}</p>{% if form.reopen %}<p><a href="{{ address }}">Open the form again</a></p>{% endif %}</section>{% endif %}

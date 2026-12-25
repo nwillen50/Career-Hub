@@ -8,7 +8,7 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `files` | Finds and reads `profile.md` and `preferences.yaml` | CH-55 | Built |
 | `edit` | Changes a profile file for the user: keeps comments and a copy, never overwrites a newer file | CH-298 | Built |
 | `linkedin` | Imports `Connections.csv` into `Person` and `Company` rows | CH-56 | Built |
-| `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions | CH-57 | Built |
+| `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions; writes the starter one when asked | CH-57 | Built |
 | `inputs` | Finds the LaTeX resume and the transcript PDF | CH-57 | Built |
 | `profile` | `load_profile()` assembles everything; `format_profile()` prints it | CH-57 | Built |
 | `documents` | Reads the text of a resume or transcript: PDF, Word, LaTeX, text | CH-90 | Built |

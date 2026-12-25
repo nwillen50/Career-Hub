@@ -247,3 +247,5 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   the page first says that the next run scores them again.
 - [ ] With VoiceOver on, clear your name and press Save. Success: it lands on the name box and reads the
   mistake. Nothing was saved.
+- [ ] Press **Edit** beside your rules, add a place and save. Success: the place is in `preferences.yaml`, your
+  comments and the settings the form doesn't show are still there.

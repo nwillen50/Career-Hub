@@ -34,7 +34,7 @@ piece of work is a ticket (`CH-1`, `CH-2`, ...) on the project board.
 
 ## Set it up
 
-[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, with starter files to copy.
+[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, using the forms on the Profile page.
 To look around first, `uv run hub demo` opens the app on invented data.
 
 ## What it does today

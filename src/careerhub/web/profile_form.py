@@ -9,10 +9,11 @@ for Save once more. Nothing here leaves this Mac.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 
@@ -64,13 +65,26 @@ class FormPage:
 
     values: dict[str, str]
     version: str
-    schools: int
+    schools: int = 0
     errors: dict[str, str] = field(default_factory=dict)
     problem: str | None = None
     #: True when `problem` can only be solved by opening the form again.
     reopen: bool = False
     #: Why the next nightly run would score jobs again; the user is asked to press Save once more.
     rescore: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class FileForm:
+    """What the shared code needs to know about the form of one file."""
+
+    path: Callable[[], Path]
+    #: Compare what was typed with the file's text; return the changes to make, and the mistakes.
+    read: Callable[[str | None, dict[str, str]], tuple[dict[str, Any], dict[str, str]]]
+    #: Return the file's text with the changes made.
+    edit: Callable[[str | None, Mapping[str, Any]], str]
+    #: Say why a change from the first text to the second scores jobs again.
+    reasons: Callable[[Session, str | None, str], list[str]]
 
 
 def one_line(text: str) -> str:
@@ -96,15 +110,16 @@ def shown_values(doc: ProfileDoc | None) -> dict[str, str]:
     return values
 
 
-def split_items(text: str, known: list[str]) -> list[str]:
-    """Read a list typed one per line or with commas, without repeats.
+def split_items(text: str, known: list[str], commas: bool = True) -> list[str]:
+    """Read a list typed one per line or (with `commas`) with commas, without repeats.
 
     A line that is already an item in the file (`known`) stays whole, commas and all.
     """
     kept = {one_line(item): item for item in known}
     found: dict[str, str] = {}
     for line in map(one_line, text.split("\n")):
-        for item in [line] if line in kept else map(str.strip, _COMMA.split(line)):
+        whole = line in kept or not commas
+        for item in [line] if whole else map(str.strip, _COMMA.split(line)):
             if item:
                 found.setdefault(item.casefold(), kept.get(item, item))
     return list(found.values())
@@ -236,13 +251,14 @@ def open_form() -> FormPage:
 
 
 def submit(
+    form: FileForm,
     typed: dict[str, str],
     version: str,
     confirmed: bool,
     open_session: Callable[[], AbstractContextManager[Session]],
 ) -> FormPage | None:
     """Save what was typed. Returns the page to show instead when it wasn't saved."""
-    path = profile_doc_path()
+    path = form.path()
     rows = 1 + max((int(k.rpartition("_")[2]) for k in typed if k.startswith("school_")), default=0)
 
     def again(**problem: Any) -> FormPage:
@@ -250,44 +266,43 @@ def submit(
 
     try:
         original = read_text(path)
-        changes, errors = read_changes(original, typed)
+        changes, errors = form.read(original, typed)
         if version_of(original) != version:
             # The second of two clicks: the first one saved exactly this.
-            if not errors and edited_profile(original, changes) == original:
+            if not errors and form.edit(original, changes) == original:
                 return None
             return again(problem=CHANGED, reopen=True)
         if errors:
             return again(errors=errors)
-        after = parse_profile_doc(edited_profile(original, changes))
-        if not confirmed:
-            before = parse_profile_doc(original) if original is not None else None
-            reasons = _reasons(open_session, before, after)
+        after = form.edit(original, changes)
+        if not confirmed and after != original:
+            try:
+                with open_session() as session:
+                    reasons = form.reasons(session, original, after)
+            except (StorageError, SecretsError):
+                reasons = []  # the next run can't open the data either
             if reasons:
                 return again(rescore=reasons)
-        save(path, version, lambda text: edited_profile(text, changes), utcnow())
+        save(path, version, lambda text: form.edit(text, changes), utcnow())
     except FileChanged:
         return again(problem=CHANGED, reopen=True)
     except ProfileFileError as error:
         return again(problem=f"Nothing was saved. {error}", reopen=True)
     except OSError:
-        return again(problem="profile.md could not be written, so nothing was changed.")
+        return again(problem=f"{path.name} could not be written, so nothing was changed.")
     return None
 
 
-def _reasons(
-    open_session: Callable[[], AbstractContextManager[Session]],
-    before: ProfileDoc | None,
-    after: ProfileDoc,
-) -> list[str]:
+def _about_you_reasons(session: Session, before: str | None, after: str) -> list[str]:
     try:
         preferences = load_preferences()
     except ProfileFileError:
         preferences = None  # a broken file stops the run by itself
-    try:
-        with open_session() as session:
-            return rescore_reasons(session, (before, preferences), (after, preferences))
-    except (StorageError, SecretsError):
-        return []
+    old = parse_profile_doc(before) if before is not None else None
+    return rescore_reasons(session, (old, preferences), (parse_profile_doc(after), preferences))
+
+
+ABOUT_YOU = FileForm(profile_doc_path, read_changes, edited_profile, _about_you_reasons)
 
 
 def read_typed(body: bytes) -> dict[str, str]:
@@ -298,25 +313,29 @@ def read_typed(body: bytes) -> dict[str, str]:
     return {name: form[name][0] for name in names if name in form}
 
 
-def add_profile_form_routes(
+def add_form_routes(
     app: FastAPI,
     open_session: Callable[[], AbstractContextManager[Session]] | None,
+    address: str,
+    form: FileForm,
+    opened: Callable[[], FormPage],
+    typed: Callable[[bytes], dict[str, str]],
     render: Callable[[Request, FormPage], Response],
 ) -> None:
-    """Add `/profile/you`: the form, and saving it."""
+    """Add the page `/profile/<address>`: the form, and saving it."""
 
-    @app.get("/profile/you", response_class=HTMLResponse)
+    @app.get(f"/profile/{address}", response_class=HTMLResponse)
     def show(request: Request) -> Response:
-        return render(request, open_form())
+        return render(request, opened())
 
-    @app.post("/profile/you")
+    @app.post(f"/profile/{address}")
     async def save_form(request: Request) -> Response:
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
         body = await request.body()
-        form = parse_qs(body.decode("utf-8", "replace"))
-        version, confirmed = form.get("version", [""])[0], "confirmed" in form
-        page = await run_in_threadpool(submit, read_typed(body), version, confirmed, open_session)
+        posted = parse_qs(body.decode("utf-8", "replace"))
+        version, confirmed = posted.get("version", [""])[0], "confirmed" in posted
+        page = await run_in_threadpool(submit, form, typed(body), version, confirmed, open_session)
         if page is not None:
             return render(request, page)
-        return RedirectResponse("/profile?saved=1#you-h", status_code=303)
+        return RedirectResponse(f"/profile?saved={address}#{address}-h", status_code=303)

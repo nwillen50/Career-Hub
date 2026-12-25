@@ -102,7 +102,7 @@ def test_saving_changes_one_field_and_keeps_comments_notes_and_a_copy(session: S
     assert text == PROFILE.replace("Hibernate)\n", "Hibernate)\n  - SQL\n  - Go\n")
     assert [copy.read_text(encoding="utf-8") for copy in copies(path)] == [PROFILE]
     assert path.stat().st_mode & 0o777 == copies(path)[0].stat().st_mode & 0o777 == 0o600
-    assert "Saved." in client.get("/profile?saved=1").text
+    assert "Saved." in client.get("/profile?saved=you").text
 
 
 def test_saving_without_a_change_leaves_the_file_exactly_as_it_was(session: Session) -> None:
