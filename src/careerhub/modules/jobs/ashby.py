@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
+from careerhub.modules.jobs.places import join_places
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -45,22 +46,37 @@ def compensation_line(posting: dict[str, Any]) -> str:
     return ""
 
 
+def workplace(posting: dict[str, Any]) -> str:
+    """Return "remote", "hybrid" or "onsite", or "" if the posting doesn't say.
+
+    `workplaceType` is asked first: Ashby also sets `isRemote` on many hybrid jobs (CH-278).
+    """
+    stated = _text(posting.get("workplaceType")).lower().replace("-", "")
+    if stated in ("remote", "hybrid", "onsite"):
+        return stated
+    return "remote" if posting.get("isRemote") is True else ""
+
+
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Ashby posting into a `NormalizedJob`."""
     body = _text(posting.get("descriptionPlain")) or html_to_text(
         _text(posting.get("descriptionHtml"))
     )
     lines = [body.strip(), compensation_line(posting)]
-    if posting.get("isRemote") is True:
-        lines.append("Workplace: remote")
+    mode = workplace(posting)
+    if mode:
+        lines.append(f"Workplace: {mode}")
     text = "\n".join(line for line in lines if line)
-    location = posting.get("location")
+    others = posting.get("secondaryLocations")
+    offices = [posting.get("location")]
+    if isinstance(others, list):
+        offices += [office.get("location") for office in others if isinstance(office, dict)]
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
         title=posting["title"],
         url=posting["jobUrl"],
-        location=location if isinstance(location, str) else None,
+        location=join_places(offices, mode == "remote"),
         raw_text=text or None,
         raw_payload=posting,
     )
@@ -83,10 +99,12 @@ def fetch_ashby(source: Source, client: httpx.Client | None = None) -> list[Norm
             retryable=retryable_status(reply.status_code),
         )
     try:
-        records = reply.json()["jobs"]
-        return [
-            normalize(record, source.name) for record in records if record.get("isListed", True)
+        listed = [
+            record
+            for record in reply.json()["jobs"]
+            if not isinstance(record, dict) or record.get("isListed", True)
         ]
+        return read_listing(listed, lambda record: normalize(record, source.name))
     except (ValueError, KeyError, TypeError, AttributeError):
         raise FetchError("Ashby's reply had an unexpected shape.") from None
 

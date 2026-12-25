@@ -16,7 +16,13 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Feedback
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
-from careerhub.modules.jobs.labeling import counts, labels_path, next_to_label
+from careerhub.modules.jobs.labeling import (
+    LabelError,
+    counts,
+    labels_path,
+    next_to_label,
+    save_label,
+)
 from careerhub.modules.jobs.rank_evals import load_labeled
 from careerhub.web.app import create_app
 
@@ -110,3 +116,35 @@ def test_hostile_posting_text_is_escaped_on_the_page(session: Session) -> None:
     session.commit()
     html = web(session).get("/browse/label").text
     assert "<script>alert" not in html and "<img src=x" not in html
+
+
+def test_labeling_keeps_the_comments_in_the_file(session: Session) -> None:
+    first, second = add_job(session, 1, 90), add_job(session, 2, 80)
+    save_label(first, "great", "x")
+    note = "# great = I would drop everything for it\n"
+    path = labels_path()
+    path.write_text(note + path.read_text(encoding="utf-8"), encoding="utf-8")
+    save_label(second, "no", "y")
+    save_label(first, "okay", "changed my mind")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith(note) and counts() == {"great": 0, "okay": 1, "no": 1}
+    assert [case.label for case in load_labeled(path)] == ["no", "okay"]
+
+
+@pytest.mark.parametrize("damage", ["reason: caf\u00e9", "- just a line"])
+def test_a_label_file_that_cannot_be_read_whole_is_never_rewritten(
+    session: Session, damage: str
+) -> None:
+    job = add_job(session, 1, 90)
+    add_job(session, 2, 80)
+    save_label(job, "great", "x")
+    path = labels_path()
+    text = path.read_text(encoding="utf-8")
+    text = text.replace("reason: x", damage) if "reason" in damage else text + damage + "\n"
+    path.write_bytes(text.encode("cp1252"))
+    before = path.read_bytes()
+    page = web(session).get("/browse/label")
+    assert page.status_code == 200 and "ranking.yaml" in page.text
+    with pytest.raises(LabelError, match="nothing was changed"):
+        save_label(job, "no", "y")
+    assert path.read_bytes() == before

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String
+from typing import Any
+
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from careerhub.core.models.base import Base, TimestampMixin
@@ -28,3 +30,6 @@ class Feedback(TimestampMixin, Base):
     reaction: Mapped[str] = mapped_column(String(20))
     #: One of REASONS, only for "not_interested" and only if the user chose one.
     reason: Mapped[str | None] = mapped_column(String(20))
+    #: What the reaction changed in the tracker, `{"before": ..., "after": ...}`, so Undo can put it
+    #: back (CH-253). Each side is None (not tracked) or a status and its dates.
+    tracker_change: Mapped[dict[str, Any] | None] = mapped_column(JSON)

@@ -19,7 +19,8 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Job, Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
+from careerhub.modules.jobs.places import join_places
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -49,14 +50,20 @@ def description(posting: dict[str, Any]) -> str:
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Lever posting into a `NormalizedJob` (Lever gives no company name; use ours)."""
     categories = posting.get("categories") or {}
-    location = categories.get("location") if isinstance(categories, dict) else None
+    offices: list[object] = []
+    if isinstance(categories, dict):  # "location" is the first office, "allLocations" all of them
+        every = categories.get("allLocations")
+        offices = [categories.get("location"), *(every if isinstance(every, list) else [])]
+    mode = _text(posting.get("workplaceType")).lower().replace("-", "")
     text = description(posting)
+    if mode in ("remote", "hybrid", "onsite"):  # the text often doesn't say (CH-295)
+        text = f"{text}\nWorkplace: {mode}".strip()
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
         title=posting["text"],
         url=posting["hostedUrl"],
-        location=location if isinstance(location, str) else None,
+        location=join_places(offices, mode == "remote"),
         raw_text=text or None,
         raw_payload=posting,
     )
@@ -82,10 +89,7 @@ def fetch_lever(source: Source, client: httpx.Client | None = None) -> list[Norm
             retryable=retryable_status(reply.status_code),
         )
     try:
-        records = reply.json()
-        if not isinstance(records, list):
-            raise TypeError
-        return [normalize(record, source.name) for record in records]
+        return read_listing(reply.json(), lambda record: normalize(record, source.name))
     except (ValueError, KeyError, TypeError):
         raise FetchError("Lever's reply had an unexpected shape.") from None
 

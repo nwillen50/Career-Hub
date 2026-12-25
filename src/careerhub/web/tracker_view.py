@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import APPLICATION_STATUSES
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.applications import (
+    CLOSED_STATUSES,
     STATUS_LABELS,
     VIEWS,
     TrackerRow,
@@ -39,6 +40,7 @@ class RowView:
     next_step: str
     overdue: bool
     location: str = ""
+    posting_closed: bool = False
 
 
 @dataclass(frozen=True)
@@ -106,8 +108,11 @@ def to_rows(rows: list[TrackerRow], query: TrackerQuery, now: datetime) -> list[
             _day(r.applied_at, zone),
             _day(r.follow_up_due, zone),
             r.next_step or "",
-            r.follow_up_due is not None and r.follow_up_due <= now,
+            r.follow_up_due is not None
+            and r.follow_up_due <= now
+            and r.status not in CLOSED_STATUSES,
             r.location or "",
+            r.posting_closed,
         )
         for r in rows
     ]
@@ -115,10 +120,13 @@ def to_rows(rows: list[TrackerRow], query: TrackerQuery, now: datetime) -> list[
         "company": lambda v: (v.company.casefold(), v.title.casefold()),
         "title": lambda v: (v.title.casefold(), v.company.casefold()),
         "status": lambda v: (list(APPLICATION_STATUSES).index(v.status), v.company.casefold()),
-        "applied": lambda v: (v.applied == "", v.applied),
-        "follow_up": lambda v: (v.follow_up == "", v.follow_up),
+        "applied": lambda v: v.applied,
+        "follow_up": lambda v: v.follow_up,
     }[query.sort]
-    return sorted(views, key=key, reverse=query.descending)
+    ordered = sorted(views, key=key, reverse=query.descending)
+    if query.sort in ("applied", "follow_up"):  # rows without a date come last in both directions
+        ordered.sort(key=lambda v: getattr(v, query.sort) == "")
+    return ordered
 
 
 def gather_tracker(session: Session, query: TrackerQuery, now: datetime) -> list[RowView]:

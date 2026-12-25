@@ -8,6 +8,8 @@ Free time and the weekly time budget become suggested work blocks (build step 8,
 | `ics` | `IcsCalendar`: busy time from an exported calendar file | CH-76 | Built |
 | `weekly` | `plan_week`, `build_tasks`: suggested blocks inside the time budget | CH-77 | Built |
 | `suggest` | `suggest_week`: settings, calendar files, and the shortlist into a plan | CH-77 | Built |
+| `kept` | Keeps a plan for seven days and works out progress against it (ADR-0050) | CH-241 | Built |
+| `apple` | Busy times from the Mac's Calendar app (times only) | CH-83 | Built |
 
 Only *when* you are busy is read from a calendar: event titles, places, and attendees are never read
 or kept. Put the path of an exported `.ics` file in the `calendar_files` setting and your
@@ -21,6 +23,12 @@ message someone you know there first (30 minutes), soonest deadline first, in yo
 the `weekly_time_budget_hours` in `preferences.yaml`, and never more than half the budget on one day.
 It only suggests: nothing is put on a calendar or sent. Tasks that don't fit are listed with the
 reason. See [ADR-0027](../../../../docs/decisions/0027-weekly-plan.md).
+
+A message to someone is left out when the Tracker says you reached out about a job at that company, or
+when any contact with someone there was logged in the last 30 days (CH-288).
+
+Jobs in your Tracker that you haven't applied to are planned first, those closing within a week before the
+others, also when they have no score. The best ranked jobs fill what is left (CH-296).
 
 ## Apple Calendar (CH-83)
 

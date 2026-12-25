@@ -22,6 +22,7 @@ wants its age visible but small, and a slight ranking nudge, never a hidden job.
    *ordering only*; the stored `fit_score` is never changed, and nothing is hidden.
 3. **The page** shows one short muted line at the bottom of each card ("Posted 24 days ago", past
    the threshold "Posted 24 days ago, older than 3 weeks"): no badge, no colour.
+   When the source gives no date, the line says "First seen", not "Posted" (CH-259).
 4. `ranked_jobs` takes the adjustments as arguments; `current_rank_adjustments()` reads them from
    preferences and settings for the page, the weekly plan, and the tailoring selection.
 

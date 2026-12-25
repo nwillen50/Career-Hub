@@ -164,7 +164,7 @@ Personal-tier data and can only create proposals.
 | Sources:  Acme (greenhouse)  ok, fetched 6:01     Globex  FAILING since Mon    |
 | Models:   this month $3.20 of $20 budget  [########----------]                 |
 | Problems from the last run:                                                    |
-|   - source 2 failed: FetchError                                                |
+|   - source Globex failed: FetchError                                           |
 |   - 3 jobs could not be understood or scored                                   |
 | Recent runs: Wed ok | Tue ok | Mon ok (backup ok)                              |
 +--------------------------------------------------------------------------------+

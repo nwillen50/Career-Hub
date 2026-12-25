@@ -8,20 +8,22 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <label for="person">Who</label>
   <select id="person" name="person" required>
+    <option value="">Choose a person</option>
     {% for pid, label in people %}<option value="{{ pid }}"{% if pid == person_id %} selected{% endif %}>{{ label }}</option>{% endfor %}
   </select>
   <label for="channel">How</label>
-  <select id="channel" name="channel">{% for key, label in channels %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+  <select id="channel" name="channel">{% for key, label in channels %}<option value="{{ key }}"{% if key == typed.channel %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   <label for="summary">What happened (optional)</label>
-  <input id="summary" type="text" name="summary" maxlength="1000">
+  <input id="summary" type="text" name="summary" value="{{ typed.summary }}" maxlength="1000">
   <label for="follow_up">Follow up on (optional, YYYY-MM-DD)</label>
-  <input id="follow_up" type="date" name="follow_up">
+  <input id="follow_up" type="date" name="follow_up" value="{{ typed.follow_up }}">
   <button type="submit">Save contact</button>
 </form>
 {% else %}<p class="card">Add contacts first: import your LinkedIn export or an alumni list from the terminal.</p>{% endif %}
 </section>
 <section aria-labelledby="hist-h"><h2 id="hist-h">History</h2>
 {% if interactions %}
+<div class="table-scroll" role="region" aria-label="Contact history" tabindex="0">
 <table class="tracker">
   <caption class="muted">Newest first.</caption>
   <thead><tr><th scope="col">Date</th><th scope="col">Person</th><th scope="col">How</th><th scope="col">What happened</th><th scope="col">Follow-up</th></tr></thead>
@@ -47,6 +49,7 @@
   {% endfor %}
   </tbody>
 </table>
+</div>
 {% else %}<p class="card">Nothing logged yet.</p>{% endif %}
 </section>
 {% endblock %}

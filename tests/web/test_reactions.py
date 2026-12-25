@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 from test_today import add_job  # noqa: F401  (the saved-data helper Today's tests use)
 
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Feedback, Job
+from careerhub.core.models import Application, Feedback, Job
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs.applications import track
 from careerhub.modules.jobs.reactions import (
     UNDO_SECONDS,
     ReactionError,
@@ -220,3 +221,87 @@ def test_a_huge_job_id_is_refused_not_a_server_error(session: Session) -> None:
     assert post(c, f"/jobs/{huge}/react", "reaction=interested").status_code == 422
     assert post(c, f"/jobs/{huge}/undo", "").status_code == 422
     assert post(c, "/jobs/0/react", "reaction=interested").status_code == 422
+
+
+def test_a_plain_form_is_accepted_with_the_origin_a_browser_really_sends(session: Session) -> None:
+    """Bug CH-248: every plain form was refused in Chrome, and no test could see it.
+
+    A browser fills in `Origin` for a form by the page's Referrer-Policy: under "no-referrer" it
+    sends "null", which the Origin check refuses. The other tests set the header themselves.
+    """
+    add_job(session, 1, 80)
+    client = web(session)
+    policy = client.get("/today").headers["referrer-policy"]
+    origin = "null" if policy == "no-referrer" else ORIGIN["origin"]
+    body = f"csrf={csrf(client)}&reaction=interested"
+    sent = client.post("/jobs/1/react", headers={**FORM, "origin": origin}, content=body)
+    assert sent.status_code == 303
+    # Another site's form still can't get in, whatever its policy.
+    for other in ("null", "https://evil.example"):
+        refused = client.post("/jobs/1/react", headers={**FORM, "origin": other}, content=body)
+        assert refused.status_code == 403
+
+
+def tracked(session: Session, job_id: int) -> tuple[str, str | None] | None:
+    """Return a job's status and applied day in the tracker, or None."""
+    session.expire_all()
+    row = session.query(Application).filter_by(job_id=job_id).one_or_none()
+    if row is None:
+        return None
+    return row.status, row.applied_at.date().isoformat() if row.applied_at else None
+
+
+@pytest.mark.parametrize("wrong", ["interested", "not_interested", "applied"])
+@pytest.mark.parametrize("from_card", [True, False])
+def test_undo_puts_the_tracker_back_as_it_was(
+    session: Session, wrong: str, from_card: bool
+) -> None:
+    """Undo gave the application today's date, or removed one added in the Tracker."""
+    job = add_job(session, 1, 80)
+    if from_card:
+        react(session, job.id, "applied")
+    application = track(session, job.id, "applied")
+    application.applied_at = datetime(2026, 1, 5, 17, tzinfo=UTC)
+    session.commit()
+    react(session, job.id, wrong)
+    assert undo(session, job.id)
+    assert tracked(session, job.id) == ("applied", "2026-01-05")
+
+
+def test_undoing_two_reactions_in_either_order_leaves_nothing(session: Session) -> None:
+    for n, newest_first in ((1, True), (2, False)):
+        job = add_job(session, n, 80)
+        rows = [react(session, job.id, r).id for r in ("interested", "applied")]
+        for feedback_id in reversed(rows) if newest_first else rows:
+            assert undo(session, job.id, feedback_id)
+        assert tracked(session, job.id) is None
+
+
+def test_undoing_applied_goes_back_to_interested(session: Session) -> None:
+    job = add_job(session, 1, 80)
+    react(session, job.id, "interested")
+    react(session, job.id, "applied")
+    assert undo(session, job.id)
+    assert tracked(session, job.id) == ("interested", None)
+
+
+def test_undo_leaves_what_the_user_changed_in_the_tracker_since(session: Session) -> None:
+    job = add_job(session, 1, 80)
+    react(session, job.id, "interested")
+    track(session, job.id, "interviewing")
+    assert undo(session, job.id)
+    assert tracked(session, job.id) == ("interviewing", None)
+
+
+@pytest.mark.parametrize("wrong", ["not_interested", "applied"])
+def test_undo_keeps_how_long_an_application_has_waited(session: Session, wrong: str) -> None:
+    """A new row looked just added, so "over a week" and Ghosted started counting again."""
+    job = add_job(session, 1, 80)
+    application = track(session, job.id, "interested")
+    old = datetime(2026, 1, 5, 17, tzinfo=UTC)
+    application.created_at = application.updated_at = old
+    session.commit()
+    react(session, job.id, wrong)
+    assert undo(session, job.id)
+    row = session.query(Application).one()
+    assert (row.status, row.created_at, row.updated_at) == ("interested", old, old)

@@ -9,16 +9,21 @@ ADR-0043).
 | `shortlist` | The nightly shortlist page: top 5 jobs with explanations | CH-69 | Built |
 | `app` | The web app: routes, session link, Origin and CSRF checks, the tabs | CH-138 | Built |
 | `today` | Today: top jobs, follow-ups due, deadlines this week, last run | CH-139 | Built |
-| `job_detail` | One job: summary, score breakdown, people you know there | CH-141 | Built |
+| `job_detail` | One job: summary, visa flag, score breakdown, people you know there | CH-141 | Built |
 | `tracker_view` | Tracker: applications, saved views, inline edits, CSV export | CH-142, CH-157 | Built |
 | `people_view` | Contacts and Interactions tabs | CH-171 | Built |
-| `plan_view` | Plan: the weekly plan's suggested blocks | CH-143 | Built |
+| `plan_view` | Plan: suggested blocks, or the kept plan with progress | CH-143, CH-241 |
+| `plan_actions` | Plan's buttons: keep a plan, mark a block done, make a new plan | CH-241 | Built |
 | `status_view` | System status: runs, sources, spending, models, readiness, what waits on you | CH-144 | Built |
-| `browse_view` | Browse tab: every open job, search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
+| `browse_view` | Browse tab: every open job (scored first, then those not scored yet), search, filters (score, company, place, mode, age, source, reactions, removed-by-filters), sort, paging, group by place ; `/browse/label` (`modules/jobs/labeling.py`) labels postings one at a time into `evals/ranking.yaml` | CH-187, CH-200, CH-201 | Built |
+| `add_job` | `/add-job`: add a job by link, with the rules of `hub add-job` | CH-247 | Built |
+| `source_actions` | Approve, reject, or stop using a job source from System status | CH-240 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
+| `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
+| `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
+| `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
 | `grouping` | Group by place (country, then city) on Today and the Tracker | CH-121, CH-170 | Built |
 | Conversation panel | Questions, and proposals for preferences, rubric, and sources (Accept or Reject) | CH-158 to CH-161 | Built |
-| Browse | Search and filter every open job | CH-187 | Planned |
 
 `hub shortlist build` writes `shortlist/index.html` in the data folder; bookmark it. The page is
 static (no scripts, no external requests), escapes everything from postings, and links only to
@@ -31,7 +36,7 @@ table folded away), the people you know there, tailoring notes when there are an
 lines at the bottom:
 
 - **Posting age** ("Posted 3 days ago", with "older than 3 weeks" past the `stale_after_days`
-  setting; older postings rank slightly lower, never hidden), ADR-0036.
+  setting; older postings rank slightly lower, never hidden), ADR-0036. "First seen" when the source gives no date.
 - **"via The Muse"** when the posting came from The Muse, which asks for credit.
 - **"Same school"** on a contact who went to your school, and, when you set `linkedin_school_slug`,
   an **alumni search link** (built only; Career Hub never requests LinkedIn), ADR-0039.
@@ -52,6 +57,26 @@ knows about the demo: it reads the demo folder the same way it reads the real on
 
 Job cards on Today and Browse have a "Follow <company>" button (CH-198): it posts to `/jobs/<id>/track`, the same as the Job detail button, and makes network calls only when pressed.
 
+The app sends `Referrer-Policy: same-origin`. With `no-referrer`, browsers send `Origin: null` with a plain
+form and the Origin check refuses it (CH-248). Other sites still get no referrer.
+
+Job cards have keyboard shortcuts (CH-239): bundled `static/shortcuts.js`. `j` and `k` move, `i`, `x` and `a`
+react to the card in focus. They are off while typing, and a button on the page turns them off (kept in
+the browser). The page tests check the markup; the script itself was checked in Chromium by hand.
+
+When a card's or the Tracker's button is refused (the session ended) or the server doesn't answer, the bundled
+`static/problems.js` shows "Not saved" and what to do in the `#problem` bar (CH-254). Typed text stays.
+
 Contacts has a copy button beside each email and phone (CH-204): bundled `static/copy.js`, shown per value on hover or keyboard focus, hidden without JavaScript.
 
 The Get started page (CH-203, `/get-started`, reachable from the Profile tab) lists setup steps 1 to 7 with a live done / not done check and the command or file that fixes each. The link `hub web` prints lands there until steps 1 to 7 are done; Today is never blocked, and the page changes nothing. Data: `setup_view.py`, built on the System status data.
+
+## Pages left open, double clicks, slow answers (CH-287)
+
+- A table row posts every field it shows. Each comes with a hidden `was_` copy, and `drop_unchanged`
+  removes the ones the user didn't edit, so an old tab never undoes a newer change. Give any new
+  editable row the same hidden fields.
+- An action pressed twice must do its work once: adding a job holds a lock, keeping a plan holds a
+  lock, and the same contact logged within 10 seconds is one contact.
+- Work that waits for a model or a website runs in a thread (a plain `def` route, or
+  `run_in_threadpool`), so the other pages keep answering.

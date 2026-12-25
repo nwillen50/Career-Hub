@@ -232,6 +232,69 @@ def render_diff(old: dict[str, Any], new: dict[str, Any], key: str) -> str:
     return f"hard_constraints.{key}\n- {_show(before)}\n+ {_show(after)}"
 
 
+def _meaning(kind: str, body: str | None) -> object:
+    """Return what a suggestion changes, so that its spelling doesn't matter (CH-289).
+
+    "Sales" is "sales", and a board is its address, whatever the model calls the company.
+    """
+    try:
+        data = json.loads(body or "{}")
+    except ValueError:
+        return body
+    if not isinstance(data, dict):
+        return body
+    if kind == SOURCE_KIND:
+        data.pop("company", None)
+    return {k: v.casefold() if isinstance(v, str) else v for k, v in data.items()}
+
+
+def _same(session: Session, kind: str, body: str | None, status: str) -> list[Proposal]:
+    """Return the suggestions with this status that would change the same thing."""
+    wanted = _meaning(kind, body)
+    found = session.scalars(
+        select(Proposal)
+        .where(Proposal.kind == kind, Proposal.status == status)
+        .order_by(Proposal.id)
+    )
+    return [p for p in found if _meaning(kind, p.body) == wanted]
+
+
+def declined_recently(session: Session, kind: str, body: str, now: datetime) -> bool:
+    """Say whether the user declined the same change within `proposal_repeat_days`."""
+    window = timedelta(days=load_settings().proposal_repeat_days)
+    return any(
+        p.decided_at is not None and now - p.decided_at < window
+        for p in _same(session, kind, body, "rejected")
+    )
+
+
+def same_pending(session: Session, kind: str, body: str | None) -> Proposal | None:
+    """Return the suggestion of the same change that already waits for the user, if any."""
+    return next(iter(_same(session, kind, body, "pending")), None)
+
+
+def _diff_now(proposal: Proposal) -> str | None:
+    """Return the before/after of a suggestion against today's file.
+
+    Raises `ProposalError` when the change is pointless or impossible now.
+    """
+    if proposal.kind == SOURCE_KIND:
+        return proposal.diff
+    if proposal.kind == RUBRIC_KIND:
+        from careerhub.modules.rubric_proposals import rubric_diff_now
+
+        return rubric_diff_now(proposal)
+    try:
+        change = PreferenceChange.model_validate_json(proposal.body or "{}")
+        current = _current()
+    except (ValidationError, ProfileFileError):
+        raise ProposalError("preferences.yaml or that suggestion has a problem.") from None
+    new = apply_change(current, change)
+    if _value(new, change.key) == _value(current, change.key):
+        raise ProposalError("Your preferences already say that.")
+    return render_diff(current, new, change.key)
+
+
 def propose(session: Session, change: PreferenceChange, now: datetime | None = None) -> Proposal:
     """Save a pending proposal for `change`, with its diff. Raises `ProposalError` if pointless."""
     now = now or utcnow()
@@ -243,21 +306,16 @@ def propose(session: Session, change: PreferenceChange, now: datetime | None = N
         Preferences.model_validate(new)
     except ValidationError:
         raise ProposalError("That change would make preferences.yaml invalid.") from None
-    window = timedelta(days=load_settings().proposal_repeat_days)
     body = change.model_dump_json()
-    recent = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == KIND, Proposal.body == body, Proposal.status == "rejected"
-        )
-    )
-    if any(p.decided_at is not None and now - p.decided_at < window for p in recent):
+    if declined_recently(session, KIND, body, now):
         raise ProposalError("You declined that change recently, so it is not suggested again yet.")
-    pending = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == KIND, Proposal.body == body, Proposal.status == "pending"
-        )
-    ).first()
+    pending = same_pending(session, KIND, body)
     if pending is not None:
+        # The file may have changed since; an out-of-date before/after could never be accepted
+        # (CH-269).
+        pending.body, pending.title = body, change.title()  # it may be spelled differently now
+        pending.diff = render_diff(current, new, change.key)
+        session.commit()
         return pending
     proposal = Proposal(
         kind=KIND,
@@ -333,9 +391,11 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
             "preferences.yaml has changed or has a problem, so the change was not applied."
         ) from None
     if render_diff(current, new, change.key) != proposal.diff:
+        proposal.diff = render_diff(current, new, change.key)
+        session.commit()
         raise ProposalError(
             "Your preferences changed since this was suggested, so it was not applied. "
-            "Ask again to get a fresh suggestion."
+            "It now shows the current before and after: check it and press Accept again."
         )
     path = preferences_path()
     original_text = path.read_text(encoding="utf-8") if path.exists() else None
@@ -396,15 +456,9 @@ def reopen(session: Session, proposal_id: int, now: datetime | None = None) -> P
         raise ProposalError("That suggestion is not on the Declined list.")
     if proposal not in declined_proposals(session, now):
         raise ProposalError("That suggestion was declined too long ago to reopen. Ask again.")
-    duplicate = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == proposal.kind,
-            Proposal.body == proposal.body,
-            Proposal.status == "pending",
-        )
-    ).first()
-    if duplicate is not None:
+    if same_pending(session, proposal.kind, proposal.body) is not None:
         raise ProposalError("The same suggestion is already waiting for you.")
+    proposal.diff = _diff_now(proposal)  # the file may have changed since it was declined (CH-289)
     proposal.status = "pending"
     proposal.decided_at = None
     session.commit()

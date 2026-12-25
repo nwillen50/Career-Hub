@@ -4,8 +4,10 @@
 is running and keeps the copy encrypted with the same key (ADR-0001). Backups live in a
 `backups` folder inside the data folder and are named `careerhub-<UTC date and time>.db`.
 
-Keeping only the newest N removes older files, but only files this module named itself in its own
-backups folder; nothing else is ever touched.
+A backup is written under another name first and gets its real name once it is complete, so one that
+failed (a full disk) is never listed and never pushes out a good one (CH-273). Keeping only the
+newest N removes older files, but only files this module named itself in its own backups folder;
+nothing else is ever touched.
 
 `restore_backup` copies a backup into a NEW folder, opens the copy with the key, and compares row
 counts with the backup itself. It never writes over the live database (CH-166).
@@ -14,6 +16,7 @@ counts with the backup itself. It never writes over the live database (CH-166).
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -27,6 +30,8 @@ from careerhub.core.paths import data_dir
 from careerhub.core.storage import open_engine
 
 _NAME = re.compile(r"^careerhub-\d{8}T\d{6}Z\.db$")
+#: A backup still being written, or left behind by one that was killed.
+_PARTIAL = re.compile(r"^careerhub-\d{8}T\d{6}Z\.db\.partial(?:-journal)?$")
 
 
 def backups_dir() -> Path:
@@ -38,9 +43,12 @@ def backups_dir() -> Path:
 
 
 def list_backups(folder: Path | None = None) -> list[Path]:
-    """Return this module's backup files in `folder`, oldest first."""
+    """Return this module's backup files in `folder`, oldest first.
+
+    An empty file is left out: older versions left one when a backup failed.
+    """
     folder = folder or backups_dir()
-    return sorted(path for path in folder.iterdir() if _NAME.match(path.name))
+    return sorted(p for p in folder.iterdir() if _NAME.match(p.name) and p.stat().st_size > 0)
 
 
 def backup_database(
@@ -57,9 +65,17 @@ def backup_database(
     target = folder / f"careerhub-{stamp}.db"
     if target.exists():
         raise FileExistsError(f"A backup named {target.name} already exists.")
-    with engine.connect() as connection:
-        connection.exec_driver_sql("VACUUM INTO ?", (str(target),))
-    target.chmod(0o600)
+    for left in [path for path in folder.iterdir() if _PARTIAL.match(path.name)]:
+        left.unlink()  # from a backup that was killed partway
+    partial = target.with_name(target.name + ".partial")
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("VACUUM INTO ?", (str(partial),))
+        partial.chmod(0o600)
+        os.replace(partial, target)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
     for old in list_backups(folder)[:-keep]:
         old.unlink()
     return target
@@ -129,6 +145,8 @@ def restore_backup(backup: Path, to_folder: Path, key: str) -> RestoreReport:
             raise RestoreError("The copy does not match the backup.")
         engine = open_engine(target, key)
         counts = _table_counts(engine)
+        if not counts:
+            raise RestoreError("The backup is empty. Choose another one (hub backup list).")
         engine.dispose()
         engine = None
     except Exception:

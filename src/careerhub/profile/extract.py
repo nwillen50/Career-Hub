@@ -11,16 +11,18 @@ monthly budget pauses it first. Facts typed into `profile.md` always win over ex
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import ProfileExtraction
 from careerhub.llm import LLMRequest, PrivacyTier, Router
+from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.profile.documents import read_document
 from careerhub.profile.models import ProfileDoc
@@ -30,16 +32,12 @@ from careerhub.prompts import load_prompt, render
 PROMPT_NAME = "profile_extract"
 PROMPT_VERSION = 2
 MAX_DOCUMENT_CHARS = 12_000
+#: A GPA, alone or with its scale: "3.87", "3.87/4.00", "3.87 out of 4".
+_GPA = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:/|out of\b|$)")
 _Text = Field(default=None, max_length=300)
 
 
-class _Fact(BaseModel):
-    """Base for the fact types: unknown keys are ignored, text is length-limited."""
-
-    model_config = ConfigDict(extra="ignore")
-
-
-class Experience(_Fact):
+class Experience(LenientAnswer):
     """A job, internship, or activity."""
 
     role: str = Field(max_length=200)
@@ -49,7 +47,7 @@ class Experience(_Fact):
     points: list[str] = Field(default_factory=list, max_length=6)
 
 
-class EducationFact(_Fact):
+class EducationFact(LenientAnswer):
     """A school and degree."""
 
     school: str = Field(max_length=200)
@@ -59,7 +57,7 @@ class EducationFact(_Fact):
     graduation: str | None = Field(default=None, max_length=40)
 
 
-class Course(_Fact):
+class Course(LenientAnswer):
     """A course with its grade and term."""
 
     code: str | None = Field(default=None, max_length=40)
@@ -68,14 +66,14 @@ class Course(_Fact):
     term: str | None = Field(default=None, max_length=40)
 
 
-class Project(_Fact):
+class Project(LenientAnswer):
     """A project."""
 
     name: str = Field(max_length=200)
     description: str | None = Field(default=None, max_length=600)
 
 
-class ProfileFacts(_Fact):
+class ProfileFacts(LenientAnswer):
     """Everything the model may say about a document. Missing facts stay empty."""
 
     experiences: list[Experience] = Field(default_factory=list, max_length=15)
@@ -85,6 +83,13 @@ class ProfileFacts(_Fact):
     skills: list[str] = Field(default_factory=list, max_length=40)
     projects: list[Project] = Field(default_factory=list, max_length=15)
     awards: list[str] = Field(default_factory=list, max_length=15)
+
+    @field_validator("gpa", mode="before")
+    @classmethod
+    def _read_gpa(cls, value: object) -> object:
+        """Read "3.87/4.00" as 3.87. One on another scale ("92/100") is left out, never guessed."""
+        stated = _GPA.match(str(value)) if isinstance(value, str | int | float) else None
+        return float(stated[1]) if stated and float(stated[1]) <= 5 else None
 
 
 Kind = Literal["resume", "transcript"]

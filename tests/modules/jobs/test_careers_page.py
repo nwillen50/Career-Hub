@@ -147,6 +147,8 @@ def test_a_missing_robots_txt_allows_the_fetch() -> None:
     "url",
     [
         "https://www.linkedin.com/company/acme/jobs",
+        "https://www.linkedin\u3002com/company/acme",
+        "https://lnkd.in/abc",
         "https://joinhandshake.com/x",
         "http://acme.example/careers",
         "https://127.0.0.1/careers",
@@ -344,3 +346,22 @@ def test_following_a_company_by_hand_clears_the_enable_matching_mark(session: Se
     )
     track_company(session, [held], "Acme", None, client({}))
     assert held.matched_on is None and held.enabled
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        ("approved", "it is already one of your sources"),
+        ("disabled", "you switched it off"),
+        ("proposed", "proposed; approve it"),
+    ],
+)
+def test_a_board_that_is_saved_already_is_described_as_it_is(
+    session: Session, status: str, said: str
+) -> None:
+    url = "https://orchard.example/careers"
+    web = client({url: page("greenhouse_iframe.html")})
+    track_company(session, [], "Orchard Bio", url, web)
+    session.query(Source).one().status = status
+    session.commit()
+    assert said in track_company(session, [], "Orchard Bio", url, web)[-1]

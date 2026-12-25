@@ -20,19 +20,26 @@ sends or submits anything.
 
 from __future__ import annotations
 
+import logging
+import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.backup import backup_database
+from careerhub.core.companies import names_of
 from careerhub.core.models import Job, utcnow
-from careerhub.core.runlog import close_interrupted_runs, finish_run, start_run
+from careerhub.core.names import company_key
+from careerhub.core.runlock import only_run
+from careerhub.core.runlog import close_interrupted_runs, finish_run, save_messages, start_run
 from careerhub.core.secrets import KeyStore
-from careerhub.core.settings import Settings, load_settings
+from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
@@ -47,28 +54,32 @@ from careerhub.modules.jobs import (
 )
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.applications import mark_ghosted
+from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
-from careerhub.modules.jobs.filters import assess_filters
+from careerhub.modules.jobs.filters import assess_filters, prefilter
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.scoring import (
     ScoringError,
-    current_rank_adjustments,
     profile_snapshot,
-    ranked_jobs,
     score_job,
 )
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tailoring import tailor_job
+from careerhub.modules.jobs.targets import TargetsError, load_targets
+from careerhub.modules.jobs.todo import jobs_to_prepare
 from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
 from careerhub.profile.facts import accepted_facts
-from careerhub.profile.files import load_preferences, load_profile_doc
+from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.readiness import current_readiness
 from careerhub.profile.rubric import load_rubric
 from careerhub.web.shortlist import MAX_JOBS, write_shortlist
+
+_LOG = logging.getLogger("careerhub.nightly")
 
 
 @dataclass
@@ -110,6 +121,23 @@ class NightlyReport:
         return "\n".join(lines)
 
 
+def _reason(error: Exception) -> str:
+    """Name an error for the summary; a problem in a file the user edits is told in full.
+
+    `SettingsError` and `ProfileFileError` messages hold field names and rules, never values.
+    """
+    if isinstance(error, SettingsError | ProfileFileError):
+        return f"{type(error).__name__}: {error}"
+    return type(error).__name__
+
+
+def _describe(error: Exception) -> str:
+    """Name an error and the line that raised it. Never its message, which may quote a posting."""
+    last = traceback.extract_tb(error.__traceback__)[-1:]
+    where = f" at {Path(last[0].filename).name}:{last[0].lineno}" if last else ""
+    return f"{type(error).__name__}{where}"
+
+
 def run_nightly(
     engine: Engine,
     store: KeyStore,
@@ -119,9 +147,11 @@ def run_nightly(
 ) -> NightlyReport:
     """Run the whole pipeline once and record it.
 
-    Returns the report; a problem in one source or job never raises.
+    Returns the report; a problem in one source or job never raises. Raises `RunInProgress`, having
+    done nothing, if another run is working.
     """
-    return _execute("nightly", engine, store, settings, client, now, light=False)
+    with only_run():
+        return _execute("nightly", engine, store, settings, client, now, light=False)
 
 
 def run_refresh(
@@ -134,9 +164,11 @@ def run_refresh(
     """Run the light midday refresh once and record it (step `refresh`).
 
     Fetches sources, understands new postings with free or local models only, filters, and
-    rewrites the shortlist page. No scoring, tailoring or backup, and no paid model calls.
+    rewrites the shortlist page. No scoring, tailoring or backup, and no paid model calls. Raises
+    `RunInProgress`, having done nothing, if another run is working.
     """
-    return _execute("refresh", engine, store, settings, client, now, light=True)
+    with only_run("refresh"):
+        return _execute("refresh", engine, store, settings, client, now, light=True)
 
 
 def _execute(
@@ -149,7 +181,12 @@ def _execute(
     light: bool,
 ) -> NightlyReport:
     """Shared body of `run_nightly` and `run_refresh`."""
-    settings = settings or load_settings()
+    broken: SettingsError | None = None
+    try:
+        settings = settings or load_settings()
+    except SettingsError as caught:  # still record the failed run and make the backup (CH-229)
+        # Keep every backup: we can't tell how many the user asked for.
+        broken, settings = caught, Settings(backup_keep=365)
     sessions = session_factory(engine)
     report = NightlyReport()
     with sessions() as session:
@@ -159,23 +196,34 @@ def _execute(
         run = start_run(session, step)
         error: BaseException | None = None
         try:
+            if broken is not None:
+                raise broken
             _run(session, engine, store, settings, client, report, run.id, light)
             if report.sources_failed and not report.sources_ok:
                 raise FetchError("every approved source failed")
         except Exception as caught:
             error = caught
-            report.problems.append(f"run failed: {type(caught).__name__}")
+            session.rollback()  # a failed write leaves the session unusable until this
+            _LOG.warning("the run failed: %s", _describe(caught))
+            report.problems.append(f"run failed: {_reason(caught)}")
         finish_run(session, run, items_processed=report.scored, error=error)
+        save_messages(session, run, report.problems, report.notes)
         # The page and backup come after the run is recorded, so the page shows this run's
         # outcome (and its finish time) and the backup includes the run log.
         try:
             report.shortlist_path = str(write_shortlist(session, now or utcnow()))
-        except OSError as caught:
-            report.problems.append(
-                f"run failed: the shortlist page could not be written ({caught.errno})"
-            )
+        except Exception as caught:  # a full disk or a typo in a file; the backup must still run
+            session.rollback()
+            _LOG.warning("the shortlist page was not written: %s", _describe(caught))
+            why = caught.errno if isinstance(caught, OSError) else type(caught).__name__
+            report.problems.append(f"run failed: the shortlist page could not be written ({why})")
+            # The page is the run's result, so the icon and System status must show the failure.
+            finish_run(session, run, items_processed=report.scored, error=error or caught)
         if not light:
             _backup(engine, settings, report)
+        save_messages(
+            session, run, report.problems, report.notes
+        )  # with any from the page or backup
     return report
 
 
@@ -208,7 +256,16 @@ def _run(
                 report.notes.append(result.note)
         except (FetchError, SourceNotApproved) as caught:
             report.sources_failed += 1
-            report.problems.append(f"source {source.id} failed: {type(caught).__name__}")
+            report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
+        except Exception as caught:  # a surprise in one source must not cost the others (CH-229)
+            session.rollback()
+            _LOG.warning("source %d failed unexpectedly: %s", source.id, _describe(caught))
+            source.health = "failing"
+            session.commit()
+            report.sources_failed += 1
+            report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
+    if not report.sources_ok and not report.sources_failed:
+        report.notes.append("no job source is approved yet; approve one on System status")
     ghosted = mark_ghosted(session, settings.ghost_after_days)
     if ghosted:
         report.notes.append(
@@ -220,9 +277,30 @@ def _run(
             only_visible_copies(select(Job).where(Job.status != "closed")).order_by(Job.id)
         )
     )
+    try:
+        followed = {company_key(t.name, aliases) for t in load_targets() if t.enabled}
+    except TargetsError as error:
+        followed = set()
+        report.problems.append(f"companies you follow are not read first: {error}")
+    jobs = extraction_order(jobs, followed, aliases)
     _understand_and_rank(session, setup, settings, jobs, report, light)
     for note, count in Counter(setup.router.skipped).items():
         report.problems.append(f"fell back past a model ({note}, {count}x)")
+
+
+def extraction_order(jobs: list[Job], targets: set[str], aliases: dict[str, str]) -> list[Job]:
+    """Put jobs at target companies first, then the newest first, so a capped night reads the best.
+
+    CH-216: a night that hits a provider's daily limit stops partway through this order.
+    """
+    return sorted(
+        jobs,
+        key=lambda j: (
+            not targets & {company_key(j.company.name, aliases), *names_of(j.company)},
+            -j.first_seen_at.timestamp(),
+            j.id,
+        ),
+    )
 
 
 def _costs_nothing(settings: Settings, name: str) -> bool:
@@ -254,7 +332,14 @@ def _understand_and_rank(
     report: NightlyReport,
     light: bool = False,
 ) -> None:
-    doc, rubric = load_profile_doc(), load_rubric()
+    doc = load_profile_doc()
+    no_scoring = "profile.md or rubric.yaml is missing"
+    try:
+        rubric = load_rubric()
+    except ProfileFileError as error:  # reading and filtering don't need it (CH-286)
+        rubric, no_scoring = None, str(error)
+    if doc is not None:
+        doc = with_confirmed(session, doc)
     preferences = load_preferences()
     constraints = preferences.hard_constraints if preferences else HardConstraints()
     aliases = preferences.alias_keys() if preferences else {}
@@ -262,7 +347,7 @@ def _understand_and_rank(
         eligibility_from(doc, preferences, _accepted_education(session)) if doc else Eligibility()
     )
     if not light and (doc is None or rubric is None) and current_readiness(session).on:
-        report.problems.append("scoring skipped: profile.md or rubric.yaml is missing")
+        report.problems.append(f"scoring skipped: {no_scoring}")
     try:
         extract_routes = routes_for(settings, "extract", setup.built)
         if light:
@@ -285,46 +370,97 @@ def _understand_and_rank(
             "scoring starts when your profile is ready (hub profile ready); missing: "
             + "; ".join(readiness.missing)
         )
-    budget_hit = False
+    # Reading and scoring can use different models, and only a model that costs money is paused.
+    paused: set[str] = set()
+    step = "reading"
     failures = 0
-    epoch = profile_epoch(session, settings, doc, preferences) if readiness.on else None
+    # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
+    scoring = readiness.on and not light
+    epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
     for job in jobs:
+        step = "reading"
         try:
             if (
                 extract_routes
-                and not budget_hit
-                and extract_and_save(session, setup.router, job, extract_routes)
+                and not job.structured_fields.get("fields")
+                and prefilter(session, job, constraints, aliases)
             ):
-                report.extracted += 1
+                report.filtered_out += 1  # ruled out by title, company or place; no model needed
+                continue
+            try:
+                if (
+                    extract_routes
+                    and "reading" not in paused
+                    and extract_and_save(session, setup.router, job, extract_routes)
+                ):
+                    report.extracted += 1
+            except (ValidationFailed, ProviderError, BudgetExceeded):
+                # An edited posting could not be read again. Its last facts are still saved, so
+                # apply today's rules to them rather than keep an old result (CH-228).
+                if (
+                    job.structured_fields.get("fields")
+                    and not assess_filters(
+                        session, job, constraints, eligibility, aliases
+                    ).filter_passed
+                ):
+                    report.filtered_out += 1
+                raise
             assessment = assess_filters(session, job, constraints, eligibility, aliases)
             if not assessment.filter_passed:
                 report.filtered_out += 1
-            elif (
+                continue
+            if "reading" in paused and not job.structured_fields.get("fields"):
+                continue  # it is scored once it has been read
+            step = "scoring"
+            if (
                 doc
                 and rubric
                 and score_routes
-                and not budget_hit
+                and "scoring" not in paused
                 and score_job(
                     session, setup.router, job, doc, rubric, score_routes, preferences, epoch
                 )
             ):
                 report.scored += 1
         except BudgetExceeded:
-            budget_hit = True
-            report.problems.append("monthly budget reached: model work paused")
+            routes = extract_routes if step == "reading" else score_routes
+            if any(_costs_nothing(settings, route) for route in routes):
+                failures += 1  # the free model failed this once; it can still do the next job
+                continue
+            paused.add(step)
+            report.problems.append(f"monthly budget reached: {step} paused")
         except PrivacyViolation:
-            report.problems.append("a provider is not allowed to see this data; check model_routes")
-            return
+            # the other step may use a model that is allowed (CH-286)
+            paused.add(step)
+            task = "extract" if step == "reading" else "score"
+            report.problems.append(
+                f"{step} skipped: a {task!r} provider may not see this data; check model_routes"
+            )
         except (ValidationFailed, ScoringError, ProviderError):
+            failures += 1
+        except Exception as caught:  # one job's surprise must not cost the rest (CH-229)
+            session.rollback()
+            _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
+    if jobs and report.filtered_out == len(jobs):
+        report.notes.append(
+            f"your filters removed all {len(jobs)} open jobs; Browse can show each with its reason"
+        )
     if light:
         return
     if doc is not None:
         _extract_profile_facts(session, setup, settings, doc, report)
-    if doc is not None and not budget_hit and readiness.on:
+    if doc is not None and "scoring" not in paused and readiness.on:
         _tailor_top_jobs(session, setup, settings, doc, report)
+    pick_for(
+        session,
+        utcnow().astimezone(ZoneInfo(settings.timezone)).date(),
+        doc.interests if doc else [],
+        settings.exploration_picks,
+        settings.score_tier_mid,
+    )
 
 
 def _extract_profile_facts(
@@ -370,7 +506,11 @@ def profile_epoch(
     """
     if doc is None:
         return None
-    current = profile_snapshot(doc, accepted_facts(session), preferences)
+    try:
+        rubric = load_rubric()
+    except ProfileFileError:
+        rubric = None  # reported where the rubric is used; the profile can still be compared
+    current = profile_snapshot(doc, accepted_facts(session), preferences, rubric)
     return check(
         current, settings.score_typo_distance, settings.score_free_text_change_percent
     ).epoch
@@ -389,9 +529,10 @@ def _tailor_top_jobs(
     doc: ProfileDoc,
     report: NightlyReport,
 ) -> None:
-    """Write tailoring notes for the shortlist's jobs, if a 'tailor' route and a resume exist.
+    """Write tailoring notes for the jobs the user chose and the ones on Today.
 
-    Optional: with no 'tailor' route configured this does nothing and says nothing.
+    Optional: with no 'tailor' route configured this does nothing and says nothing. It also needs a
+    resume.
     """
     try:
         routes = routes_for(settings, "tailor", setup.built)
@@ -407,7 +548,7 @@ def _tailor_top_jobs(
         return
     failures = 0
     epoch = profile_epoch(session, settings, doc, load_preferences())
-    for job, _assessment in ranked_jobs(session, MAX_JOBS, **current_rank_adjustments()):
+    for job, _assessment in jobs_to_prepare(session, MAX_JOBS):
         try:
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):
                 report.tailored += 1
@@ -420,6 +561,10 @@ def _tailor_top_jobs(
             )
             return
         except (ValidationFailed, ProviderError):
+            failures += 1
+        except Exception as caught:
+            session.rollback()
+            _LOG.warning("tailoring job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be tailored")

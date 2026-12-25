@@ -8,7 +8,7 @@ Plain rules, no model, so the user can see exactly why someone ranks where they 
 | Member of an alumni group the user imported | 2 | alumni: <group> |
 | Went to one of the user's schools (from an import or a tag) | 2 | Same school: <school> |
 | In the user's LinkedIn connections | 1 | LinkedIn connection |
-| Last contact within a year | 1 | last contact N days ago |
+| A contact logged within a year | 1 | last contact N days ago |
 | Title says recruiter or talent | 1 | recruiter |
 
 A same-school person and an alumni-list member for the same school count once (2 points, not 4).
@@ -22,11 +22,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import find_companies
-from careerhub.core.models import Company, Person, utcnow
+from careerhub.core.models import Company, Interaction, Person, utcnow
 from careerhub.modules.network.schools import (
     my_school_aliases,
     my_schools,
@@ -62,6 +62,7 @@ def _score(
     now: datetime,
     mine: Sequence[str] = (),
     aliases: dict[str, list[str]] | None = None,
+    last_contact: datetime | None = None,
 ) -> tuple[int, list[str], str | None, str | None, int]:
     points = 0
     reasons: list[str] = []
@@ -85,15 +86,28 @@ def _score(
     if person.origin == "linkedin_export":
         points += 1
         reasons.append("LinkedIn connection")
-    if person.last_contact_at is not None and now - person.last_contact_at <= RECENT:
+    if last_contact is not None and now - last_contact <= RECENT:
         points += 1
-        reasons.append(f"last contact {(now - person.last_contact_at).days} days ago")
+        days = max(0, (now - last_contact).days)
+        ago = {0: "today", 1: "1 day ago"}.get(days, f"{days} days ago")
+        reasons.append(f"last contact {ago}")
     title = (person.title or "").lower()
     if "recruit" in title or "talent" in title:
         points += 1
         reasons.append("recruiter")
     rank = 3 if shared else RANK[tie.kind] if tie else 0
     return points, reasons, shared, tie.label if tie else None, rank
+
+
+def last_contacts(session: Session, company_id: int) -> dict[int, datetime]:
+    """Return when each person at the company was last contacted, from the logged contacts."""
+    rows = session.execute(
+        select(Interaction.person_id, func.max(Interaction.occurred_at))
+        .join(Person, Person.id == Interaction.person_id)
+        .where(Person.company_id == company_id)
+        .group_by(Interaction.person_id)
+    )
+    return {person_id: when for person_id, when in rows}
 
 
 def warm_paths(
@@ -110,8 +124,15 @@ def warm_paths(
     now = now or utcnow()
     mine = my_schools(session) if schools is None else list(schools)
     aliases = my_school_aliases() if mine else {}
-    people = session.scalars(select(Person).where(Person.company_id == company_id))
-    scored = [(person, *_score(person, now, mine, aliases)) for person in people]
+    people = session.scalars(select(Person).where(Person.company_id == company_id)).all()
+    contacts = last_contacts(session, company_id)
+    scored = [
+        (
+            person,
+            *_score(person, now, mine, aliases, contacts.get(person.id) or person.last_contact_at),
+        )
+        for person in people
+    ]
     scored.sort(key=lambda item: (-item[1], -item[5], item[0].full_name.lower(), item[0].id))
     return [
         WarmPath(person.id, person.full_name, person.title, points, reasons, shared, label, rank)

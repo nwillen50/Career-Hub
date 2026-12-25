@@ -1,7 +1,8 @@
 """What the System status tab shows (CH-144): runs, sources, spending, models, readiness, waiting.
 
-Read-only. Nothing here shows a key, a prompt, a profile detail, or a posting: only names, counts,
-times, dollars, and error type names that the run log already keeps.
+It only reads; the decision buttons go to `source_actions`. Nothing here shows a key, a prompt, a
+profile detail, or a posting: only names, counts, times, dollars, and error type names that the run
+log already keeps.
 """
 
 from __future__ import annotations
@@ -17,12 +18,22 @@ from sqlalchemy.orm import Session
 from careerhub.catchup import catchup_note
 from careerhub.core.companies import pending_merges
 from careerhub.core.models import LLMUsage, RunLog, Source, utcnow
+from careerhub.core.runlog import CUT_OFF, ended_runs
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import load_settings
-from careerhub.llm.catalog import PERSONAL_TASKS, PUBLIC_TASKS, ollama_is_running, with_catalog
+from careerhub.llm.catalog import (
+    PERSONAL_TASKS,
+    PUBLIC_TASKS,
+    can_answer,
+    ollama_is_running,
+    shown_route,
+    with_catalog,
+    without_key,
+)
 from careerhub.llm.cost import month_start
 from careerhub.profile.readiness import current_readiness
 from careerhub.web.localtime import local_stamp
+from careerhub.web.source_actions import choices
 
 MAX_RUNS = 8
 
@@ -48,6 +59,9 @@ class SourceView:
     status: str
     health: str
     last_fetch: str | None
+    source_id: int
+    #: The decisions offered as buttons, as (decision, label).
+    choices: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -60,6 +74,8 @@ class StatusView:
     budget: float = 0.0
     models_on: list[str] = field(default_factory=list)
     routes: list[tuple[str, str, str]] = field(default_factory=list)  # task, route, why
+    #: The tasks for which some model is set up, with a key if it needs one.
+    tasks_ready: frozenset[str] = frozenset()
     models_problem: str | None = None
     scoring_on: bool = False
     scoring_since: str | None = None
@@ -68,11 +84,27 @@ class StatusView:
     merge_suggestions: int = 0
     #: Set when a night was skipped on battery: "Skipped on battery at ..., caught up at 6:40."
     catchup_note: str | None = None
+    #: The newest finished nightly or midday run ("Nightly run, Dec 23, 2:14 AM"), and what it said.
+    last_run: str | None = None
+    problems: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def spend_text(self) -> str:
         """Describe spending against the monthly budget."""
         return f"${self.spent:,.2f} of ${self.budget:,.2f} this month"
+
+
+def _problems(run: RunLog) -> list[str]:
+    """Return what to show for a run. A failed run always has at least its error (CH-238)."""
+    if run.status == "running":  # in the list of ended runs, so it was cut off
+        return [CUT_OFF]
+    saved = list(run.problems or [])
+    if run.status == "failed" and not any(line.startswith("run failed") for line in saved):
+        saved.insert(0, f"run failed: {run.error_summary or 'no reason was recorded'}")
+    if run.problems is None and run.status != "failed":
+        saved.append("Not recorded: this run is from before Career Hub kept its problems.")
+    return saved
 
 
 def gather_status(
@@ -85,10 +117,12 @@ def gather_status(
     now = now or utcnow()
     settings = load_settings()
     zone = ZoneInfo(settings.timezone)
+    steps = ["nightly", "refresh"]
+    cut_off = {r.id for r in ended_runs(session, steps, now) if r.status == "running"}
     runs = [
         RunView(
             r.step,
-            r.status,
+            "cut off" if r.id in cut_off else r.status,
             local_stamp(r.started_at, zone) or "",
             r.items_processed,
             f"${r.cost_usd:,.2f}",
@@ -99,7 +133,15 @@ def gather_status(
         )
     ]
     sources = [
-        SourceView(s.name, s.kind, s.status, s.health, local_stamp(s.last_fetched_at, zone))
+        SourceView(
+            s.name,
+            s.kind,
+            s.status,
+            s.health,
+            local_stamp(s.last_fetched_at, zone),
+            s.id,
+            choices(s),
+        )
         for s in session.scalars(select(Source).order_by(Source.id))
         if s.kind != "manual"
     ]
@@ -110,15 +152,20 @@ def gather_status(
     )
     models_on: list[str] = []
     routes: list[tuple[str, str, str]] = []
+    tasks_ready: set[str] = set()
     models_problem: str | None = None
     try:
-        setup = with_catalog(settings, store or KeychainKeyStore(), local_running)
-        models_on = [p.name for p in setup.settings.providers]
+        keys = store or KeychainKeyStore()
+        setup = with_catalog(settings, keys, local_running)
+        keyless = without_key(setup.settings, keys)
+        models_on = [p.name for p in setup.settings.providers if p.name not in keyless]
         for task in (*PUBLIC_TASKS, *PERSONAL_TASKS):
-            route = " -> ".join(setup.settings.model_routes.get(task, ())) or "(no route)"
-            routes.append((task, route, setup.reasons.get(task, "")))
+            routes.append((task, shown_route(setup, task, keyless), setup.reasons.get(task, "")))
+            if can_answer(setup, task, keyless):
+                tasks_ready.add(task)
     except Exception as error:  # the Keychain or settings may be unavailable; say so, don't fail
         models_problem = f"Models could not be read ({type(error).__name__})."
+    last = next(iter(ended_runs(session, steps, now)), None)
     readiness = current_readiness(session, settings.profile_min_skills)
     return StatusView(
         runs=runs,
@@ -130,8 +177,14 @@ def gather_status(
         missing=list(readiness.missing),
         proposed_sources=sum(1 for s in sources if s.status == "proposed"),
         merge_suggestions=len(pending_merges(session)),
-        catchup_note=catchup_note(session, zone),
+        catchup_note=catchup_note(session, zone, settings, now),
+        last_run=f"{last.step.capitalize()} run, {local_stamp(last.started_at, zone)}"
+        if last
+        else None,
+        problems=_problems(last) if last else [],
+        notes=list(last.notes or []) if last else [],
         models_on=models_on,
         routes=routes,
+        tasks_ready=frozenset(tasks_ready),
         models_problem=models_problem,
     )

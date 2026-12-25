@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -11,9 +12,10 @@ from sqlalchemy.orm import Session
 from test_today import add_job
 
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, Job
+from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.web.app import create_app
 from careerhub.web.browse_view import PAGE_SIZE, BrowseQuery, gather_browse
 
@@ -58,7 +60,10 @@ def test_closed_filtered_out_and_duplicate_jobs_are_left_out(session: Session) -
         add_job(session, 4, 50),
     )
     closed.status = "closed"
-    dupe.duplicate_of_id = keep.id
+    other = Source(kind="lever", name="Other", url="other", status="approved")
+    session.add(other)
+    session.flush()
+    dupe.source_id, dupe.duplicate_of_id = other.id, keep.id  # a copy is another source's posting
     session.query(Assessment).filter_by(job_id=filtered.id).update({"filter_passed": False})
     session.commit()
     assert titles(session) == ["Role 1"]
@@ -91,10 +96,9 @@ def test_search_text_is_matched_literally_not_as_a_pattern_or_sql(session: Sessi
 
 
 def test_sorting_by_newest_company_and_deadline(session: Session) -> None:
-    from datetime import timedelta
-
-    a = add_job(session, 1, 90, company="Zed", deadline="2026-12-01")
-    b = add_job(session, 2, 80, company="Alpha", deadline="2026-11-01")
+    today = utcnow().date()  # far enough away that the time of day doesn't matter
+    a = add_job(session, 1, 90, company="Zed", deadline=str(today + timedelta(days=60)))
+    b = add_job(session, 2, 80, company="Alpha", deadline=str(today + timedelta(days=30)))
     c = add_job(session, 3, 70, company="Mid")
     a.first_seen_at = b.first_seen_at - timedelta(days=5)
     c.first_seen_at = b.first_seen_at + timedelta(days=5)
@@ -132,7 +136,7 @@ def test_the_query_survives_in_links_and_group_by_place_works(session: Session) 
 
 def test_hostile_text_is_escaped_and_the_empty_state_is_designed(session: Session) -> None:
     client = web(session)
-    assert "Nothing ranked yet" in client.get("/browse").text
+    assert "No jobs yet" in client.get("/browse").text
     add_job(session, 1, 80, title="<script>alert(1)</script>")
     html = client.get('/browse?q=<script>"').text
     assert "<script>alert" not in html and "No jobs match" in html
@@ -225,3 +229,148 @@ def test_ch200_filters_live_in_the_url_survive_paging_and_junk_is_ignored(sessio
     )
     assert "Clear search and filters" in client.get("/browse?mode=remote").text
     assert check_page(client.get("/browse?min_score=50&mode=remote&age=7&reacted=hide").text) == []
+
+
+def test_jobs_without_a_score_are_listed_last_and_say_so(session: Session) -> None:
+    """Bug CH-236: an open job no model had read or scored yet was listed nowhere."""
+    scored, passed, unread = (add_job(session, n, 90) for n in (1, 2, 3))
+    session.query(Assessment).filter_by(job_id=passed.id).one().fit_score = None
+    session.delete(session.query(Assessment).filter_by(job_id=unread.id).one())
+    session.commit()
+    view = gather_browse(session, BrowseQuery())
+    assert view.total == 3 and view.cards[0].entry.job_id == scored.id
+    html = web(session).get("/browse").text
+    assert html.count("Not scored yet") == 2 and html.count("Fit score <strong>") == 1
+    assert "Fit score <strong>0" not in html
+    assert check_page(html) == []
+    assert len(gather_browse(session, BrowseQuery.clean({"min_score": "0"})).cards) == 1
+    assert web(session).get("/today").text.count('class="card job"') == 1  # Today: ranked only
+
+
+def test_posted_uses_the_posting_date_not_the_day_we_first_saw_the_job(session: Session) -> None:
+    now = datetime(2026, 12, 23, 6, tzinfo=UTC)
+    ages = {1: 60, 2: 0, 3: 5}
+    for n, days in ages.items():
+        job = add_job(session, n, 90)
+        job.first_seen_at = now  # a newly approved board: every job was first seen today
+        job.posted_on = (now - timedelta(days=days)).date()
+    add_job(session, 4, 90).first_seen_at = now - timedelta(days=10)  # the source gives no date
+    session.commit()
+
+    def shown(**raw: str) -> list[str]:
+        view = gather_browse(session, BrowseQuery.clean(raw), now)
+        return [card.entry.title for card in view.cards]
+
+    assert shown(age="1") == ["Role 2"]
+    assert sorted(shown(age="7")) == ["Role 2", "Role 3"]
+    assert shown(sort="newest") == ["Role 2", "Role 3", "Role 4", "Role 1"]
+
+
+def test_storing_a_listing_saves_and_updates_the_posting_date(session: Session) -> None:
+    source = add_job(session, 1, 90).source_id
+    row = session.get(Source, source)
+    assert row is not None
+    for day in ("2026-12-01", "2026-12-05"):
+        item = NormalizedJob(
+            "Acme", "x", "T", "https://e.example", raw_payload={"publishedAt": day}
+        )
+        store_jobs(session, row, [item], close_missing=False)
+        saved = session.query(Job).filter_by(external_id="x").one()
+        assert saved.posted_on == date.fromisoformat(day)
+
+
+@pytest.mark.parametrize("path", ["/today", "/browse", "/jobs/1"])
+def test_the_visa_flag_shows_wherever_the_job_does(session: Session, path: str) -> None:
+    """Bug CH-234: only the nightly shortlist page showed it."""
+    abroad = add_job(session, 1, 90)
+    abroad.location = "Berlin, Germany"
+    fields = {"locations": ["Berlin, Germany"], "visa_sponsorship": "no"}
+    abroad.structured_fields = {"fields": fields}
+    session.commit()
+    html = web(session).get(path).text
+    assert "Needs a work visa for Germany" in html and "won&#39;t sponsor" in html
+    assert check_page(html) == []
+
+
+@pytest.mark.parametrize("path", ["/today", "/browse", "/jobs/1"])
+def test_a_job_where_you_can_already_work_has_no_visa_flag(
+    session: Session, path: str, tmp_path: Path
+) -> None:
+    preferences = tmp_path / "data" / "profile" / "preferences.yaml"
+    preferences.parent.mkdir(parents=True)
+    preferences.write_text("work_rights: [US]\n")
+    add_job(session, 1, 90)
+    assert "Visa:" not in web(session).get(path).text
+
+
+@pytest.mark.parametrize("path", ["/today", "/today?group=place", "/browse"])
+def test_a_card_opens_to_a_short_summary_of_the_job(session: Session, path: str) -> None:
+    job = add_job(session, 1, 90)
+    job.structured_fields = {"fields": {"summary": "Builds <b>robots</b> for warehouses."}}
+    add_job(session, 2, 80)  # no summary was read: no empty heading
+    session.commit()
+    html = web(session).get(path).text
+    assert "Builds &lt;b&gt;robots&lt;/b&gt; for warehouses." in html
+    assert html.count("What the job is") == 1
+    assert check_page(html) == []
+
+
+@pytest.mark.parametrize("path, many", [("/today", True), ("/browse", True), ("/jobs/1", False)])
+def test_pages_with_job_cards_offer_the_keyboard_shortcuts(
+    session: Session, path: str, many: bool
+) -> None:
+    """CH-239. The script is bundled; it unhides the help, so without JavaScript nothing shows."""
+    add_job(session, 1, 90)
+    client = web(session)
+    html = client.get(path).text
+    assert '<div id="shortcuts" class="muted" hidden>' in html
+    assert ("<kbd>j</kbd>" in html) is many and "<kbd>x</kbd>" in html
+    assert "Turn keyboard shortcuts off" in html  # WCAG 2.1.4: single keys can be turned off
+    assert check_page(html) == []
+    script = client.get("/static/shortcuts.js")
+    assert script.status_code == 200 and "http" not in script.text
+
+
+def test_an_empty_page_has_no_shortcuts(session: Session) -> None:
+    client = web(session)
+    assert "shortcuts.js" not in client.get("/today").text + client.get("/browse").text
+
+
+@pytest.mark.parametrize("hour, shown", [(18, True), (20, True), (23, True), (30, False)])
+def test_posted_today_means_the_users_day(session: Session, hour: int, shown: bool) -> None:
+    """At 8 p.m. in New York it is already tomorrow in UTC, but still today for the user."""
+    midnight = datetime(2026, 12, 22, 5, tzinfo=UTC)  # in New York
+    dated, undated = add_job(session, 1, 90), add_job(session, 2, 80)
+    dated.posted_on = date(2026, 12, 22)
+    undated.first_seen_at = midnight + timedelta(hours=18, minutes=45)  # 6:45 p.m., so UTC agrees
+    session.commit()
+    query = BrowseQuery.clean({"age": "1"})
+    now = midnight + timedelta(hours=hour, minutes=50)
+    assert len(gather_browse(session, query, now).cards) == (2 if shown else 0)
+    undated.first_seen_at = midnight + timedelta(hours=19, minutes=30)  # 7:30 p.m.: UTC does not
+    session.commit()
+    if hour >= 20:
+        assert len(gather_browse(session, query, now).cards) == (2 if shown else 0)
+
+
+def test_deadlines_that_have_passed_come_last(session: Session) -> None:
+    """After a few weeks they filled the first page of the deadline order (CH-279)."""
+    today = utcnow().date()
+    for n in range(1, 4):
+        add_job(session, n, 90, deadline=str(today - timedelta(days=n + 1)))
+    add_job(session, 4, 50)
+    add_job(session, 5, 40, deadline=str(today + timedelta(days=2)))
+    assert titles(session, sort="deadline")[:2] == ["Role 5", "Role 4"]
+
+
+def test_search_ignores_accents_and_case_in_any_alphabet(session: Session) -> None:
+    job = add_job(session, 1, 80, company="\u00d8rsted")
+    job.location = "Z\u00fcrich, Switzerland"
+    add_job(session, 2, 70, company="100% Data_Co")
+    session.commit()
+    for query in ({"place": "zurich"}, {"text": "\u00f8RSTED"}, {"company": "orsted"}):
+        assert titles(session, **query) == ["Role 1"]
+    assert titles(session, text="ZU\u0308RICH") == ["Role 1"]  # an accent typed on its own
+    for query in ({"company": "0% d"}, {"company": "a_c"}):
+        assert titles(session, **query) == ["Role 2"]
+    assert titles(session, company="a%c") == []

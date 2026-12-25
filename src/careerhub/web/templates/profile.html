@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-<p class="muted">This is what Career Hub knows about you. It stays on this Mac. To change anything, edit the file named in each section; this page only reads them, except for the facts waiting for review.</p>
+<p class="muted">This is what Career Hub knows about you. It stays on this Mac. To change anything, edit the file named in each section; this page only reads them, except for what waits for your answer.</p>
 
 <p><a href="/get-started">Setup checklist (Get started)</a></p>
 
@@ -31,6 +31,23 @@
   {% else %}<p class="card muted">There is no <code>profile.md</code> yet.</p>{% endif %}
 </section>
 
+<section aria-labelledby="interests-h"><h2 id="interests-h">What your reactions suggest</h2>
+  <p class="muted">Fields that several jobs you liked have in common. Nothing counts until you confirm it. A confirmed one is used like the interests in <code>profile.md</code>, so the next nightly run scores jobs again.</p>
+  {% for item in profile.suggested_interests %}
+  <form method="post" action="/profile/interests" class="card reactions">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ item.topic }}">
+    <p>You liked {{ item.jobs }} jobs about <strong>{{ item.topic }}</strong>. Is it an interest of yours?</p>
+    <button type="submit" name="answer" value="yes" aria-label="Yes, add it: {{ item.topic }}">Yes, add it</button>
+    <button type="submit" name="answer" value="no" aria-label="Not right: {{ item.topic }}">Not right</button>
+  </form>
+  {% else %}<p class="card muted">Nothing to ask right now.</p>{% endfor %}
+  {% if profile.confirmed_interests %}
+  <h3>Confirmed</h3>
+  <ul>{% for topic in profile.confirmed_interests %}<li>{{ topic }}
+    <form method="post" action="/profile/interests" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="topic" value="{{ topic }}"><button type="submit" name="answer" value="no" aria-label="Remove: {{ topic }}">Remove</button></form></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+
 <section aria-labelledby="rules-h"><h2 id="rules-h">Where you would work, and the rules</h2>
   <p class="muted">From <code>profile/preferences.yaml</code>. Jobs that break one of these are filtered out.</p>
   {% if profile.has_preferences_file %}
@@ -41,11 +58,13 @@
 <section aria-labelledby="rubric-h"><h2 id="rubric-h">How jobs are scored</h2>
   <p class="muted">From <code>profile/rubric.yaml</code>{% if profile.rubric_version %} (version {{ profile.rubric_version }}){% endif %}. A bigger weight counts for more.</p>
   {% if profile.rubric %}
+  <div class="table-scroll" role="region" aria-label="Scoring criteria" tabindex="0">
   <table>
     <caption class="muted">Scoring criteria</caption>
     <thead><tr><th scope="col">Criterion</th><th scope="col">Weight</th><th scope="col">What a good match looks like</th></tr></thead>
     <tbody>{% for name, weight, description in profile.rubric %}<tr><td>{{ name }}</td><td>{{ weight }}</td><td>{{ description }}</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   {% else %}<p class="card muted">There is no <code>rubric.yaml</code> yet.</p>{% endif %}
 </section>
 

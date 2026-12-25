@@ -108,7 +108,8 @@ def test_a_network_error_leaves_targets_unchanged(session: Session) -> None:
     targets = [Target(name="Zed", enabled=True)]
     web = httpx.Client(transport=httpx.MockTransport(boom))
     report = find_boards(session, targets, web, sleep=lambda _: None)
-    assert report.missed == ["Zed"] and targets[0].board is None
+    assert report.missed == [] and targets[0].board is None
+    assert report.stopped is not None and "could not be reached" in report.stopped
 
 
 def test_a_page_that_is_not_json_is_a_miss(session: Session) -> None:
@@ -251,3 +252,14 @@ def test_hostile_board_answers_never_crash_and_never_verify_by_accident(
     report = find_boards(session, targets, web, sleep=lambda _: None)
     assert len(report.found) + len(report.uncertain) + len(report.missed) == 1
     assert all("<script>" not in str(t.board) for t in targets)
+
+
+def test_one_silent_site_is_not_reported_as_no_board(session: Session) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "lever" in request.url.host:
+            raise httpx.ReadTimeout("slow")
+        return httpx.Response(404)
+
+    web = httpx.Client(transport=httpx.MockTransport(answer))
+    report = find_boards(session, [Target(name="Zed", enabled=True)], web, sleep=lambda _: None)
+    assert (report.missed, report.unanswered, report.stopped) == ([], ["Zed"], None)

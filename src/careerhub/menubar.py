@@ -13,6 +13,7 @@ checked in a Mac session (docs/mac-session.md). The choice of rumps over a Swift
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -23,7 +24,10 @@ import threading
 import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO
+
+from careerhub.core.settings import Settings, SettingsError, load_settings
 
 POLL_SECONDS = 60
 LINK_WAIT_SECONDS = 20.0
@@ -88,6 +92,12 @@ def web_is_running(
     return True
 
 
+def code_version() -> tuple[int, int]:
+    """Return something that changes when Career Hub's files do, such as after `git pull`."""
+    files = [f for f in Path(__file__).parent.rglob("*") if f.suffix in (".py", ".html", ".js")]
+    return len(files), max(f.stat().st_mtime_ns for f in files)
+
+
 class WebLauncher:
     """Starts `hub web` once and opens Today in the browser (the helper's one action)."""
 
@@ -97,20 +107,27 @@ class WebLauncher:
         spawn: Callable[..., subprocess.Popen[str]] = subprocess.Popen,
         opener: Callable[[str], bool] = webbrowser.open,
         running: Callable[[int], bool] = web_is_running,
+        version: Callable[[], object] = code_version,
     ) -> None:
         """Keep the pieces to start the server and open a link (replaced in tests)."""
         self.port, self._spawn, self._open, self._running = port, spawn, opener, running
+        self._version = version
+        self._started_with: object = None
+        self._process: subprocess.Popen[str] | None = None
         self._link: str | None = None
 
     def open_today(self) -> str:
         """Open Today; return a short sentence saying what happened (for a notification)."""
+        if self._link is not None and self._version() != self._started_with:
+            self.stop()  # Career Hub was updated: old code with new page templates shows errors
         if self._link is not None and self._running(self.port):
             self._open(self._link)
             return "Opened Today."
         if self._running(self.port):
             # Started by a terminal: its link carries a secret that only that window printed.
             return "Career Hub is already running: use the link in its terminal window."
-        process = self._spawn(
+        self._started_with = self._version()
+        self._process = process = self._spawn(
             hub_command("web", "--port", str(self.port)),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
             # Without this, the link sits in a buffer and is never read from the pipe.
@@ -122,6 +139,15 @@ class WebLauncher:
         self._link = link
         self._open(link)
         return "Opened Today."
+
+    def stop(self) -> None:
+        """Stop the server this helper started, if any. Left running, nobody would have its link."""
+        process, self._process, self._link = self._process, None, None
+        if process is None:
+            return
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            process.terminate()
+            process.wait(timeout=10)
 
 
 def _first_line(stream: IO[str] | None, wait: float = LINK_WAIT_SECONDS) -> str:
@@ -135,6 +161,24 @@ def _first_line(stream: IO[str] | None, wait: float = LINK_WAIT_SECONDS) -> str:
     return box[0] if box else ""
 
 
+def web_port() -> int:
+    """Return the port in the settings, or the usual one when the file can't be read."""
+    try:
+        return load_settings().web_port
+    except SettingsError:
+        return Settings().web_port
+
+
+def set_tooltip(app: object, text: str) -> None:
+    """Show `text` when the pointer rests on the icon.
+
+    rumps has no setting for this, so it goes to the macOS button underneath, which exists once the
+    icon is showing. A rumps version that keeps it elsewhere costs only the tooltip.
+    """
+    with contextlib.suppress(AttributeError):
+        app._nsapp.nsstatusitem.button().setToolTip_(text)  # type: ignore[attr-defined]
+
+
 def run_icon() -> int:
     """Show the icon until the user quits. Returns 1 with a message when it cannot run."""
     if sys.platform != "darwin":
@@ -145,7 +189,8 @@ def run_icon() -> int:
     except ImportError:
         print("The menu-bar icon needs one more library. Run: uv sync --extra menubar")
         return 1
-    launcher = WebLauncher()
+    launcher = WebLauncher(web_port())
+    rumps.events.before_quit.register(launcher.stop)
 
     class App(rumps.App):  # type: ignore[misc]  # rumps has no type information
         def __init__(self) -> None:
@@ -160,7 +205,7 @@ def run_icon() -> int:
         def refresh(self, _: object) -> None:
             state = read_state()
             self.title = state.title
-            self.tooltip = state.tooltip  # also says it in words: the "!" is never colour alone
+            set_tooltip(self, state.tooltip)  # also says it in words: the "!" is never colour alone
 
         def open_today(self, _: object) -> None:
             message = launcher.open_today()

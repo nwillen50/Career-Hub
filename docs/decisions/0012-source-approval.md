@@ -15,7 +15,7 @@ without the user's approval, and a test proves it."
 1. **Every source starts `proposed`.** `propose_source` never approves; proposing a URL that
    already exists returns the saved row unchanged (it can't reset an approval).
 2. **Only `approve_source` makes a source `approved`**, and it is called only from a user action
-   (`hub sources approve <id>` now; the web UI later). Agent code must not import it.
+   (`hub sources approve <id>`, or the buttons on System status since CH-240). Agent code must not import it.
 3. **Fetching code calls `require_approved(source)` first**; proposed, rejected, and disabled
    sources raise `SourceNotApproved`. `approved_sources` lists what may be fetched.
 4. **`hub sources add` saves a source as proposed** even when the user types it in, so there is

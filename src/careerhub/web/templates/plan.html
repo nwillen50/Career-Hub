@@ -1,24 +1,44 @@
 {% extends "base.html" %}
 {% block content %}
-<p class="muted">Suggestions only: nothing is written to any calendar, and nothing is sent.</p>
+<p class="muted">{{ "Nothing" if plan.progress else "Suggestions only: nothing" }} is written to any calendar, and nothing is sent.</p>
+{% if over %}
+<section class="card error" role="alert"><p>Not saved: that plan was replaced or its week is over. If you finished an application, set its status on the <a href="/tracker">Tracker</a>.</p></section>
+{% endif %}
 {% for problem in plan.problems %}
 <section class="card error" role="alert"><p>{{ problem }}</p></section>
 {% endfor %}
+{% if plan.progress %}
+<section aria-labelledby="progress-h"><h2 id="progress-h">Progress on this week's plan</h2>
+  <p class="card"><strong>{{ plan.done_text }}</strong></p>
+</section>
+{% else %}
 <section aria-labelledby="budget-h"><h2 id="budget-h">Time this week</h2>
   <p class="card"><strong>{{ plan.used }}</strong> of your weekly time budget.</p>
   <p class="muted">Free time comes from: {{ plan.sources|join("; ") }}.</p>
 </section>
-<section aria-labelledby="blocks-h"><h2 id="blocks-h">Suggested blocks</h2>
+{% endif %}
+<section aria-labelledby="blocks-h"><h2 id="blocks-h">{{ "Your plan" if plan.progress else "Suggested blocks" }}</h2>
   {% for day in plan.days %}
   <h3>{{ day.heading }}</h3>
   <ul>
     {% for block in day.blocks %}
-    <li>{{ block.start }} to {{ block.end }} ({{ block.minutes }} minutes): {{ block.title }}{% if block.due %} <span class="muted">(due {{ block.due }})</span>{% endif %}</li>
+    <li>{{ block.start }} to {{ block.end }} ({{ block.minutes }} minutes): {{ block.title }}{% if block.due %} <span class="muted">(due {{ block.due }})</span>{% endif %}
+      {% if block.state == "dropped" %}<span class="muted">No longer needed.</span>
+      {% elif block.state == "tracker" %}<strong>Done</strong> <span class="muted">(from the Tracker)</span>
+      {% elif block.block_id %}{% if block.state == "done" %}<strong>Done</strong>{% endif %}
+      <form method="post" action="/plan/blocks/{{ block.block_id }}/{{ "undone" if block.state == "done" else "done" }}" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" aria-label="{{ "Not done" if block.state == "done" else "Done" }}: {{ block.title }}">{{ "Not done" if block.state == "done" else "Done" }}</button></form>{% endif %}</li>
     {% endfor %}
   </ul>
   {% else %}
   <p class="card muted">Nothing to plan yet. Blocks appear once jobs are ranked and there is free time in the next seven days.</p>
   {% endfor %}
+  {% if plan.progress %}
+  <form method="post" action="/plan/new"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Make a new plan</button>
+    <span class="muted">Sets the unfinished blocks aside and suggests new ones. What you finished still counts toward your time budget.</span></form>
+  {% elif plan.days %}
+  <form method="post" action="/plan/keep"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Keep this plan</button>
+    <span class="muted">It then stays the same for seven days, and you can mark each block done.</span></form>
+  {% endif %}
 </section>
 {% if plan.unplaced %}
 <section aria-labelledby="left-h"><h2 id="left-h">Did not fit</h2>

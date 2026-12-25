@@ -26,6 +26,9 @@ scheduler and needs no extra software.
 5. The job runs at low priority (`Background`, `Nice 10`, low-priority I/O) and does not run at
    load, so installing it never triggers a run.
 
+6. **Installing again prints how to reload** (added Dec 24, 2026, CH-275). macOS keeps a loaded job as
+   it was until it is unloaded, so a changed time needs `bootout`, then `bootstrap`.
+
 ## Evidence
 
 `tests/test_schedule.py`: plist contents, special characters, time validation, install writes with

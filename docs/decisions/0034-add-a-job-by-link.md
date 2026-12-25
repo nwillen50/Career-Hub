@@ -34,5 +34,8 @@ is created approved. Nothing is submitted anywhere.
 
 ## Consequences
 
-A job added by hand is not refreshed or closed by Career Hub; the user closes it, or a company feed
-that lists the same job takes over through dedupe.
+A job added by hand is not refreshed by Career Hub. It stays the one shown, with its score, and the
+posting on the company's own board becomes its copy. When the board's posting closes, the job added by hand
+closes too (CH-261). Pasted text has no location, so it is matched by company and title, and only when the
+board lists one posting with that title. The user can also close it. (Making the board's posting the original
+instead was tried: the job left Today until the new row was scored, and other copies had to be moved.)

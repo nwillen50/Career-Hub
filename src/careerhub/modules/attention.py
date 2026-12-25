@@ -11,10 +11,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import RunLog, utcnow
+from careerhub.core.models import utcnow
+from careerhub.core.runlog import ended_runs, why_it_failed
 from careerhub.web.today import gather_today
 
 #: The only menu item (runs are scheduled; opening Today is the daily action).
@@ -63,14 +63,9 @@ def attention_state(session: Session, now: datetime | None = None) -> AttentionS
     """Work out the icon's count and error state as of `now` (reads only; changes nothing)."""
     now = now or utcnow()
     today = gather_today(session, now)
-    latest = session.scalars(
-        select(RunLog)
-        .where(RunLog.step == "nightly", RunLog.status != "running")
-        .order_by(RunLog.started_at.desc(), RunLog.id.desc())
-        .limit(1)
-    ).first()
+    ended = ended_runs(session, ["nightly"], now)
     return AttentionState(
         follow_ups_due=len(today.follow_ups) + today.more_overdue,
         new_top_jobs=len(today.jobs),
-        error=latest is not None and latest.status == "failed",
+        error=bool(ended) and why_it_failed(ended[0]) is not None,
     )

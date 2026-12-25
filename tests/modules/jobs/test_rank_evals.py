@@ -8,7 +8,13 @@ import pytest
 from careerhub.llm import LLMRequest, LLMResponse, Router
 from careerhub.llm.provider import Destination
 from careerhub.modules.jobs.evals import EvalError
-from careerhub.modules.jobs.rank_evals import load_labeled, run_ranking_eval
+from careerhub.modules.jobs.rank_evals import (
+    LabeledPosting,
+    RankingReport,
+    _measure,
+    load_labeled,
+    run_ranking_eval,
+)
 from careerhub.profile.models import HardConstraints, ProfileDoc
 from careerhub.profile.rubric import Criterion, Rubric
 
@@ -137,3 +143,15 @@ def test_an_unquoted_visa_answer_in_an_extraction_eval_is_read_as_the_word(tmp_p
         encoding="utf-8",
     )
     assert load_cases(path)[0].expected.visa_sponsorship == "no"
+
+
+def test_a_posting_that_could_not_be_scored_is_left_out_of_the_pairs() -> None:
+    """One failed model call made a rubric change look harmful (CH-282)."""
+    cases = [
+        LabeledPosting(id=name, company="c", title="t", text="x", label=label, reason="r")
+        for name, label in (("a", "great"), ("b", "great"), ("c", "no"), ("d", "okay"))
+    ]
+    report = RankingReport(unscored=["b"])
+    # "b" failed; "d" was removed by the filters, which counts as last.
+    _measure(report, cases, {"a": 80.0, "b": None, "c": 20.0, "d": None})
+    assert report.pair_accuracy == 2 / 3  # a > c and a > d are right; d > c is wrong

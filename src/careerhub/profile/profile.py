@@ -14,6 +14,7 @@ from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, counts
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.inputs import ResumeFiles, find_resume, find_transcript
+from careerhub.profile.linkedin import ORIGIN
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Rubric, load_rubric
 
@@ -90,7 +91,8 @@ def load_profile(session: Session | None = None) -> Profile:
     connections = None
     fact_counts = counts(session) if session is not None else None
     if session is not None:
-        connections = session.scalar(select(func.count()).select_from(Person)) or 0
+        imported = select(func.count()).select_from(Person).where(Person.origin == ORIGIN)
+        connections = session.scalar(imported) or 0
     return Profile(
         doc,
         preferences,

@@ -22,7 +22,12 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import html_to_text
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import (
+    FetchError,
+    ingest_source,
+    read_listing,
+    retryable_status,
+)
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -68,7 +73,7 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
         param: source.config[key] for key, param in FILTERS.items() if source.config.get(key)
     }
     http = client or httpx.Client(timeout=TIMEOUT_SECONDS)
-    jobs: list[NormalizedJob] = []
+    records: list[Any] = []
     for page in range(_pages(source)):
         try:
             reply = http.get(API_URL, params={"page": page, **filters})
@@ -83,14 +88,19 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
             )
         try:
             body = reply.json()
-            jobs += [normalize(record) for record in body["results"]]
+            if not isinstance(body["results"], list):
+                raise TypeError("the results are not a list")
+            records += body["results"]
             if page + 1 >= int(body.get("page_count", 0)):
                 break  # that was the last page
         except (ValueError, KeyError, TypeError, AttributeError):
             raise FetchError("The Muse's reply had an unexpected shape.") from None
         if reply.headers.get("X-RateLimit-Remaining", "1") in ("0", ""):
             break  # out of requests for now; keep what we have
-    return jobs
+    try:
+        return read_listing(records, normalize)  # all pages together: a page may hold one bad job
+    except TypeError:
+        raise FetchError("The Muse's reply had an unexpected shape.") from None
 
 
 def ingest_muse(

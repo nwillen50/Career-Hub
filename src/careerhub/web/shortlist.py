@@ -11,7 +11,7 @@ empty and error states.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from html import escape
@@ -20,18 +20,21 @@ from typing import Any
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
-from careerhub.core.models import Assessment, Job, RunLog, Source, utcnow
+from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.paths import data_dir
+from careerhub.core.runlog import ended_runs, why_it_failed
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.age import age_days, days_left, posting_date
+from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.muse import KIND as MUSE_KIND
 from careerhub.modules.jobs.muse import VIA
+from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, is_internship, ranked_jobs
+from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
@@ -79,6 +82,10 @@ class ShortlistEntry:
     job_id: int | None = None
     #: A work-visa note for a job abroad, in words ("Needs a work visa for Germany: ...").
     visa_flag: str | None = None
+    #: False until a model has scored the job (`score` is then 0 and means nothing).
+    scored: bool = True
+    #: Two or three sentences on what the job is, read from the posting (CH-237).
+    summary: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,22 +121,14 @@ def gather_shortlist(
         if row[0].id not in hide
     ][:wanted]
     entries = build_entries(session, ranked, now)
-    runs = list(
-        session.scalars(
-            select(RunLog)
-            .where(RunLog.step == RUN_STEP, RunLog.status != "running")
-            .order_by(RunLog.started_at.desc(), RunLog.id.desc())
-            .limit(20)
-        )
-    )
+    runs = ended_runs(session, [RUN_STEP], now)
     success = next((run for run in runs if run.status == "succeeded"), None)
-    error = runs[0].error_summary if runs and runs[0].status == "failed" else None
     settings = load_settings()
     readiness = current_readiness(session, settings.profile_min_skills)
     return ShortlistData(
         entries,
         success.finished_at if success is not None else None,
-        error or ("The last run failed." if runs and runs[0].status == "failed" else None),
+        why_it_failed(runs[0]) if runs else None,
         None if readiness.on else tuple(readiness.missing),
         settings.score_tier_high,
         settings.score_tier_mid,
@@ -138,12 +137,14 @@ def gather_shortlist(
 
 
 def build_entries(
-    session: Session, rows: Sequence[tuple[Job, Assessment]], now: datetime
+    session: Session, rows: Sequence[tuple[Job, Assessment | None]], now: datetime
 ) -> list[ShortlistEntry]:
-    """Turn scored jobs into the card data Today, Browse, and the shortlist page show."""
+    """Turn jobs into the card data Today, Browse, and the shortlist page show.
+
+    Only Browse passes jobs with no score yet, or no assessment at all (CH-236).
+    """
     adjustments = current_rank_adjustments()
-    penalty = adjustments["internship_penalty"]
-    stale_days = adjustments["stale_after_days"]
+    reposts = first_listed(session, [job for job, _ in rows])
     slug = load_settings().linkedin_school_slug
     schools = my_schools(session) if slug else []
     preferences = load_preferences()
@@ -154,12 +155,13 @@ def build_entries(
             company=job.company.name,
             location=job.location,
             url=job.url,
-            score=assessment.fit_score or 0.0,
-            explanation=assessment.explanation or "",
-            criteria=list(assessment.criteria_scores),
+            score=(assessment.fit_score if assessment else None) or 0.0,
+            explanation=(assessment.explanation if assessment else None) or "",
+            criteria=list(assessment.criteria_scores or []) if assessment else [],
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
-            tailoring=_notes(assessment),
-            footnotes=_footnotes(job, now, penalty, stale_days),
+            tailoring=_notes(assessment) if assessment else None,
+            scored=assessment is not None and assessment.fit_score is not None,
+            footnotes=_footnotes(job, now, adjustments, reposts.get(job.id)),
             alumni_link=alumni_search_link(slug, job.company.name),
             alumni_school=schools[0] if schools else None,
             via=VIA if _from_muse(session, job) else None,
@@ -167,16 +169,27 @@ def build_entries(
             deadline=_deadline(job),
             job_id=job.id,
             visa_flag=_visa_note(job, rights),
+            summary=str(_stated(job).get("summary") or "").strip() or None,
         )
         for job, assessment in rows
     ]
     return entries
 
 
-def _footnotes(job: Job, now: datetime, penalty: float, stale_days: int) -> tuple[str, ...]:
-    """Return the muted lines for a card: how old the posting is, and the internship note."""
-    days = age_days(job, now)
-    age = "Posted today" if days == 0 else f"Posted {days} day{'s' if days != 1 else ''} ago"
+def _footnotes(
+    job: Job, now: datetime, adjustments: Mapping[str, Any], reposted: datetime | None = None
+) -> tuple[str, ...]:
+    """Return the muted lines for a card: the posting's age, and what moved it in the order.
+
+    `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`); `reposted` is when a
+    reposted job was first listed (`store.first_listed`).
+    """
+    penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
+    days = age_days(job, now, adjustments["zone"])
+    # Without a date from the source, all we know is when Career Hub first saw the job.
+    known = posting_date(job, adjustments["zone"])[1] == "source"
+    age = "Posted" if known else "First seen"
+    age += " today" if days == 0 else f" {days} day{'s' if days != 1 else ''} ago"
     if days > stale_days:
         weeks = stale_days // 7
         limit = (
@@ -186,8 +199,19 @@ def _footnotes(job: Job, now: datetime, penalty: float, stale_days: int) -> tupl
         )
         age += f", older than {limit}"
     notes = [age]
+    if reposted is not None:
+        day = reposted.astimezone(adjustments["zone"])
+        notes.append(f"Reposted: the same job was first seen on {day:%b} {day.day}, {day.year}")
     if penalty > 0 and is_internship(job):
         notes.append(INTERNSHIP_NOTE)
+    left = days_left(job, now, adjustments["zone"])
+    if left is not None and left <= adjustments["urgent_within_days"]:
+        when = {0: "today", 1: "tomorrow"}.get(left, f"in {left} days")
+        moved = ", so it ranks a little higher" if adjustments["urgency_bonus"] > 0 else ""
+        notes.append(f"The application deadline is {when}{moved}")
+    due = _deadline(job)
+    if due is not None and left is None:  # boards often keep listing a job after its deadline
+        notes.append(f"The application deadline ({due:%b} {due.day}) has passed")
     return tuple(notes)
 
 
@@ -197,8 +221,9 @@ def _stated(job: Job) -> dict[str, Any]:
 
 
 def _salary(job: Job) -> str | None:
-    """Return the pay range the posting states, in words, or None."""
-    low, high = _stated(job).get("salary_min_usd"), _stated(job).get("salary_max_usd")
+    """Return the pay range the posting states, in words, or None (also for misread pay)."""
+    facts = believable_facts(_stated(job))
+    low, high = facts.get("salary_min_usd") or None, facts.get("salary_max_usd")
     if isinstance(low, int) and isinstance(high, int):
         return f"${low:,} to ${high:,}" if low != high else f"${low:,}"
     if isinstance(high, int):
@@ -242,8 +267,14 @@ def _notes(assessment: Assessment) -> dict[str, list[str]] | None:
 
 
 def _safe_link(url: str) -> str | None:
-    """Return `url` only if it is an http or https address."""
-    parsed = urlparse(url.strip())
+    """Return `url` only if it is an http or https address.
+
+    A source can list a broken one ("https://[abc"), and one posting must not break a page (CH-265).
+    """
+    try:
+        parsed = urlparse(url.strip())
+    except ValueError:
+        return None
     return url.strip() if parsed.scheme in ("http", "https") and parsed.netloc else None
 
 
@@ -253,6 +284,7 @@ stated_fields = _stated
 posting_footnotes = _footnotes
 from_muse = _from_muse
 salary_text = _salary
+visa_note = _visa_note
 deadline_of = _deadline
 
 
@@ -337,9 +369,9 @@ def render_shortlist(data: ShortlistData, now: datetime) -> str:
         )
     if not data.entries:
         parts.append(
-            '<section class="card"><h2>Nothing to show yet</h2><p>No jobs have been ranked. '
-            "Check that a source is approved (<code>hub sources list</code>) and that the nightly "
-            "run has completed.</p></section>"
+            '<section class="card"><h2>Nothing to show yet</h2><p>No ranked job is waiting for '
+            "you. If you haven't dealt with them all in the app, check that a source is approved "
+            "(<code>hub sources list</code>) and that the nightly run has completed.</p></section>"
         )
     if data.group_by == "place" and data.entries:
         parts.append(_render_grouped(data))
@@ -480,10 +512,13 @@ def shortlist_path() -> Path:
 
 
 def write_shortlist(session: Session, now: datetime, path: Path | None = None) -> Path:
-    """Build the page from the database and write it, readable only by the user."""
+    """Build the page from the database and write it, readable only by the user.
+
+    Like Today, it leaves out jobs already reacted to or tracked (CH-291).
+    """
     path = path or shortlist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    html = render_shortlist(gather_shortlist(session, now=now), now)
+    html = render_shortlist(gather_shortlist(session, now=now, hide=handled_job_ids(session)), now)
     copy_fonts(path.parent / "fonts")
     temporary = path.with_suffix(".tmp")
     write_private(temporary, html)

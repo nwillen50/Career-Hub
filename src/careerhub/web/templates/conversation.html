@@ -47,7 +47,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if job_id %}<input type="hidden" name="job" value="{{ job_id }}">{% endif %}
   <label for="question">Your question</label>
-  <textarea id="question" name="question" rows="3" maxlength="600" required></textarea>
+  <textarea id="question" name="question" rows="3" maxlength="600" required>{{ question }}</textarea>
   <button type="submit">Ask</button>
 </form>
 {% endblock %}

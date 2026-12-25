@@ -118,6 +118,7 @@ def test_no_answer_is_never_saved_and_the_page_says_why(session: Session) -> Non
     c = web(session, no_route=True)
     page = post(c, "question=hello")
     assert page.status_code == 200 and "No model is set up for questions yet" in page.text
+    assert ">hello</textarea>" in page.text  # the question is not lost (CH-255)
     assert 'role="alert"' in page.text and session.query(ConversationMessage).count() == 0
 
 

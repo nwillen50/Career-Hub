@@ -17,6 +17,8 @@ Google, and local models. The PRD asks for "a thin in-house adapter, optionally 
 2. **Local = any OpenAI-compatible server on this machine** (Ollama, LM Studio, llama.cpp).
    `LocalProvider` refuses a `base_url` whose host isn't localhost, so a "local" provider can't
    be misconfigured into sending Sensitive data off the Mac.
+   Added Dec 24, 2026 (CH-267): Ollama's cloud models ("gpt-oss:120b-cloud") answer on localhost but
+   send the prompt to ollama.com, so a model name ending in "cloud" is refused as local too.
 3. **API keys are passed in by the caller** and read from the Keychain with `load_api_key`
    (entry `api-key-<provider name>`). Keys go in headers, never URLs.
 4. **Errors carry the status code only** (`ProviderError`): a response body can echo the prompt.

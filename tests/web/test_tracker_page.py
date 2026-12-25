@@ -247,3 +247,37 @@ def test_the_csv_dates_use_the_users_timezone_like_the_page(
 def test_save_buttons_say_which_row_they_save(session: Session) -> None:
     tracked(session)
     assert 'aria-label="Save changes for Role 1 at Acme"' in web(session).get("/tracker").text
+
+
+def test_a_closed_application_has_no_due_follow_up_and_blank_dates_sort_last(
+    session: Session,
+) -> None:
+    for application in tracked(session):
+        application.follow_up_due = utcnow() - timedelta(days=application.id)
+    session.commit()
+    track(session, 1, "rejected")
+    c = web(session)
+    assert c.get("/tracker").text.count('<span class="overdue-note">due</span>') == 2
+    for direction in ("asc", "desc"):  # only Acme has an applied date
+        html = c.get(f"/tracker?sort=applied&dir={direction}").text
+        assert html.index(">Role 1<") < min(html.index(">Role 2<"), html.index(">Role 3<"))
+
+
+def test_wide_tables_scroll_in_a_box_a_keyboard_can_reach(session: Session) -> None:
+    """The page itself scrolled sideways, on phones and small laptop windows."""
+    tracked(session)
+    html = web(session).get("/tracker").text
+    assert '<div class="table-scroll" role="region" aria-label="Applications" tabindex="0">' in html
+    css = web(session).get("/static/app.css").text
+    assert ".table-scroll { overflow-x: auto; position: relative; }" in css
+
+
+def test_a_refused_edit_keeps_what_was_typed(session: Session) -> None:
+    application = tracked(session)[0]
+    body = "status=interviewing&follow_up=12026-12-24&next_step=Call+Ada+%3Cb%3E"
+    html = post(web(session), f"/applications/{application.id}", body, htmx=True).text
+    assert "not understood" in html and 'value="Call Ada &lt;b&gt;"' in html
+    assert 'value="12026-12-24"' in html
+    assert '<option value="interviewing" selected>' in html
+    session.expire_all()
+    assert (application.status, application.next_step) == ("applied", None)

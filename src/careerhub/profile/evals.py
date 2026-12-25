@@ -13,9 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from careerhub.llm import Router
+from careerhub.llm.providers import ProviderError
+from careerhub.llm.router import blames_request
 from careerhub.llm.validated import ValidationFailed, complete_validated
 from careerhub.profile.extract import Kind, ProfileFacts, build_request
 from careerhub.profile.models import ProfileDoc
@@ -73,7 +75,7 @@ def load_cases(path: Path) -> list[Case]:
     """Read and validate an eval file."""
     try:
         return _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).cases
-    except (OSError, yaml.YAMLError, ValidationError) as error:
+    except (OSError, ValueError, yaml.YAMLError) as error:
         raise ProfileEvalError(
             f"Can't read eval file {path.name}: {type(error).__name__}"
         ) from None
@@ -87,9 +89,14 @@ def _found(expected: Sequence[str], got: Sequence[str | None]) -> tuple[int, lis
 
 
 def run_profile_eval(
-    router: Router, cases: Sequence[Case], routes: Sequence[str]
+    router: Router, cases: Sequence[Case], routes: Sequence[str], doc: ProfileDoc | None = None
 ) -> ProfileEvalReport:
-    """Run extraction over `cases` and score each field."""
+    """Run extraction over `cases` and score each field.
+
+    `doc` is the user's profile: its name is removed from every document before a model sees it, as
+    in the real run. Leave it out only for made-up documents.
+    """
+    doc = doc or ProfileDoc(name="")
     hits = dict.fromkeys(FIELDS, 0)
     totals = dict.fromkeys(FIELDS, 0)
     misses: list[str] = []
@@ -97,11 +104,13 @@ def run_profile_eval(
         try:
             facts = complete_validated(
                 router,
-                build_request(case.kind, case.text, ProfileDoc(name="")),
+                build_request(case.kind, case.text, doc),
                 ProfileFacts,
                 routes,
             )
-        except ValidationFailed:
+        except (ValidationFailed, ProviderError) as error:
+            if isinstance(error, ProviderError) and not blames_request(error):
+                raise
             facts = ProfileFacts()
         lists: dict[str, tuple[Sequence[str], Sequence[str | None]]] = {
             "skills": (case.expected.skills, facts.skills),

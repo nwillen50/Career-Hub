@@ -11,17 +11,20 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Application, Interaction, Job, Person, utcnow
+from careerhub.core.models import Application, Assessment, Interaction, Job, Person, utcnow
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.applications import CLOSED_STATUSES
-from careerhub.modules.jobs.reactions import reacted_job_ids
+from careerhub.modules.jobs.applications import CLOSED_STATUSES, TO_APPLY_STATUSES
+from careerhub.modules.jobs.explore import current_picks
+from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
+from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
+    build_entries,
     first_sentence,
     gather_shortlist,
     safe_link,
@@ -29,8 +32,6 @@ from careerhub.web.shortlist import (
 
 MAX_TOP_JOBS = 5
 MAX_FOLLOW_UPS = 5
-#: How many ranked jobs are checked for a deadline this week.
-MAX_DEADLINE_SCAN = 200
 #: Section names a visitor can show one at a time (the wireframe's chips), "all" shows every one.
 SECTIONS = ("all", "top", "exploration", "followups", "deadlines")
 
@@ -84,9 +85,15 @@ class TodayData:
     shortlist: ShortlistData
     follow_ups: list[FollowUp] = field(default_factory=list)
     more_overdue: int = 0
+    #: True when each of those is past its day, not only due today.
+    all_overdue: bool = False
     deadlines: list[Deadline] = field(default_factory=list)
+    #: Today's exploration picks (at most two), each with why it is outside the usual (CH-242).
+    explore: list[tuple[ShortlistEntry, str]] = field(default_factory=list)
     #: `now` in the user's timezone (the page's date and "overdue" days come from this).
     local_now: datetime | None = None
+    #: True when jobs are ranked but the user has dealt with every one of them.
+    all_handled: bool = False
 
     @property
     def jobs(self) -> list[ShortlistEntry]:
@@ -102,20 +109,38 @@ def clean_section(value: str | None) -> str:
 def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     """Collect the Today page's data as of `now`."""
     now = now or utcnow()
-    zone = ZoneInfo(load_settings().timezone)
+    settings = load_settings()
+    zone = ZoneInfo(settings.timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
-    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=reacted_job_ids(session))
+    settled = settled_job_ids(session)
+    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
+    follow_ups, more, all_overdue = _follow_ups(session, now, zone)
+    entries_left = bool(shortlist.entries)
+    shown = [entry.job_id or 0 for entry in shortlist.entries]
+    picks = current_picks(session, local.date(), settings.exploration_picks, shown)
+    entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
     return TodayData(
         now,
         shortlist,
-        *_follow_ups(session, now, zone),
-        _deadlines(session, local.date()),
+        follow_ups,
+        more,
+        all_overdue=all_overdue,
+        deadlines=_deadlines(session, local.date(), settled),
         local_now=local,
+        all_handled=not entries_left and bool(ranked_jobs(session, 1)),
+        explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
 
 
-def _follow_ups(session: Session, now: datetime, zone: ZoneInfo) -> tuple[list[FollowUp], int]:
-    """Return the first few follow-ups due by the end of today, and how many more are overdue."""
+def _assessment(session: Session, job: Job) -> Assessment | None:
+    """Return the job's assessment."""
+    return session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
+
+
+def _follow_ups(
+    session: Session, now: datetime, zone: ZoneInfo
+) -> tuple[list[FollowUp], int, bool]:
+    """Return the first few follow-ups due by today, how many more, and if those are all overdue."""
     local = now.astimezone(zone)
     end_of_today = local.replace(hour=23, minute=59, second=59, microsecond=0).astimezone(UTC)
     rows = session.execute(
@@ -162,18 +187,45 @@ def _follow_ups(session: Session, now: datetime, zone: ZoneInfo) -> tuple[list[F
             )
     items.sort(key=lambda item: item.due)
     shown = items[:MAX_FOLLOW_UPS]
-    return shown, max(0, len(items) - MAX_FOLLOW_UPS)
+    more = items[MAX_FOLLOW_UPS:]
+    return shown, len(more), all(item.overdue_days for item in more)
 
 
-def _deadlines(session: Session, today: date) -> list[Deadline]:
-    """Return deadlines in the next seven days (today included) among all ranked jobs.
+def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadline]:
+    """Return deadlines in the next seven days (today included): ranked and tracked jobs.
 
     Not only the five shown cards: a job already reacted to, or ranked lower, still has a deadline
-    worth seeing.
+    worth seeing, unless the user applied or turned it down.
     """
     last = today + timedelta(days=6)
     found = []
-    for job, _assessment in ranked_jobs(session, MAX_DEADLINE_SCAN):
+    # Asked of the database, so that ten thousand postings aren't loaded to find a few dates.
+    stated = func.substr(func.json_extract(Job.structured_fields, "$.fields.deadline"), 1, 10)
+    this_week = stated.between(today.isoformat(), last.isoformat())
+    ranked = session.scalars(
+        only_visible_copies(
+            select(Job)
+            .join(Assessment, Assessment.job_id == Job.id)
+            .where(
+                Assessment.filter_passed.is_(True),
+                Assessment.fit_score.is_not(None),
+                Job.status != "closed",
+                this_week,
+            )
+        )
+    ).all()
+    # Jobs the user tracks count too when they have no score yet or no longer pass the filters.
+    tracked = session.scalars(
+        select(Job)
+        .join(Application, Application.job_id == Job.id)
+        .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed", this_week)
+        .order_by(Job.id)
+    )
+    seen: set[str] = {job.dedupe_key for job in ranked}
+    more = [job for job in tracked if job.dedupe_key not in seen]
+    for job in (*ranked, *more):
+        if job.id in settled:
+            continue
         fields = (job.structured_fields or {}).get("fields") or {}
         try:
             when = date.fromisoformat(str(fields.get("deadline"))[:10])

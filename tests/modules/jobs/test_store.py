@@ -8,11 +8,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from careerhub.core.companies import merge_companies
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, dedupe_key, store_jobs
+from careerhub.modules.jobs.store import first_listed
+from careerhub.web.shortlist import build_entries
 
 T0 = datetime(2026, 10, 1, tzinfo=UTC)
 
@@ -124,3 +127,93 @@ def test_dedupe_key_ignores_case_spacing_and_punctuation() -> None:
     assert dedupe_key("Acme, Inc.", "Software  Engineer", "Boston, MA") == dedupe_key(
         "acme inc", "software engineer", "boston ma"
     )
+
+
+def _listing(*rows: tuple[str, str, str]) -> list[NormalizedJob]:
+    return [
+        NormalizedJob("Acme", i, title, f"https://e.example/{i}", place) for i, title, place in rows
+    ]
+
+
+def test_a_repost_is_recognized_only_after_the_first_posting_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CH-244: a job reposted under a new id looked brand new."""
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    engine = open_engine(tmp_path / "r.db", new_database_key())
+    migrate(engine)
+    october, november, december = (datetime(2026, m, 5, 3, tzinfo=UTC) for m in (10, 11, 12))
+    with session_factory(engine)() as session:
+        source = Source(kind="greenhouse", name="Acme", url="u", status="approved")
+        other = Source(kind="themuse", name="Muse", url="m", status="approved")
+        session.add_all([source, other])
+        session.commit()
+        store_jobs(session, source, _listing(("1", "Engineer", "Boston")), now=october)
+        store_jobs(session, source, [], now=november)  # it closed
+        again = ("2", "Engineer", "Boston")
+        twins = (("3", "Analyst", "Boston"), ("4", "Analyst", "Boston"))
+        store_jobs(
+            session, source, _listing(again, ("5", "Engineer", "Austin"), *twins), now=december
+        )
+        store_jobs(session, other, _listing(("9", "Engineer", "Boston")), now=december)
+        rows = {job.external_id: job for job in session.scalars(select(Job))}
+        assert first_listed(session, list(rows.values())) == {rows["2"].id: october}
+        assert first_listed(session, []) == {}
+        notes = {
+            e.job_id: e.footnotes
+            for e in build_entries(session, [(rows["2"], None), (rows["5"], None)], december)
+        }
+        # 3 a.m. UTC on Oct 5 is still Oct 4 in New York.
+        assert "Reposted: the same job was first seen on Oct 4, 2026" in notes[rows["2"].id]
+        assert not any("Reposted" in note for note in notes[rows["5"].id])
+
+
+def test_openings_listed_together_and_retitled_postings_are_not_mistaken_for_reposts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    engine = open_engine(tmp_path / "r.db", new_database_key())
+    migrate(engine)
+    nights = [datetime(2026, 12, day, 7, tzinfo=UTC) for day in range(1, 6)]
+    twin = ("Engineer", "Boston")
+    listings = [
+        [("1", *twin), ("3", "Analyst", "Austin")],
+        [("1", *twin), ("2", *twin), ("3", "Sales Lead", "Austin")],  # 3 was retitled
+        [("2", *twin)],
+        [("2", *twin), ("4", "Sales Lead", "Austin"), ("5", "Analyst", "Austin")],
+    ]
+    with session_factory(engine)() as session:
+        source = Source(kind="greenhouse", name="Acme", url="u", status="approved")
+        session.add(source)
+        session.commit()
+        for night, rows in zip(nights, listings, strict=False):
+            store_jobs(session, source, _listing(*rows), now=night)
+        jobs = {job.external_id: job for job in session.scalars(select(Job))}
+        found = first_listed(session, list(jobs.values()))
+        assert found == {jobs["4"].id: nights[0]}
+
+
+def test_a_merged_company_still_matches_after_the_next_listing(session: Session) -> None:
+    """The next listing must not put the source's own company name back into the key."""
+    first, second = make_source(session), make_source(session, "https://example.com/b")
+    store_jobs(session, first, [posting(company="Acme Robotics")], T0)
+    acme = Company(name="Acme", name_key="acme")
+    session.add(acme)
+    session.commit()
+    merge_companies(session, acme, session.query(Company).filter_by(name="Acme Robotics").one())
+    session.commit()
+    store_jobs(session, first, [posting(company="Acme Robotics")], T0 + timedelta(days=1))
+    assert store_jobs(session, second, [posting()], T0 + timedelta(days=1)).duplicates == 1
+
+
+@pytest.mark.parametrize("retitled", ["the copy", "the original"])
+def test_a_new_title_never_changes_which_posting_is_shown(session: Session, retitled: str) -> None:
+    """The user's reactions belong to the original; unlinking it brought handled jobs back."""
+    first, second = make_source(session), make_source(session, "https://example.com/b")
+    store_jobs(session, first, [posting()], T0)
+    store_jobs(session, second, [posting()], T0)
+    links = [job.duplicate_of_id for job in session.scalars(select(Job).order_by(Job.id))]
+    source = second if retitled == "the copy" else first
+    store_jobs(session, source, [posting(title="Engineer II")], T0 + timedelta(days=1))
+    after = session.scalars(select(Job).order_by(Job.id)).all()
+    assert [job.duplicate_of_id for job in after] == links == [None, after[0].id]

@@ -3,11 +3,12 @@
 `complete_validated` asks for JSON, checks it against a Pydantic schema, and if the answer is
 invalid asks the same model once more (telling it what was wrong). If that fails too, it moves to
 the next, stronger provider in `routes` and repeats. A provider that is down, rate limited, or
-paused by the monthly budget is skipped the same way (noted in `router.skipped` and the log
-as the short reason only, such as "HTTP 401 (key rejected)"); if no provider can answer, the last
-such error is raised. Every attempt goes through
-`Router.complete`, so the privacy check applies to every provider tried: escalating a Sensitive
-call to a cloud provider raises `PrivacyViolation` rather than being skipped.
+paused by the monthly budget is skipped the same way (noted in `router.skipped` every time and
+in the log the first time each reason comes up in a run, as the short reason only, such as
+"HTTP 401 (key rejected)"); if no provider can answer, the last such error is raised.
+Every attempt goes through `Router.complete`, so the privacy check applies to every provider
+tried: escalating a Sensitive call to a cloud provider raises `PrivacyViolation` rather than
+being skipped.
 """
 
 from __future__ import annotations
@@ -34,9 +35,36 @@ class ValidationFailed(Exception):
 
 
 def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
-    """Parse `text` as JSON and validate it against `schema`."""
+    """Parse `text` as JSON and validate it against `schema`.
+
+    Some models put a sentence before or after the JSON ("Here is the score:"). That alone is no
+    reason to ask, and pay, again (CH-283).
+    """
     fenced = _FENCE.match(text)
-    return schema.model_validate_json(fenced.group(1) if fenced else text)
+    plain = fenced.group(1) if fenced else text
+    try:
+        json.loads(plain)
+    except ValueError:
+        plain = _embedded(text) or plain
+    return schema.model_validate_json(plain)
+
+
+def _embedded(text: str) -> str | None:
+    """Return the JSON object inside `text`, or None if there isn't a whole one.
+
+    Only the first object is tried. In an answer that was cut off, the next "{" is a part of it,
+    which must not be taken for the answer.
+    """
+    block = re.search(r"```(?:json)?\s*(?=\{)", text)
+    line = re.search(r"^[ \t]*(?=\{)", text, re.MULTILINE)
+    start = block.end() if block else line.end() if line else text.find("{")
+    if start < 0:
+        return None
+    try:
+        _, end = json.JSONDecoder().raw_decode(text, start)
+    except (ValueError, RecursionError):
+        return None
+    return text[start:end]
 
 
 def _is_valid[T: BaseModel](
@@ -108,8 +136,10 @@ def complete_validated_detailed[T: BaseModel](
                 )
             except (ProviderError, BudgetExceeded) as error:
                 why = error.reason if isinstance(error, ProviderError) else type(error).__name__
-                router.skipped.append(f"{name}: {why}")
-                logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
+                note = f"{name}: {why}"
+                if note not in router.skipped:  # once per run; the run summary counts repeats
+                    logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
+                router.skipped.append(note)
                 unavailable = error
                 break  # try the next provider
             try:

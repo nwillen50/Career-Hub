@@ -17,8 +17,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, aliased
 
+from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock, utcnow
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -28,6 +31,9 @@ from careerhub.profile.models import PlanSettings
 #: The plan's defaults live in `PlanSettings` (preferences.yaml, `plan:`); these are its values for
 #: callers that pass nothing.
 DEFAULTS = PlanSettings()
+
+#: After any logged contact with someone at a company, no new message there is planned this long.
+MESSAGE_PAUSE = timedelta(days=30)
 
 
 @dataclass(frozen=True)
@@ -39,6 +45,9 @@ class PlanTask:
     #: Higher is more important (the job's fit score).
     priority: float = 0.0
     due: datetime | None = None
+    #: What kind of work it is, and for which job, so a kept plan can follow it (CH-241).
+    kind: str = "apply"
+    job_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -135,30 +144,129 @@ def _find_spot(
     return reason
 
 
+#: More jobs than anyone has: the ranking is read whole, because many may have to be skipped.
+_EVERY_JOB = 1_000_000
+
+
 def end_of_day(day: date, zone: tzinfo) -> datetime:
     """Return the last instant of `day` in `zone`, as a UTC time (for deadlines)."""
     return datetime.combine(day, time(23, 59), zone).astimezone(UTC)
 
 
-def build_tasks(session: Session, zone: tzinfo, plan: PlanSettings | None = None) -> list[PlanTask]:
+def build_tasks(
+    session: Session, zone: tzinfo, plan: PlanSettings | None = None, now: datetime | None = None
+) -> list[PlanTask]:
     """Turn the shortlist into tasks: apply to each job, and reach out first if you know someone."""
     plan = plan or DEFAULTS
+    now = now or utcnow()
     tasks: list[PlanTask] = []
     # A job already reacted to (applied, not interested...) is not planned again (CH-143 review).
     done = settled_job_ids(session)
-    ranked = ranked_jobs(session, plan.tasks_per_plan + len(done), **current_rank_adjustments())
-    for job, assessment in [row for row in ranked if row[0].id not in done][: plan.tasks_per_plan]:
-        score = assessment.fit_score or 0.0
+    # Companies whose message the user marked done in a kept plan are not suggested again (CH-241).
+    messaged = set(
+        session.scalars(
+            select(Job.company_id)
+            .join(PlanBlock, PlanBlock.job_id == Job.id)
+            .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
+        )
+    )
+    # Nor are those where the Tracker says "reached out", or a contact was logged lately (CH-288).
+    messaged |= set(
+        session.scalars(
+            select(Job.company_id)
+            .join(Application, Application.job_id == Job.id)
+            .where(Application.status == "reached_out")
+        )
+    )
+    messaged |= set(
+        session.scalars(
+            select(Person.company_id)
+            .join(Interaction, Interaction.person_id == Person.id)
+            .where(Person.company_id.is_not(None), Interaction.occurred_at > now - MESSAGE_PAUSE)
+        )
+    )
+    # Nor is an application the user marked done, also under another source's posting of the job.
+    # One that only the Tracker finished has `replaced_at` too: there the Tracker decides, so a
+    # correction ("Applied" by mistake) brings the job back.
+    applied = select(PlanBlock.job_id).where(
+        PlanBlock.kind == "apply", PlanBlock.done_at.is_not(None), PlanBlock.replaced_at.is_(None)
+    )
+    finished = aliased(Job)
+    copies = (  # two postings with one title at the same source are two openings (ADR-0011)
+        select(Job.id)
+        .join(finished, finished.dedupe_key == Job.dedupe_key)
+        .where(finished.id.in_(applied), finished.source_id != Job.source_id)
+    )
+    done |= {job_id for job_id in session.scalars(applied) if job_id is not None}
+    done |= set(session.scalars(copies))
+    outreach: dict[int, PlanTask] = {}
+    # Boards often keep listing a job after its deadline. It can't be planned any more, and must not
+    # take the place of one that can (CH-279).
+    ranked = ranked_jobs(session, _EVERY_JOB, now=now, **current_rank_adjustments())
+    todo = [
+        (job, assessment, due)
+        for job, assessment in ranked
+        if job.id not in done
+        and ((due := _deadline(job.structured_fields, zone)) is None or due >= now)
+    ]
+    # The jobs the user chose come first, and of those the ones that close this week (CH-296).
+    chosen = _chosen_jobs(session)
+    known = {job.dedupe_key for job, _, _ in todo}
+    waiting: list[tuple[Job, float, datetime | None]] = [
+        (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
+    ]
+    for job in chosen:  # one with no score yet, or that no longer passes the filters
         due = _deadline(job.structured_fields, zone)
+        if job.dedupe_key not in known and job.id not in done and (due is None or due >= now):
+            waiting.append((job, 0.0, due))
+    wanted = {job.dedupe_key for job in chosen}
+    week = now + timedelta(days=7)
+    waiting.sort(
+        key=lambda row: (
+            row[0].dedupe_key not in wanted,
+            not (row[0].dedupe_key in wanted and row[2] is not None and row[2] <= week),
+        )
+    )
+    for job, score, due in waiting[: plan.tasks_per_plan]:
         label = f"{job.title} at {job.company.name}"
-        tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due))
+        tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]
-        if contacts:
-            # Outreach before applying, so a referral can still help; due a day earlier.
-            early = due - timedelta(days=1) if due else None
-            title = f"Message {contacts[0].name} about {job.company.name}"
-            tasks.append(PlanTask(title, plan.outreach_minutes, score + 1, early))
+        if not contacts or job.company_id in messaged:
+            continue
+        # Outreach before applying, so a referral can still help; due a day earlier.
+        # The day before by the calendar: 24 hours is not a day when the clocks change.
+        eve = due.astimezone(zone).date() - timedelta(days=1) if due else None
+        early = end_of_day(eve, zone) if eve else None
+        title = f"Message {contacts[0].name} about {job.company.name}"
+        minutes = plan.outreach_minutes
+        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)
+        # One message covers every job at the company: keep the one that is due first, among those
+        # that can still be sent in time.
+        other = outreach.get(job.company_id)
+        if other is None or _message_order(task, now) < _message_order(other, now):
+            outreach[job.company_id] = task
+    tasks += outreach.values()
     return tasks
+
+
+def _chosen_jobs(session: Session) -> list[Job]:
+    """Return the open jobs in the Tracker that the user still has to apply to."""
+    return list(
+        session.scalars(
+            select(Job)
+            .join(Application, Application.job_id == Job.id)
+            .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed")
+            .order_by(Job.id)
+        )
+    )
+
+
+def _message_order(task: PlanTask, now: datetime) -> tuple[int, float]:
+    """Sort key for a company's possible messages: due soonest, then no deadline, then too late."""
+    if task.due is None:
+        return 1, 0.0
+    late = task.due - timedelta(minutes=task.minutes) <= now
+    return (2 if late else 0), task.due.timestamp()
 
 
 def _deadline(structured: dict[str, object], zone: tzinfo) -> datetime | None:

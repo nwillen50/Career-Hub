@@ -43,6 +43,19 @@ def check_https(address: str, allow_this_machine: bool) -> None:
     raise ValueError("a model address must start with https:// (keys and prompts travel there)")
 
 
+def check_runs_here(model: str) -> None:
+    """Raise `ValueError` if a "local" model's name says it runs on Ollama's servers.
+
+    Ollama answers for models tagged "cloud" ("gpt-oss:120b-cloud") on this Mac's own address, but
+    sends the prompt to ollama.com. A local model may see personal data, so these can't be local.
+    """
+    tag = model.strip().lower().rpartition(":")[2]
+    if tag == "cloud" or tag.endswith("-cloud"):
+        raise ValueError(
+            f"{model!r} runs on Ollama's servers, not on this Mac, so it can't be a local model"
+        )
+
+
 class ProviderSetting(BaseModel):
     """One model the router may use. API keys are never stored here (they live in the Keychain)."""
 
@@ -61,6 +74,9 @@ class ProviderSetting(BaseModel):
     #: Dollars per million tokens, used to estimate cost. Leave unset for local models.
     input_per_mtok: float | None = Field(default=None, ge=0)
     output_per_mtok: float | None = Field(default=None, ge=0)
+    #: Request limits the router keeps to (free tiers are small). Unset means no limit.
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    requests_per_day: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="before")
     @classmethod
@@ -71,10 +87,12 @@ class ProviderSetting(BaseModel):
         return data
 
     @model_validator(mode="after")
-    def _cloud_address_is_https(self) -> ProviderSetting:
-        """Require a cloud model's address to be https with a host (keys travel there)."""
+    def _prompts_go_where_expected(self) -> ProviderSetting:
+        """Require https for a cloud model (keys travel there), and a local model to run here."""
         if self.kind != "local" and self.base_url is not None:
             check_https(self.base_url, allow_this_machine=False)
+        if self.kind == "local":
+            check_runs_here(self.model)
         return self
 
 
@@ -87,6 +105,8 @@ class PresetOverride(BaseModel):
     base_url: str | None = None
     input_per_mtok: float | None = Field(default=None, ge=0)
     output_per_mtok: float | None = Field(default=None, ge=0)
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    requests_per_day: int | None = Field(default=None, ge=1)
 
     @field_validator("base_url")
     @classmethod
@@ -133,6 +153,11 @@ class Settings(BaseModel):
     stale_after_days: int = Field(default=21, ge=1, le=365)
     #: How many fit-score points (of 100) an old posting loses in the ordering. 0 turns it off.
     stale_penalty_points: float = Field(default=5.0, ge=0, le=50)
+    #: A job whose application deadline is at most this many days away is ranked slightly higher
+    #: (CH-243).
+    urgent_within_days: int = Field(default=7, ge=0, le=60)
+    #: How many fit-score points (of 100) a close deadline adds in the ordering. 0 turns it off.
+    urgency_bonus_points: float = Field(default=5.0, ge=0, le=50)
     #: Your school's LinkedIn page name (the last part of linkedin.com/school/<name>), so the
     #: shortlist can offer a link to its alumni at each company. Career Hub only builds the link.
     linkedin_school_slug: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]+$")
@@ -145,6 +170,8 @@ class Settings(BaseModel):
     nightly_require_power: bool = True
     #: The port `hub web` listens on (always on 127.0.0.1, never another address).
     web_port: int = Field(default=8765, ge=1024, le=65535)
+    #: How many exploration picks (jobs outside your usual matches) Today shows a day (CH-242).
+    exploration_picks: int = Field(default=1, ge=0, le=2)
     #: How the shortlist page orders jobs: "rank" (best first) or "place" (a heading per country,
     #: then per city; remote and unknown places last). Rank order holds inside each group (CH-121).
     shortlist_group_by: Literal["rank", "place"] = "rank"
@@ -171,6 +198,11 @@ class Settings(BaseModel):
     ghost_after_days: int = Field(default=30, ge=1)
     #: Whether `hub schedule install` also writes the menu-bar helper's login agent (CH-191).
     menubar_on: bool = False
+    #: Whether `hub schedule install` also writes the job for the one morning notification (CH-233).
+    morning_notification_on: bool = True
+    #: Local time (24-hour ``HH:MM``) of the morning notification; after `catchup_until`, so a night
+    #: that was caught up is counted.
+    morning_notification_time: str = "08:15"
     #: Whether `hub schedule install` also writes the light midday refresh job (off until asked).
     midday_refresh_on: bool = False
     #: Local time (24-hour ``HH:MM``) the midday refresh starts.
@@ -198,11 +230,13 @@ class Settings(BaseModel):
         """Require a timezone name the system knows."""
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except (ZoneInfoNotFoundError, ValueError, OSError):  # "America" is a folder
             raise ValueError("must be an IANA timezone name like America/New_York") from None
         return value
 
-    @field_validator("nightly_run_time", "midday_refresh_time", "catchup_until")
+    @field_validator(
+        "nightly_run_time", "midday_refresh_time", "catchup_until", "morning_notification_time"
+    )
     @classmethod
     def _check_clock_time(cls, value: str) -> str:
         """Require a 24-hour ``HH:MM`` time."""
@@ -224,6 +258,8 @@ def load_settings(path: Path | None = None) -> Settings:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         return Settings.model_validate(raw)
+    except UnicodeDecodeError:
+        raise SettingsError(f"{path.name} is not valid UTF-8 text.") from None
     except json.JSONDecodeError as error:
         raise SettingsError(
             f"{path.name} is not valid JSON: {error.msg} (line {error.lineno})"

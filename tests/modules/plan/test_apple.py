@@ -199,3 +199,9 @@ def test_a_missing_calendar_is_reported_and_the_plan_still_works(session: Sessio
 def test_the_settings_default_to_off_and_all_calendars() -> None:
     settings = Settings()
     assert settings.use_apple_calendar is False and settings.apple_calendars == ()
+
+
+def test_a_configured_calendar_that_is_not_there_is_reported() -> None:
+    store = FakeStore([], names=["Work (Google)", "Home"])
+    assert AppleCalendar(store, ["Work", " home "]).missing() == ["Work"]
+    assert AppleCalendar(store).missing() == []

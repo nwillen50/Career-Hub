@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -167,3 +168,94 @@ def test_the_demo_opens_on_today_not_the_setup_page(session: Session) -> None:
     c = TestClient(app, base_url=f"http://127.0.0.1:{PORT}", follow_redirects=False)
     assert c.get(f"/?t={TOKEN}").headers["location"] == "/today"
     assert c.get("/").headers["location"] == "/today"
+
+
+def test_connections_waiting_to_be_imported_are_named_until_they_are(
+    session: Session, data: Path
+) -> None:
+    """Bug CH-231: the page said "LinkedIn found" while nobody had been imported."""
+    from careerhub.profile.linkedin import import_connections
+
+    path = data / "inputs" / "linkedin" / "Connections.csv"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "First Name,Last Name,URL,Email Address,Company,Position,Connected On\nAda,Sample,,,,,\n"
+    )
+    files = gather_setup(session, InMemoryKeyStore(), lambda: False).steps[2]
+    assert "hub people import-linkedin" in files.detail
+    import_connections(session)
+    files = gather_setup(session, InMemoryKeyStore(), lambda: False).steps[2]
+    assert "LinkedIn found" in files.detail and "import-linkedin" not in files.detail
+
+
+@pytest.mark.parametrize(
+    ("routes", "missing"),
+    [
+        ({}, "scoring jobs"),  # the free model may not see personal data
+        ({"extract": ["gemini-free"], "score": ["claude-haiku"]}, "scoring jobs"),
+        ({"extract": ["claude-haiku"], "score": ["claude-sonnet"]}, "reading postings and scoring"),
+    ],
+)
+def test_the_model_step_stays_open_until_a_model_with_a_key_can_read_and_score(
+    session: Session, data: Path, routes: dict[str, list[str]], missing: str
+) -> None:
+    (data / "settings.json").write_text(json.dumps({"model_routes": routes}))
+    store = InMemoryKeyStore()
+    store.set(api_key_name("gemini-free"), SECRET)
+    step = gather_setup(session, store, lambda: False).steps[1]
+    assert not step.done and missing in step.detail
+
+
+def test_a_configured_model_without_its_key_is_marked(session: Session, data: Path) -> None:
+    provider = {"name": "mine", "kind": "openai", "model": "x"}
+    provider |= {"input_per_mtok": 1, "output_per_mtok": 1}  # type: ignore[dict-item]
+    routes = {"extract": ["mine"], "score": ["mine"]}
+    (data / "settings.json").write_text(
+        json.dumps({"providers": [provider], "model_routes": routes})
+    )
+    store = InMemoryKeyStore()
+    assert not gather_setup(session, store, lambda: False).steps[1].done
+    page = web(session, store)
+    page.get(f"/?t={TOKEN}")
+    assert "mine (no key)" in page.get("/status").text
+    store.set(api_key_name("mine"), SECRET)
+    assert gather_setup(session, store, lambda: False).steps[1].done
+    assert "(no key)" not in page.get("/status").text
+
+
+@pytest.mark.parametrize("path", ["/today", "/get-started", "/status"])
+def test_a_typo_in_the_rubric_is_named_and_takes_no_page_down(
+    session: Session, data: Path, path: str
+) -> None:
+    store = InMemoryKeyStore()
+    finish_setup(session, data, store)
+    set_scoring(False, date(2026, 10, 20))
+    (data / "profile/rubric.yaml").write_text(
+        "version: 1\ncriteria:\n  - {name: field, wieght: 1, description: d}\n"
+    )
+    page = web(session, store)
+    page.get(f"/?t={TOKEN}")
+    response = page.get(path)
+    assert response.status_code == 200
+    if path == "/status":
+        assert "rubric.yaml" in response.text and "wieght" in response.text
+
+
+def test_a_broken_file_gets_the_fix_that_works(session: Session, data: Path) -> None:
+    """The starter files don't replace one that is there, so copying them fixed nothing (CH-292)."""
+    store = InMemoryKeyStore()
+    finish_setup(session, data, store)
+    (data / "profile/preferences.yaml").write_text("hard_constraint:\n  locations: [Boston]\n")
+    (data / "targets.yaml").write_text("targets:\n  - {nme: Acme, enabled: true}\n")
+    steps = gather_setup(session, store, lambda: False).steps
+    assert "hub profile show" in steps[3].fix and "Copy" not in steps[3].fix
+    assert "targets.yaml has invalid entries" in steps[5].detail and "0 companies" not in (
+        steps[5].detail
+    )
+    assert "Fix that entry" in steps[5].fix
+
+
+def test_the_alumni_step_works_as_it_is_written(session: Session) -> None:
+    view = gather_setup(session, InMemoryKeyStore(), lambda: False)
+    alumni = next(step for step in view.optional if step.title == "Alumni lists")
+    assert '--group "' in alumni.fix

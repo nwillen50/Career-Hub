@@ -6,10 +6,19 @@ improve (PRD). Postings are public data, but the table sits in the encrypted dat
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    Date,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from careerhub.core.models.base import Base, TimestampMixin, UTCDateTime
@@ -28,6 +37,7 @@ class Job(TimestampMixin, Base):
         UniqueConstraint("source_id", "external_id", name="uq_job_source_posting"),
         CheckConstraint("status IN ('new', 'stale', 'closed')", name="status_valid"),
         Index("ix_job_dedupe_key", "dedupe_key"),
+        Index("ix_job_duplicate_of_id", "duplicate_of_id"),
         Index("ix_job_company_id", "company_id"),
     )
 
@@ -46,6 +56,8 @@ class Job(TimestampMixin, Base):
     #: Fields extracted from the posting (step 5); empty until then.
     structured_fields: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="new")
+    #: The day the source says it was posted, if it does (CH-236). See `modules/jobs/age.py`.
+    posted_on: Mapped[date | None] = mapped_column(Date)
     first_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime())
     #: Hash of company, title, and location: equal keys at different sources are the same job.

@@ -24,6 +24,13 @@
    doesn't make every task unplaceable.
 7. **A calendar event with no usable start is skipped**, so one bad event doesn't break `hub plan`.
 
+8. **More common formats are removed** (added Dec 24, 2026, CH-266): LaTeX arguments and `~` keep
+   their space, so `\name{A}{B}` is still two words; numbered streets, parkways and squares; phones
+   with spaces around the dashes and one-digit area codes; hidden SSNs, IDs in groups, and
+   `15MAR2003` birth dates. When a pattern could also match an award or a skill
+   ("2024 1st Place"), it is left out. Prizes, 5-digit course codes ("CS 18000") and rows of GPAs
+   were being removed as addresses and phones, and now stay.
+
 ## Evidence
 
 `tests/test_review_fixes_2.py`; every test failed before its fix.

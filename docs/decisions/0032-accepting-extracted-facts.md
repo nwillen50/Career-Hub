@@ -15,7 +15,8 @@ facts count only after the user accepts them, and that what the user typed wins.
 1. `hub profile facts` lists pending sets; `accept <n|all>` and `reject <n>` decide them. Only
    accepted sets are used. `hub profile show` reports counts, not facts.
 2. The newest accepted set per document kind (resume, transcript) is used; older accepted sets are
-   ignored, not deleted.
+   ignored, not deleted. Changed Dec 24, 2026 (CH-270): the set read from the file now in `inputs/`
+   comes first, so putting an earlier resume back uses its facts again.
 3. `profile_text(doc, facts)` appends the accepted facts (through `personal_text`, so they are
    redacted too). `profile.md` wins: skills already typed are not repeated, and extracted education
    for a school the user listed is dropped. Scoring's input hash and tailoring's hash include the

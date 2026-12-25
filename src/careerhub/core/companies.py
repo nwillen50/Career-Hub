@@ -10,7 +10,7 @@ from urllib.parse import quote, unquote
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Company, Job, Person, Proposal
+from careerhub.core.models import Company, Job, Person, Proposal, Source
 from careerhub.core.models.base import utcnow
 from careerhub.core.names import company_key
 
@@ -25,7 +25,7 @@ def get_or_create_company(
     key = company_key(name, aliases)
     if not key:
         return None
-    company = _by_key(session, key)
+    company = company_by_key(session, key)
     if company is None:
         company = Company(name=" ".join(name.split()), name_key=key)
         session.add(company)
@@ -33,7 +33,12 @@ def get_or_create_company(
     return company
 
 
-def _by_key(session: Session, key: str) -> Company | None:
+def names_of(company: Company) -> set[str]:
+    """Return every key `company` goes by: its own, and those of the companies merged into it."""
+    return {company.name_key, *(company.merged_keys or [])}
+
+
+def company_by_key(session: Session, key: str) -> Company | None:
     """Return the company with this key, or the one a company of this key was merged into."""
     found = session.scalars(select(Company).where(Company.name_key == key)).first()
     if found is not None:
@@ -55,7 +60,7 @@ def find_companies(
     key = company_key(text, aliases)
     if not key:
         return []
-    exact = _by_key(session, key)
+    exact = company_by_key(session, key)
     if exact is not None:
         return [exact]
     word = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")
@@ -111,14 +116,19 @@ def merge_companies(
     link_duplicates(session, [job.dedupe_key for job in moved])
 
 
-def _source_name(job: Job) -> str:
-    """Return the company name the source gave for `job` (empty when its record has none)."""
+def _source_name(session: Session, job: Job) -> str:
+    """Return the company name the source gave for `job` (empty when it gave none).
+
+    Lever and Ashby don't name the company in a posting; there it is the board's own name.
+    """
     payload = job.raw_payload or {}
     company = payload.get("company")
+    source = session.get(Source, job.source_id)
+    board = source.name if source is not None and source.kind in ("lever", "ashby") else ""
     return str(
         payload.get("company_name")
         or (company.get("name") if isinstance(company, dict) else company)
-        or ""
+        or board
     )
 
 
@@ -137,7 +147,8 @@ def split_company(
     """Undo the merge of `name` into `company`; return a sentence saying what happened.
 
     Restores `name` as its own company, takes its old name out of `merged_keys`, moves back the jobs
-    and people the merge moved (a job or person that has since moved elsewhere stays), recomputes
+    and people the merge moved (a job or person that has since moved elsewhere stays) and the jobs
+    that have arrived under the old name since, recomputes
     their duplicate keys and links, and records the pair as "never merge" so it is not suggested
     again. A merge made before the log existed has no saved ids: jobs are matched on the company
     name their source gave, and people stay where they are (the message says so).
@@ -164,13 +175,17 @@ def split_company(
     session.add(restored)
     session.flush()
     own_jobs = list(session.scalars(select(Job).where(Job.company_id == company.id)))
-    if entry:
-        wanted = set(entry["job_ids"])
-        jobs = [job for job in own_jobs if job.id in wanted]
-        wanted_people = set(entry["person_ids"])
-    else:
-        jobs = [job for job in own_jobs if company_key(_source_name(job), aliases) == key]
-        wanted_people = set()
+    gone = {key, *(entry["merged_keys"] if entry else [])}
+    wanted = set(entry["job_ids"]) if entry else set()
+    wanted_people = set(entry["person_ids"]) if entry else set()
+    jobs = [
+        job
+        for job in own_jobs
+        if job.id in wanted or company_key(_source_name(session, job), aliases) in gone
+    ]
+    # A job the user added by link doesn't name its source's company, but its address does.
+    urls = {job.url for job in jobs}
+    jobs += [job for job in own_jobs if job.url in urls and job not in jobs]
     old_keys = [job.dedupe_key for job in jobs]
     for job in jobs:
         job.company_id = restored.id
@@ -180,10 +195,18 @@ def split_company(
     for person in people:
         if person.id in wanted_people:
             person.company_id = restored.id
-    gone = {key, *(entry["merged_keys"] if entry else [])}
     company.merged_keys = [k for k in company.merged_keys or [] if k not in gone] or None
-    carried = {e["name_key"] for e in (entry.get("carried") or [])} if entry else set()
-    company.merge_log = [e for e in log if e["name_key"] not in {key, *carried}] or None
+    out = {key, *(e["name_key"] for e in (entry.get("carried") or []))} if entry else {key}
+    # A company merged in later may list this one among its own; it isn't there any more either.
+    company.merge_log = [
+        {
+            **e,
+            "merged_keys": [k for k in e["merged_keys"] if k not in gone],
+            "carried": [c for c in e.get("carried") or [] if c["name_key"] not in out],
+        }
+        for e in log
+        if e["name_key"] not in out
+    ] or None
     _never_merge(session, company, restored)
     session.flush()
     link_duplicates(session, [*old_keys, *(job.dedupe_key for job in jobs)])

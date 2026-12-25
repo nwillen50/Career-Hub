@@ -14,13 +14,16 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Assessment, Job, Source, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
+from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
+from careerhub.profile.files import load_preferences
 from careerhub.web.shortlist import (
     deadline_of,
     first_sentence,
@@ -30,6 +33,7 @@ from careerhub.web.shortlist import (
     salary_text,
     stated_fields,
     tailoring_notes,
+    visa_note,
 )
 
 MAX_CONTACTS = 5
@@ -64,6 +68,8 @@ class JobDetail:
     source_credit: str | None
     reaction: str | None
     posting: str
+    #: A work-visa note for a job abroad, as on the cards (CH-234).
+    visa_flag: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -81,6 +87,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
     schools = my_schools(session) if slug else []
     fields = stated_fields(job)
     source = session.get(Source, job.source_id)
+    preferences = load_preferences()
     return JobDetail(
         job_id=job.id,
         title=job.title,
@@ -89,7 +96,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         salary=salary_text(job),
         link=safe_link(job.url),
         status=job.status,
-        first_seen=job.first_seen_at.date(),
+        first_seen=user_day(job.first_seen_at),
         score=fit,
         reason=first_sentence(assessment.explanation)
         if assessment and assessment.explanation
@@ -106,11 +113,12 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         alumni_school=schools[0] if schools else None,
         deadline=deadline_of(job),
         footnotes=posting_footnotes(
-            job, now, adjustments["internship_penalty"], adjustments["stale_after_days"]
+            job, now, adjustments, first_listed(session, [job]).get(job.id)
         ),
         source_credit=VIA if from_muse(session, job) else (source.name if source else None),
         reaction=current_reaction(session, job.id),
         posting=job.raw_text or "",
+        visa_flag=visa_note(job, preferences.work_rights if preferences else []),
     )
 
 

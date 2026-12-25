@@ -220,8 +220,9 @@ def test_the_migration_recomputes_the_dedupe_keys_of_stored_jobs(tmp_path: Path)
         source = Source(kind="greenhouse", name="s", url="u", status="approved")
         session.add(source)
         session.flush()
-        session.add(
-            Job(
+        # A plain insert: the old table lacks columns that `Job` has gained since.
+        session.execute(
+            insert(Job).values(
                 company_id=company_id,
                 source_id=source.id,
                 external_id="1",

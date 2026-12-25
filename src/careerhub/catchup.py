@@ -6,21 +6,22 @@
 full nightly once: tonight's run was skipped for battery, no nightly run has started since, none is
 running now, the Mac is plugged in, and it is before the cutoff (`catchup_until`, local time).
 Anything unclear means do nothing: an unreadable power source is handled by the main job, which
-runs anyway. Reading the run log is the only lock: a nightly that is running (or ran since the
-skip) blocks a catch-up, so two runs never overlap.
+runs anyway. A nightly that is running (or ran since the skip) blocks a catch-up, and the run lock
+(`core/runlock.py`) makes sure two runs never overlap.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import RunLog, utcnow
-from careerhub.core.settings import Settings
+from careerhub.core.runlock import run_is_alive
+from careerhub.core.settings import Settings, load_settings
 from careerhub.schedule import parse_clock
 
 SKIP_STEP = "nightly_skip"
@@ -60,30 +61,40 @@ def _latest(session: Session, step: str) -> RunLog | None:
     ).first()
 
 
+def _closes(skip: RunLog, settings: Settings) -> datetime:
+    """Return when it is too late to catch `skip` up: the first cutoff after the run was due.
+
+    A skip at 23:00 can still be caught up at 00:30. One recorded late, because the Mac was opened
+    on battery at 9:00 and macOS then started the 2:00 job, is past its cutoff already (CH-275).
+    Both times are on the Mac's own clock, which is what macOS starts jobs by; on a trip it can
+    differ from the `timezone` setting.
+    """
+    hour, minute = parse_clock(settings.nightly_run_time)
+    skipped = skip.started_at.astimezone()
+    due = skipped.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if due > skipped:
+        due -= timedelta(days=1)
+    hour, minute = parse_clock(settings.catchup_until)
+    closes = due.replace(hour=hour, minute=minute)
+    return closes if closes > due else closes + timedelta(days=1)
+
+
 def decide(session: Session, now: datetime, power: str, settings: Settings) -> CatchUpDecision:
     """Say whether to run the nightly now to catch up a battery skip."""
-    zone = ZoneInfo(settings.timezone)
-    local = now.astimezone(zone)
     skip = _latest(session, SKIP_STEP)
     if skip is None:
         return CatchUpDecision(False, "tonight's run was not skipped for battery")
-    # The window runs from the skip to the next time the clock reads the cutoff after it, so a
-    # skip at 23:00 can still be caught up at 00:30, and yesterday's skip is long closed.
-    hour, minute = parse_clock(settings.catchup_until)
-    skipped = skip.started_at.astimezone(zone)
-    closes = skipped.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if closes <= skipped:
-        closes += timedelta(days=1)
-    if local >= closes:
+    closes = _closes(skip, settings)
+    if now >= closes:
         past = f"it is past the cutoff ({settings.catchup_until})"
-        return CatchUpDecision(False, past if local.date() == closes.date() else
+        return CatchUpDecision(False, past if now.astimezone().date() == closes.date() else
                                "tonight's run was not skipped for battery")  # fmt: skip
     # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded
     # (`close_interrupted_runs` would otherwise mark it failed).
     live = session.scalars(
         select(RunLog).where(RunLog.step == NIGHTLY_STEP, RunLog.status == "running")
     ).all()
-    if any(now - run.started_at < STALE_RUNNING for run in live):
+    if run_is_alive() or any(now - run.started_at < STALE_RUNNING for run in live):
         return CatchUpDecision(False, "a run is in progress")
     last = _latest(session, NIGHTLY_STEP)
     if last is not None and last.started_at >= skip.started_at:
@@ -94,22 +105,37 @@ def decide(session: Session, now: datetime, power: str, settings: Settings) -> C
     return CatchUpDecision(True, "plugged in after a skipped night")
 
 
-def catchup_note(session: Session, zone: ZoneInfo) -> str | None:
-    """Return the System status line for the latest skip, or None if there was none today or later.
+def catchup_note(
+    session: Session, zone: ZoneInfo, settings: Settings | None = None, now: datetime | None = None
+) -> str | None:
+    """Return the System status line for the latest skip, or None if there was none lately.
 
-    "Skipped on battery, caught up at 6:40", or "...; will catch up when plugged in".
+    Only a run before the cutoff is a catch-up; the next night's run is not. The line goes away a
+    day after the cutoff.
     """
     skip = _latest(session, SKIP_STEP)
     if skip is None:
         return None
+    closes = _closes(skip, settings or load_settings())
+    now = now or utcnow()
+    if now > closes + timedelta(days=1):
+        return None
     ran = session.scalars(
         select(RunLog)
-        .where(RunLog.step == NIGHTLY_STEP, RunLog.started_at >= skip.started_at)
-        .order_by(RunLog.started_at)
+        .where(
+            RunLog.step == NIGHTLY_STEP,
+            RunLog.started_at >= skip.started_at,
+            RunLog.started_at < closes.astimezone(UTC),
+        )
+        .order_by(RunLog.started_at.desc())
     ).first()
     when = skip.started_at.astimezone(zone)
-    shown = f"{when:%a %b %d}, {when:%H:%M}"
+    line = f"Skipped on battery at {when:%a %b %d}, {when:%H:%M}"
     if ran is None:
-        return f"Skipped on battery at {shown}; no catch-up has run yet."
-    started = ran.started_at.astimezone(zone)
-    return f"Skipped on battery at {shown}, caught up at {started:%H:%M}."
+        return f"{line}; " + ("no catch-up has run yet." if now < closes else "not caught up.")
+    started = f"{ran.started_at.astimezone(zone):%H:%M}"
+    if ran.status == "failed":
+        return f"{line}; the catch-up at {started} failed."
+    if ran.status == "running":
+        return f"{line}; a catch-up started at {started}."
+    return f"{line}, caught up at {started}."

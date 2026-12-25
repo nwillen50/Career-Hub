@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import plistlib
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -28,6 +30,16 @@ SKIPPED_AT = datetime(2026, 10, 24, 6, 0, tzinfo=UTC)
 def at(hour: int, minute: int = 0) -> datetime:
     """A moment on Oct 24 2026 at this local New York time."""
     return datetime(2026, 10, 24, hour, minute, tzinfo=NEW_YORK).astimezone(UTC)
+
+
+@pytest.fixture(autouse=True)
+def mac_in_new_york(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Set the computer's own clock, whatever the test machine's is."""
+    with monkeypatch.context() as patch:
+        patch.setenv("TZ", "America/New_York")
+        time.tzset()
+        yield
+    time.tzset()
 
 
 @pytest.fixture
@@ -91,16 +103,34 @@ def test_a_run_before_the_skip_does_not_count(session: Session) -> None:
 
 
 def test_the_status_line_follows_the_story(session: Session) -> None:
-    assert catchup_note(session, NEW_YORK) is None
+    def note(now: datetime) -> str | None:
+        return catchup_note(session, NEW_YORK, SETTINGS, now)
+
+    assert note(at(3)) is None
     record_skip(session, SKIPPED_AT)
-    assert catchup_note(session, NEW_YORK) == (
-        "Skipped on battery at Sat Oct 24, 02:00; no catch-up has run yet."
-    )
-    run_row(session, at(6, 40))
-    assert (
-        catchup_note(session, NEW_YORK)
-        == "Skipped on battery at Sat Oct 24, 02:00, caught up at 06:40."
-    )
+    skipped = "Skipped on battery at Sat Oct 24, 02:00"
+    assert note(at(6, 30)) == f"{skipped}; no catch-up has run yet."
+    assert note(at(9)) == f"{skipped}; not caught up."
+    run_row(session, at(6, 40), "failed")
+    assert note(at(9)) == f"{skipped}; the catch-up at 06:40 failed."
+    run_row(session, at(7, 10))
+    assert note(at(9)) == f"{skipped}, caught up at 07:10."
+    assert note(at(9) + timedelta(days=1)) is None  # old news
+
+
+def test_the_next_nights_run_is_not_a_catch_up(session: Session) -> None:
+    record_skip(session, SKIPPED_AT)
+    run_row(session, SKIPPED_AT + timedelta(days=1))
+    line = catchup_note(session, NEW_YORK, SETTINGS, SKIPPED_AT + timedelta(days=1, hours=1))
+    assert line is not None and line.endswith("not caught up.")
+
+
+def test_a_skip_recorded_after_the_cutoff_is_not_caught_up_in_the_afternoon(
+    session: Session,
+) -> None:
+    """The Mac was opened on battery at 9:10, and macOS then started the missed 2:00 job."""
+    record_skip(session, at(9, 10))
+    assert not decide(session, at(14), "ac", SETTINGS).run
 
 
 def test_the_catchup_job_looks_every_30_minutes_and_runs_the_catch_up_command(
@@ -167,13 +197,25 @@ def test_review_findings_a_live_run_that_started_before_the_skip_blocks_a_catch_
 def test_review_findings_an_evening_run_time_can_be_caught_up_after_midnight(
     session: Session,
 ) -> None:
+    late = Settings(nightly_run_time="23:00")
     evening = datetime(2026, 10, 24, 23, 0, tzinfo=NEW_YORK).astimezone(UTC)
     record_skip(session, evening)
     after_midnight = datetime(2026, 10, 25, 0, 30, tzinfo=NEW_YORK).astimezone(UTC)
-    assert decide(session, after_midnight, "ac", SETTINGS).run
+    assert decide(session, after_midnight, "ac", late).run
     same_evening = datetime(2026, 10, 24, 23, 40, tzinfo=NEW_YORK).astimezone(UTC)
-    assert decide(session, same_evening, "ac", SETTINGS).run
+    assert decide(session, same_evening, "ac", late).run
     next_noon = datetime(2026, 10, 25, 12, 0, tzinfo=NEW_YORK).astimezone(UTC)
-    assert not decide(session, next_noon, "ac", SETTINGS).run  # past the next morning's cutoff
+    assert not decide(session, next_noon, "ac", late).run  # past the next morning's cutoff
     next_evening = datetime(2026, 10, 25, 22, 0, tzinfo=NEW_YORK).astimezone(UTC)
-    assert not decide(session, next_evening, "ac", SETTINGS).run  # a day-old skip is closed
+    assert not decide(session, next_evening, "ac", late).run  # a day-old skip is closed
+
+
+def test_a_skip_on_a_trip_is_caught_up_on_the_macs_clock(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In London at 2:00 it is still yesterday evening in New York, the `timezone` setting."""
+    monkeypatch.setenv("TZ", "Europe/London")
+    time.tzset()
+    record_skip(session, datetime(2026, 12, 28, 2, 0, 5, tzinfo=UTC))
+    assert decide(session, datetime(2026, 12, 28, 2, 40, tzinfo=UTC), "ac", SETTINGS).run
+    assert not decide(session, datetime(2026, 12, 28, 8, 5, tzinfo=UTC), "ac", SETTINGS).run

@@ -68,6 +68,11 @@ class AppleCalendar:
         self._store = store
         self._calendars = tuple(calendars)
 
+    def missing(self) -> list[str]:
+        """Return the configured names that no calendar has (one renamed, or typed wrong)."""
+        there = {name.strip().lower() for name in self._store.calendar_names()}
+        return [name for name in self._calendars if name.strip().lower() not in there]
+
     def busy(self, start: datetime, end: datetime) -> list[Interval]:
         """Return merged busy intervals overlapping [start, end), clipped to it."""
         found: list[Interval] = []

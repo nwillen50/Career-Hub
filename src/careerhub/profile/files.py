@@ -20,6 +20,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from careerhub.core.paths import data_dir
+from careerhub.core.yamlfile import load_yaml
 from careerhub.profile.models import Preferences, ProfileDoc
 
 PROFILE_DIRNAME = "profile"
@@ -79,11 +80,15 @@ def load_preferences(path: Path | None = None) -> Preferences | None:
 def parse_yaml(text: str, filename: str) -> dict[str, Any]:
     """Parse YAML safely into a dict (an empty file is an empty dict)."""
     try:
-        data = yaml.safe_load(text)
+        data = load_yaml(text)
     except yaml.YAMLError as error:
         line = getattr(getattr(error, "problem_mark", None), "line", None)
         where = f" (line {line + 1})" if isinstance(line, int) else ""
         raise ProfileFileError(f"{filename} is not valid YAML{where}.") from None
+    except ValueError:  # PyYAML builds dates itself, and 2027-06-31 isn't one
+        raise ProfileFileError(
+            f"{filename} has a value that can't be read, such as a date that doesn't exist."
+        ) from None
     if data is None:
         return {}
     if not isinstance(data, dict):

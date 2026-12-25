@@ -12,8 +12,11 @@ The original text is always kept in `Place.text`; nothing is stored or changed o
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from careerhub.core.search import NO_DECOMPOSITION, fold
 
 #: ISO code -> common names (lowercase). The first name is shown to people.
 COUNTRIES: dict[str, tuple[str, ...]] = {
@@ -107,6 +110,14 @@ FOREIGN_CITIES = {
     "mumbai": "IN", "hyderabad": "IN", "tokyo": "JP", "singapore": "SG", "sydney": "AU",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
+#: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
+US_CITIES = frozenset({
+    "new york", "new york city", "nyc", "brooklyn", "san francisco", "san francisco bay area",
+    "bay area", "los angeles", "san diego", "palo alto", "mountain view", "menlo park",
+    "sunnyvale", "cupertino", "redwood city", "oakland", "seattle", "chicago", "boston", "austin",
+    "houston", "dallas", "denver", "atlanta", "philadelphia", "pittsburgh", "miami", "phoenix",
+    "detroit", "minneapolis", "nashville", "raleigh", "salt lake city", "washington dc",
+})  # fmt: skip
 #: Regions bigger than a country, kept as the region with no country.
 REGIONS = {
     "eu": "EU", "europe": "Europe", "emea": "EMEA", "apac": "APAC", "latam": "LATAM",
@@ -114,8 +125,26 @@ REGIONS = {
     "global": "Worldwide", "anywhere": "Worldwide",
 }  # fmt: skip
 
+#: The most places kept for one job (a few postings list every office of a large company).
+MAX_PLACES = 60
+_EUROPE = frozenset("GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split())
+_LATIN_AMERICA = frozenset("MX BR AR CL CO PE".split())
+#: The countries of each region that isn't the whole world.
+_REGION_MEMBERS = {
+    "EU": _EUROPE,
+    "Europe": _EUROPE,
+    "EMEA": _EUROPE | frozenset("TR IL AE SA EG ZA NG KE".split()),
+    "APAC": frozenset("IN PK BD CN HK TW JP KR SG MY TH VN ID PH AU NZ".split()),
+    "LATAM": _LATIN_AMERICA,
+    "North America": frozenset(("US", "CA", "MX")),
+    "Americas": _LATIN_AMERICA | {"US", "CA"},
+}
 _SPLIT_PLACES = re.compile(r"\s*(?:;|\||\n| / | or )\s*")
 _REMOTE = re.compile(r"(?i)\b(remote|work from home|wfh|distributed)\b")
+#: Said next to a place but not part of it: "Boston, MA (Hybrid)", "New York, NY 10001".
+_NOT_A_PLACE = re.compile(
+    r"(?i)\b(?:hybrid|on-?\s?site|in[- ]office|in[- ]person|\d{5}(?:-\d{4})?)\b"
+)
 
 
 @dataclass(frozen=True)
@@ -167,7 +196,7 @@ def parse_place(text: str) -> Place:
     if not original:
         return Place(original)
     remote = bool(_REMOTE.search(original))
-    rest = _REMOTE.sub(" ", original)
+    rest = _NOT_A_PLACE.sub(" ", _REMOTE.sub(" ", original))
     rest = re.sub(r"[()\[\]]|\s[-–—]\s|^[-–—\s,]+|[-–—\s,]+$", ",", rest)
     parts = [p.strip() for p in re.split(r",", rest) if p.strip()]
     if remote:
@@ -219,6 +248,24 @@ def _parse_remote(original: str, parts: list[str]) -> Place:
     return Place(original, remote=True)
 
 
+def join_places(names: Iterable[object], remote: bool = False) -> str | None:
+    """Join the places a source lists for one job into its location text ("Boston, MA; Remote").
+
+    Every place counts: a job in San Francisco *and* New York must not be ruled out for the first
+    (CH-278). Repeats and anything that isn't text are left out; None when nothing is left.
+    """
+    found: dict[str, str] = {}
+    for name in names:
+        if isinstance(name, str) and name.strip():
+            found.setdefault(name.strip().casefold(), name.strip())
+    kept = list(found.values())
+    remote = remote or any(_REMOTE.search(name) for name in kept)
+    kept = kept[: MAX_PLACES - 1]
+    if remote and not any(_REMOTE.search(name) for name in kept):  # also when it was cut off
+        kept.append("Remote")
+    return "; ".join(kept) or None
+
+
 def parse_places(texts: Iterable[str]) -> list[Place]:
     """Read several location strings; a string listing several places ("A; B") is split first."""
     places = []
@@ -227,6 +274,64 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
             if piece.strip():
                 places.append(parse_place(piece))
     return places
+
+
+def drop_accents(text: str) -> str:
+    """Lowercase `text` and drop Latin accents only: other scripts and symbols are unchanged.
+
+    Unlike `fold`, "™" stays a symbol (not the letters "tm") and Japanese marks, which tell letters
+    apart, are kept. Used for job titles (CH-224).
+    """
+    split = unicodedata.normalize("NFD", text.lower())
+    kept = re.sub(r"[\u0300-\u036f]", "", split)
+    return unicodedata.normalize("NFC", kept).translate(NO_DECOMPOSITION)
+
+
+#: Short forms that begin many city names, and the word they stand for.
+_SHORT_FORMS = {"st": "saint", "ste": "sainte", "ft": "fort", "mt": "mount"}
+#: "D.C.", "L.A", single letters with dots between them, read as one word.
+_INITIALS = re.compile(r"\b(?:[a-z]\.)+[a-z]\b\.?")
+#: The okina (U+02BB) in Hawaiian names, and the apostrophe of a possessive ("St. John's").
+_DROPPED = re.compile(r"\u02bb|['\u2018\u2019`](?=s\b)")
+
+
+def place_key(text: str) -> str:
+    """Return `text` spelled one way, only for comparing places (CH-223). Never shown.
+
+    On top of `fold`, it treats dots, apostrophes and hyphens as spaces, drops invisible
+    characters, and writes out short forms: "St. Louis" equals "Saint Louis", "Winston-Salem"
+    equals "Winston Salem". Commas stay, so "Boston, MA" still reads as a city and its state.
+    """
+    visible = "".join(ch for ch in fold(text) if unicodedata.category(ch) != "Cf")
+    joined = _DROPPED.sub("", _INITIALS.sub(lambda m: m[0].replace(".", "") + " ", visible))
+    plain = re.sub(r"[-\u2010-\u2015\u2212.'\u2018\u2019`]", " ", joined)
+    spelled = re.sub(r"\w+", lambda word: _SHORT_FORMS.get(word[0], word[0]), plain)
+    return " ".join(spelled.split()).replace(" ,", ",")
+
+
+def city_country(city: str | None) -> str | None:
+    """Return the country of a well-known city, or None."""
+    key = place_key(city or "")
+    return "US" if key in US_CITIES else FOREIGN_CITIES.get(key)
+
+
+def state_code(region: str | None) -> str | None:
+    """Return a US state's code for "MA" or "Massachusetts", and any other region as it is."""
+    return (_state_code(region) or region) if region else None
+
+
+def may_be_in(place: Place, country: str) -> bool:
+    """Say whether `place` could be in `country`, as far as its text tells.
+
+    "Springfield" doesn't say, so it could. "Europe" and "London" do say something: neither is in
+    the United States, although no country was read. Nor is "San Francisco" in the United Kingdom.
+    """
+    if place.country is not None:
+        return place.country == country
+    if place.region is not None and place.region in _REGION_MEMBERS:
+        return country in _REGION_MEMBERS[place.region]
+    known = city_country(place.city)
+    return known is None or known == country
 
 
 def country_matches(wanted: str, places: Iterable[Place]) -> bool:
@@ -241,7 +346,7 @@ def country_matches(wanted: str, places: Iterable[Place]) -> bool:
     for place in places:
         if place.country != target.country:
             continue
-        if target.city is not None and (place.city or "").lower() != target.city.lower():
+        if target.city is not None and place_key(place.city or "") != place_key(target.city):
             continue
         if target.region is not None and place.region != target.region:
             continue

@@ -10,25 +10,27 @@ from __future__ import annotations
 
 import difflib
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Proposal, utcnow
-from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.proposals import (
     RUBRIC_KIND,
     ProposalError,
     RubricChange,
+    declined_recently,
     free_backup_name,
+    same_pending,
     write_whole,
 )
 from careerhub.profile.files import ProfileFileError, parse_yaml
 from careerhub.profile.rubric import Rubric, rubric_path
+
+ALREADY = "Your rubric already says that, so there is nothing to change."
 
 
 def _current() -> dict[str, Any]:
@@ -99,7 +101,9 @@ def render_rubric_diff(old: dict[str, Any], new: dict[str, Any], name: str) -> s
     )
 
 
-def _check(new: dict[str, Any]) -> None:
+def _check(old: dict[str, Any], new: dict[str, Any]) -> None:
+    if _criteria(old) == _criteria(new):  # a new version alone would score every job again
+        raise ProposalError(ALREADY)
     try:
         Rubric.model_validate(new)
     except ValidationError:
@@ -114,25 +118,20 @@ def propose_rubric_change(
     try:
         current = _current()
         new = apply_rubric_change(current, change)
-        _check(new)
+        _check(current, new)
         diff = render_rubric_diff(current, new, change.name)
     except ProfileFileError as problem:
         raise ProposalError(str(problem)) from None
     body = change.model_dump_json()
-    window = timedelta(days=load_settings().proposal_repeat_days)
-    declined = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == RUBRIC_KIND, Proposal.body == body, Proposal.status == "rejected"
-        )
-    )
-    if any(p.decided_at is not None and now - p.decided_at < window for p in declined):
+    if declined_recently(session, RUBRIC_KIND, body, now):
         raise ProposalError("You declined that change recently, so it is not suggested again yet.")
-    pending = session.scalars(
-        select(Proposal).where(
-            Proposal.kind == RUBRIC_KIND, Proposal.body == body, Proposal.status == "pending"
-        )
-    ).first()
+    pending = same_pending(session, RUBRIC_KIND, body)
     if pending is not None:
+        # The file may have changed since; an out-of-date before/after could never be accepted
+        # (CH-269).
+        pending.body, pending.title = body, change.title()  # it may be spelled differently now
+        pending.diff = diff
+        session.commit()
         return pending
     proposal = Proposal(
         kind=RUBRIC_KIND,
@@ -147,22 +146,38 @@ def propose_rubric_change(
     return proposal
 
 
+def rubric_diff_now(proposal: Proposal) -> str:
+    """Return a suggestion's before/after against today's rubric, or raise `ProposalError`."""
+    try:
+        change = RubricChange.model_validate_json(proposal.body or "{}")
+        current = _current()
+        new = apply_rubric_change(current, change)
+        _check(current, new)
+        return render_rubric_diff(current, new, change.name)
+    except (ProfileFileError, ValidationError):
+        raise ProposalError("rubric.yaml or that suggestion has a problem.") from None
+
+
 def accept_rubric(session: Session, proposal: Proposal, when: datetime) -> Proposal:
     """Write the changed rubric (version + 1) with a backup of the old file; mark accepted."""
     try:
         change = RubricChange.model_validate_json(proposal.body or "{}")
         current = _current()
         new = apply_rubric_change(current, change)
-        _check(new)
+        _check(current, new)
         diff = render_rubric_diff(current, new, change.name)
-    except (ProfileFileError, ProposalError, ValueError):
+    except (ProfileFileError, ProposalError, ValueError) as problem:
+        if str(problem) == ALREADY:
+            raise ProposalError(ALREADY) from None
         raise ProposalError(
             "rubric.yaml has changed or has a problem, so the change was not applied."
         ) from None
     if diff != proposal.diff:
+        proposal.diff = diff
+        session.commit()
         raise ProposalError(
             "Your rubric changed since this was suggested, so it was not applied. "
-            "Ask again to get a fresh suggestion."
+            "It now shows the current before and after: check it and press Accept again."
         )
     path = rubric_path()
     original_text = path.read_text(encoding="utf-8")

@@ -24,3 +24,5 @@ Career Hub brings the database up to date with `careerhub.core.migrate.migrate(e
 - Column changes on SQLite use batch mode (`with op.batch_alter_table(...)`), which autogenerate
   produces automatically here.
 - Every migration has a working `downgrade()`.
+- An upgrade is one transaction: all pending migrations are saved together, or none are (CH-264).
+  Never commit inside a migration.

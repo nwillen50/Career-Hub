@@ -19,14 +19,15 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib import robotparser
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.find_boards import BOARD_URLS, BoardHit, find_boards
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.never import is_never_requested, request_host
+from careerhub.modules.jobs.sources import approval_note, propose_source
 from careerhub.modules.jobs.targets import Target
 
 USER_AGENT = "CareerHub/1.0 (personal job search tool; reads one careers page)"
@@ -34,12 +35,16 @@ TIMEOUT_SECONDS = 15.0
 MAX_BYTES = 1_000_000
 MAX_ROBOTS_BYTES = 500_000
 MAX_REDIRECTS = 3
-#: Sites Career Hub never requests (PRD: no LinkedIn or Handshake access).
-NEVER_HOSTS = ("linkedin.com", "handshake.com", "joinhandshake.com")
 
-_TOKEN = r"([A-Za-z0-9][A-Za-z0-9_-]{1,59})"
+#: A board's name as the page writes it, up to the end of that part of the address. The whole name
+#: must be one we can read: "fireworks.ai" is not the board "fireworks" (CH-230).
+_TOKEN = r"([^\s\"'<>/?#&\\`(),;{}|\[\]]{1,200})"
+_BOARD_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{1,59}")
 #: Where an embedded board shows up in a page: a link, an iframe, or a script.
-_GREENHOUSE_EMBED = rf"(?:job-)?boards\.greenhouse\.io/embed/job_board(?:/js)?\?for={_TOKEN}"
+_GREENHOUSE_EMBED = (
+    r"(?:job-)?boards\.greenhouse\.io/embed/job_(?:board(?:/js)?|app)"
+    rf"\?(?:[^\s\"'<>?]{{0,300}}&)?for={_TOKEN}"
+)
 _BOARD_PATTERNS = (
     ("greenhouse", re.compile(_GREENHOUSE_EMBED)),
     ("greenhouse", re.compile(rf"(?:job-)?boards\.greenhouse\.io/{_TOKEN}")),
@@ -71,10 +76,11 @@ class PageResult:
 
 def find_board_in_page(html: str) -> PageResult:
     """Look in `html` for an embedded board of a supported system, then for an unsupported one."""
+    page = html.replace("\\/", "/").replace("&amp;", "&")  # as written inside scripts and links
     for kind, pattern in _BOARD_PATTERNS:
-        for match in pattern.finditer(html):
-            token = match.group(1)
-            if token.lower() not in _NOT_A_BOARD:
+        for match in pattern.finditer(page):
+            token = unquote(match.group(1)).rstrip(".")
+            if _BOARD_NAME.fullmatch(token) and token.lower() not in _NOT_A_BOARD:
                 return PageResult(board=BoardHit(kind, token, True))
     lowered = html.lower()
     for mark, name in _UNSUPPORTED:
@@ -99,11 +105,14 @@ def allowed_address(url: str) -> str | None:
     cannot be used to reach this Mac or the local network). A trailing dot or odd spelling of an
     address does not get around it, because the name is resolved and its addresses are checked.
     """
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower().rstrip(".")
+    try:
+        parts = urlsplit(url)
+    except ValueError:  # such as "https://[abc"
+        return "That is not a web address."
+    host = request_host(url)
     if parts.scheme != "https" or not host:
         return "A careers page address must start with https://"
-    if any(host == h or host.endswith("." + h) for h in NEVER_HOSTS):
+    if is_never_requested(url):
         return "Career Hub never requests LinkedIn or Handshake."
     local = "Use the company's web address, not an IP address or this machine."
     if host == "localhost" or host.endswith(".localhost"):
@@ -254,8 +263,8 @@ def track_company(
                 session, hit.kind, target.name, BOARD_URLS[hit.kind].format(token=hit.token),
                 {"board": hit.token},
             )  # fmt: skip
-            return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page "
-                    "(proposed; approve it with hub sources)."]  # fmt: skip
+            note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+            return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page ({note})."]
         if result.unsupported:
             target.unsupported_ats = result.unsupported
             return [*lines, f"Board not supported: {result.unsupported}. You can still paste "
@@ -266,13 +275,14 @@ def track_company(
     others = [(t.board_kind, t.board) for t in targets if t is not target and t.board]
     report = find_boards(session, [target], http, taken=others, **kwargs)
     for _, hit in report.found:
-        lines.append(
-            f"Found a {hit.kind} board {hit.token!r} (proposed; approve it with hub sources)."
-        )
+        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        lines.append(f"Found a {hit.kind} board {hit.token!r} ({note}).")
     for _, hit in report.uncertain:
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")
     if report.missed:
         lines.append("No board found. You can still paste single jobs with hub add-job.")
+    if report.unanswered:
+        lines.append("Some job boards didn't answer, so its board may be missed. Try again later.")
     if report.stopped:
         lines.append(report.stopped)
     return lines

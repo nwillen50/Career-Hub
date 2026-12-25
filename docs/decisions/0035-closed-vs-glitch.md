@@ -39,6 +39,12 @@ night: the listing is stored like a partial one, so a job closes only after `PAR
 without being seen, and the summary notes it. Flagged for Nicholas: the 0.5 default and the minimum
 of 4 jobs.
 
+## Amendment (CH-261, Dec 23): sources the user stopped using
+
+Nothing checks the jobs of a disabled or rejected source any more, so they are hidden from Today, the Plan
+and Browse as if they had closed; another source's posting of the job stands in if there is one. Their rows
+don't change, so approving the source again brings them back. A job in the Tracker stays.
+
 ## Evidence
 
 `tests/modules/jobs/test_closed_vs_glitch.py`, `tests/modules/jobs/test_truncated_listing.py`.

@@ -130,10 +130,19 @@ def test_a_training_cloud_provider_cannot_see_the_resume(session: Session) -> No
     assert cloud.requests == []
 
 
-def test_notes_with_too_many_items_are_rejected_and_retried(session: Session) -> None:
+def test_notes_with_too_many_items_keep_the_first_ones(session: Session) -> None:
+    """Asking again for one point too many cost a second call, every night (CH-283)."""
     job = scored_job(session)
     too_many = json.dumps({"lead_with": [str(i) for i in range(9)]})
     provider = FakeProvider("m", replies=[too_many, NOTES])
+    notes = tailor_job(session, Router([provider]), job, DOC, RESUME, ["m"])
+    assert notes is not None and notes.lead_with == list("01234")
+    assert len(provider.requests) == 1
+
+
+def test_notes_in_the_wrong_shape_are_asked_for_again(session: Session) -> None:
+    job = scored_job(session)
+    provider = FakeProvider("m", replies=['{"lead_with": [{"point": "x"}]}', NOTES])
     assert tailor_job(session, Router([provider]), job, DOC, RESUME, ["m"]) is not None
     assert len(provider.requests) == 2
 

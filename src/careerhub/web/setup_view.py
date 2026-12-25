@@ -13,18 +13,21 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import RunLog, Source
+from careerhub.core.models import Person, RunLog, Source
 from careerhub.core.secrets import KeyStore
 from careerhub.llm.catalog import ollama_is_running
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.profile.facts import counts
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
-from careerhub.profile.linkedin import connections_path
+from careerhub.profile.linkedin import ORIGIN, connections_path
 from careerhub.web.status_view import gather_status
 
 #: Steps 1 to this number must be done before the page stops opening first.
 REQUIRED_STEPS = 7
+
+#: Tasks a shortlist can't be made without, and what each does.
+NEEDED_TASKS = {"extract": "reading postings", "score": "scoring jobs"}
 
 
 @dataclass(frozen=True)
@@ -68,9 +71,10 @@ class SetupView:
 
 OPTIONAL = [
     OptionalStep(
-        "Apple Calendar for the weekly plan", "allow calendar access when `hub plan` asks."
+        "Apple Calendar for the weekly plan",
+        "set `use_apple_calendar` to true in settings.json, run `hub plan`, and allow access.",
     ),
-    OptionalStep("Alumni lists", "`hub people import-alumni <file>`."),
+    OptionalStep("Alumni lists", '`hub people import-alumni <file> --group "Your school"`.'),
     OptionalStep("Run every night by itself", "`hub schedule install`, then the printed lines."),
 ]
 
@@ -87,14 +91,16 @@ def gather_setup(
                   "The encrypted database opened, so its key is in place.",
                   "Nothing to do."),
     ]  # fmt: skip
-    with_model = [task for task, route, _ in status.routes if route != "(no route)"]
+    lacking = [task for task in NEEDED_TASKS if task not in status.tasks_ready]
+    ready = f"{len(status.tasks_ready)} of {len(status.routes)} tasks have a model."
+    if lacking:
+        ready += f" Still without one: {' and '.join(NEEDED_TASKS[task] for task in lacking)}."
     steps.append(
         SetupStep(
             2,
             "A model key, and a model for each task",
-            bool(status.models_on) and not status.models_problem,
-            status.models_problem
-            or f"{len(with_model)} of {len(status.routes)} tasks have a model.",
+            not lacking and not status.models_problem,
+            status.models_problem or ready,
             "`hub models add anthropic` (or `gemini`, `openai`, `local`), then `hub models check`.",
             ("/status", "System status"),
         )
@@ -106,18 +112,26 @@ def gather_setup(
         f"{label} {'found' if found else 'not found'}"
         for label, found in (("resume", resume), ("transcript", transcript), ("LinkedIn", linkedin))
     )
+    imported = session.scalars(select(Person.id).where(Person.origin == ORIGIN).limit(1)).first()
+    to_import = (
+        " Your LinkedIn connections are not imported yet: run hub people import-linkedin."
+        if linkedin and imported is None
+        else ""
+    )
     steps.append(
-        SetupStep(3, "Input files", resume is not None, f"{seen}. The resume is required.",
+        SetupStep(3, "Input files", resume is not None,
+                  f"{seen}. The resume is required.{to_import}",
                   "Put your files in `inputs/resume`, `inputs/transcript`, `inputs/linkedin` "
                   "in the data folder.")
     )  # fmt: skip
-    problem = ""
+    problem, broken = "", False
     try:
         has_files = load_profile_doc() is not None and load_preferences() is not None
         if not has_files:
             problem = "profile.md or preferences.yaml is missing."
     except (ProfileFileError, OSError, ValueError):  # ValueError: not valid UTF-8
         has_files, problem = False, "profile.md or preferences.yaml has a problem."
+        broken = True
     waiting = counts(session)["pending"]
     steps.append(
         SetupStep(
@@ -125,7 +139,9 @@ def gather_setup(
             has_files and waiting == 0,
             problem or (f"{waiting} facts are waiting for your review." if waiting else
                         "Both files are present and valid."),
-            "Create `profile/profile.md` and `profile/preferences.yaml` (see the README), then "
+            "Run `hub profile show`: it names the file and the line to fix." if broken else
+            "Copy the starter files from `docs/examples` to `profile/` and edit them (steps in "
+            "`docs/setup.md`), then "
             "accept or reject the facts on the Profile tab.",
             ("/profile", "Profile"),
         )
@@ -138,10 +154,13 @@ def gather_setup(
             "`hub profile ready`", ("/profile", "Profile"),
         )
     )  # fmt: skip
+    unreadable = ""
     try:
         followed = sum(1 for t in load_targets() if t.enabled)
-    except (TargetsError, OSError, ValueError):
-        followed = 0
+    except TargetsError as error:
+        followed, unreadable = 0, str(error)
+    except (OSError, ValueError):
+        followed, unreadable = 0, "targets.yaml has a problem."
     approved = session.scalar(
         select(func.count()).select_from(Source).where(Source.status == "approved",
                                                        Source.kind != "manual")
@@ -149,10 +168,12 @@ def gather_setup(
     steps.append(
         SetupStep(
             6, "Companies you follow, and an approved job source", followed > 0 and approved > 0,
-            f"{followed} companies followed; {approved} approved sources.",
+            f"{unreadable or f'{followed} companies followed;'} {approved} approved sources.",
+            "Fix that entry in `targets.yaml` in the data folder; `hub targets list` checks it."
+            if unreadable else
             "`hub targets import docs/seeds/engine-resident-companies.yaml`, "
             "`hub targets enable-matching`, `hub targets find-boards`, then "
-            "`hub sources approve <id>`.",
+            "approve what it found on System status.",
             ("/status", "System status"),
         )
     )  # fmt: skip

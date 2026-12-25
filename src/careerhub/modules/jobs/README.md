@@ -9,18 +9,31 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `extract` | `JobFields` and `extract_and_save`: posting text into structured fields | CH-62 | Built |
 | `careers_page` | `track_company`: follow a company and find its board from its own careers page | CH-188 | Built (the web button is CH-198) |
 | `rank_evals` | `run_ranking_eval`: labeled postings through the whole pipeline | CH-68 | Built |
+| `todo` | `undecided_jobs` (the ones on Today) and `jobs_to_prepare` (tailoring): ranked jobs that still need you | CH-291 | Built |
 | `tailoring` | `tailor_job`: what to lead with, gaps, resume edits (notes only) | CH-75 | Built |
 | `rank_pairs` | `run_pair_eval`: two postings that differ in one way (an unlisted skill, pay) and how their scores compare | CH-175 | Built |
 | `scoring` | `score_job`, `ranked_jobs`: rubric scores with explanations | CH-67 | Built |
 | `filters` | Hard filters (companies, title words, locations, salary) with reasons | CH-66 | Built |
+| `believable` | Leaves out pay and graduation dates a model misread, for filters, scores, and pages | CH-228 | Built |
 | `evals` | `run_extraction_eval`: per-field accuracy against hand-checked postings | CH-63 | Built |
 | `greenhouse` | Fetch a company's public board; `hub ingest greenhouse` | CH-60 | Built |
 | `lever` | Same for Lever (`api.lever.co`); `hub ingest lever` | CH-93 | Built |
 | `ashby` | Same for Ashby (`api.ashbyhq.com`), with stated pay added to the text; `hub ingest ashby` | CH-94 | Built |
 | `muse` | The Muse search (partial listing; shortlist says "via The Muse"); `themuse` sources | CH-95 | Built |
 | `manual` | `hub add-job <url>`: a link from an ATS, or any site with pasted text | CH-96 | Built |
+| `never` | The sites that are never requested (LinkedIn, Handshake), and how an address is read | CH-267 | Built |
 | `find_boards` | `hub targets find-boards`: guess each followed company's board, verify by name, propose a source (on demand only) | CH-112 | Built |
 | `ingest`, `adapters` | The shared fetch-and-store routine and the adapter registry | CH-93 | Built |
+| `targets` | The list of companies you follow (`hub targets`) | CH-97 | Built |
+| `places` | Location text into city, region, and country; no model call | CH-120 | Built |
+| `visa` | Work-visa flags for jobs abroad (advice only) | CH-122 | Built |
+| `age` | How old a posting is and how close its deadline is, for the small ranking nudges (ADR-0036, ADR-0049) | CH-81, CH-243 | Built |
+| `reactions` | Interested, not interested, applied; undo | CH-140 | Built |
+| `same_job` | The other postings of a job (another source, a repost), so a handled job stays handled | CH-260 | Built |
+| `explore` | The daily exploration pick, outside the usual matches (ADR-0051) | CH-242 | Built |
+| `interests` | Interests suggested by reactions, used once confirmed (ADR-0052) | CH-249 | Built |
+| `applications` | Applications you track, saved views, CSV export | CH-142 | Built |
+| `labeling` | Label postings great, okay, or no for the ranking eval | CH-201 | Built |
 
 An adapter turns its feed into `NormalizedJob`s and calls `store_jobs(session, source, jobs)` with
 the source's **complete** listing. A rerun adds no duplicates; postings that disappear are marked
@@ -59,6 +72,9 @@ Muse". The nightly run searches it with the other sources. See ADR-0010 and ADR-
 
 ## Add a job by link
 
+One link is one job (CH-256): adding a saved link again finds the job, and under another title it is refused with
+the name it has. Text that isn't a web address is refused.
+
 `hub add-job <url>` works for any link. A Greenhouse, Lever, or Ashby posting address is fetched
 through its public API. For LinkedIn, Handshake, or any other site the page is **never requested**:
 give `--company` and `--title` (or let them be read from the link's own text), and if the job is
@@ -89,6 +105,9 @@ fails, it is treated as a glitch and the jobs stay open. Ashby has no such addre
 `empty_listing_backstop_nights` (default 3) empty nights in a row its jobs close anyway.
 See [ADR-0035](../../../../docs/decisions/0035-closed-vs-glitch.md).
 
+When you stop using a source, its jobs leave Today, the Plan and Browse, except the ones in your Tracker.
+Approving it again brings them back (CH-261).
+
 ## Greenhouse
 
 `hub sources add greenhouse Acme https://boards.greenhouse.io/acme`, then
@@ -106,6 +125,9 @@ extracted with this version is skipped. See
 
 ## Extraction evals
 
+An odd optional value in the model's answer ("$85,000", a deadline of "2027-05", 12 skills) is fixed, or
+dropped to unknown, so it doesn't lose the job; a wrong choice still makes the model try again (CH-230).
+
 `run_extraction_eval(router, load_cases(path), routes)` measures accuracy for level, locations,
 visa sponsorship, and deadline and lists every miss. File format and scoring rules:
 [`evals/README.md`](../../../../evals/README.md). The real hand-checked set is CH-65 (Nicholas).
@@ -114,8 +136,20 @@ visa sponsorship, and deadline and lists every miss. File format and scoring rul
 
 `assess_filters(session, job, preferences.hard_constraints)` saves an `Assessment` with
 `filter_passed` and `filter_results` (`reasons` for a rejection, `uncertain` for facts it couldn't
-check). A job is rejected only when a known fact breaks a rule; missing information passes. See
+check). A job is rejected only when a known fact breaks a rule; missing information passes, and so does
+pay that can't be yearly dollars or dates that contradict each other (CH-225). `believable` decides
+that in one place, so such values aren't scored, shown, or used in the conversation either; the saved
+answer keeps them (CH-228). Graduation windows are compared by month. If an edited posting can't be
+read again, today's rules still run on the facts it already has. See
 [ADR-0016](../../../../docs/decisions/0016-hard-filters-and-assessment.md).
+
+`prefilter(session, job, constraints)` (CH-216) runs before extraction, with no model: only an
+excluded company, an excluded title word, or a listed place outside every wanted place (and not
+remote/hybrid/anywhere, or missing) rule a job out. It saves the failing `Assessment` with
+`prefiltered: true`, and the nightly run never sends that posting to a model. Anything unsure
+goes on to extraction. Places are compared by `places.place_key`, so "St. Louis" matches "Saint
+Louis" and "Winston-Salem" matches "Winston Salem" (CH-223). If a preference change means a job is
+no longer ruled out, the saved rejection is cleared at once, even if no model can read the job yet.
 
 ## Scoring
 
@@ -147,8 +181,19 @@ Excluded title words match the exact word (rejects the job) and also plurals, en
 abbreviations: "intern" also sees "interns" and "internship", "senior" sees "Sr.", "manager" sees
 "Mgr". Those looser hits never filter a job out: they are listed as *uncertain* with the words
 involved ("'sr' in the title looks like your excluded word 'senior'"). "Internal" is not "intern".
-Places match by city substring as before, and also by built-in metro names (NYC, Manhattan, SF, Bay
-Area, DC...) and your own `location_aliases` in `preferences.yaml`, as whole words only.
+An entry of several words ("vice president") matches only as that phrase, never one of its words
+alone (CH-224); if punctuation splits it in the title, the job is only flagged. A comma, semicolon,
+"|", or a "/" with spaces around it separates entries. An entry like "senior/staff" is one phrase; a
+title with only one side is flagged. "&" and "and" are the same word. "C++" and "C#" are not the letter C, and
+accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
+When a place gives its city and its state or country, the city is compared and the rest must agree, so
+"Rochester, New York" isn't New York City (CH-295). Any other text is searched for the city's name.
+Built-in metro names (NYC, Manhattan, SF, Bay Area, DC...) and your own `location_aliases` in
+`preferences.yaml` count too, as whole words only; yours count in any state.
+
+A place or title that is only written vaguely never hides a job (CH-290): a job the board lists as remote,
+in "United States" or at "Multiple locations" passes with a flag, an office only the board names counts,
+"Boston" covers Cambridge, Somerville and Brookline, MA, and "Technical Staff" isn't the level "staff".
 
 ## Posting age (CH-81)
 
@@ -194,5 +239,18 @@ A one-word guess left after dropping words from a longer name ("Quantum Machines
 a board counts as the company's only if every distinctive word of the name appears in it, and a board already
 held by one target is listed as uncertain for any other target instead of being proposed twice.
 
+When a job board doesn't answer, the search says so instead of "No board found", and it stops at once when none
+answers, as with no internet (CH-256).
+
 `hub targets find-boards` prints a first line with the longest it could take, then "Checking <name> (3 of 44)..."
 and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
+
+## Deadlines and closings (CH-296)
+
+- A deadline written without a year ("by February 1") is saved as the first such day after the posting date.
+  A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
+  list.
+- When the company's own board has closed a job and the search site's list no longer has it, its copy there
+  closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
+  (ADR-0025).
+- The Tracker says when a posting you haven't applied to has closed.

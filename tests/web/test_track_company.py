@@ -76,7 +76,10 @@ def test_pressing_it_follows_the_company_and_proposes_the_board_it_finds(session
     assert all("greenhouse.io" in u or "lever.co" in u or "ashbyhq.com" in u for u in requests)
 
 
-def test_no_board_found_says_so_and_still_follows(session: Session) -> None:
+def test_no_board_found_says_so_and_still_follows(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("careerhub.modules.jobs.find_boards.REQUEST_DELAY_SECONDS", 0)
     job = add_job(session, 1, 80, company="Acme")
     reply = post(web(session, [], set()), f"/jobs/{job.id}/track")
     assert "No board found" in reply.text and load_targets()[0].enabled

@@ -7,11 +7,11 @@ week around the time you actually have.
 It runs on your Mac. Your data stays on your machine, encrypted. It drafts and advises, but it never
 sends, submits, or applies on your behalf.
 
-> **Status (Oct 23, 2026):** steps 1 to 9 are built and merged, and most of step 10. That covers
-> Milestone A (a ranked nightly shortlist) and the local web app. Nothing has run on real data or a
-> real Mac yet; the Mac checks are in [`docs/mac-session.md`](docs/mac-session.md). Next: lighter
-> skill matching and pay in scoring, a Browse page, tracking a company from its careers page, school
-> name matching, and the rest of step 10. The live status is on the project board.
+> **Status (Dec 24, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
+> shortlist) and the local web app. The first run on real data (Oct 24) reached a free model's request
+> limit; the fixes are in review. Still to do: the checks on a real Mac in
+> [`docs/mac-session.md`](docs/mac-session.md) and five real nights in a row (Milestone B). The live
+> status is on the project board.
 
 ## How this project is built
 
@@ -29,8 +29,13 @@ piece of work is a ticket (`CH-1`, `CH-2`, ...) on the project board.
 | 6 | Prioritize: filters, scoring, explanations, nightly shortlist | **A: ranked shortlist** | Built |
 | 7 | Network: who you know at each company | B | Built |
 | 8 | Advise and plan: tailoring notes, calendar, weekly plan | B | Built |
-| 9 | Interface: local web app, menu-bar icon, morning notification | B | Web app built; menu-bar count and notification logic built, the menu-bar helper itself still to build on a Mac |
-| 10 | Schedule: hardened nightly runs | **B: full MVP** | Mostly built (plugged-in only, retries, midday refresh, restore, failure alert); five real nights to go |
+| 9 | Interface: local web app, menu-bar icon, morning notification | B | Built; the menu-bar icon and the notification still to check on a Mac |
+| 10 | Schedule: hardened nightly runs | **B: full MVP** | Built (plugged-in only, retries, midday refresh, catch-up, restore, failure alert); five real nights to go |
+
+## Set it up
+
+[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, with starter files to copy.
+To look around first, `uv run hub demo` opens the app on invented data.
 
 ## What it does today
 
@@ -53,18 +58,22 @@ status, and the Conversation panel). From the terminal, `hub` can:
 | `hub cache clear [--expired]` | Delete saved model answers |
 | `hub nightly [--if-plugged-in \| --catch-up]` | Run the whole pipeline once: ingest, extract, filter, score, tailor, write the shortlist page (with warm paths), back up. With `--if-plugged-in`, a Mac on battery skips the night (and records the skip). `--catch-up`, run every 30 minutes by its own launchd job, runs a skipped night once the Mac is plugged in, before `catchup_until` (default 08:00) |
 | `hub refresh` | A light midday run: new jobs and filters only, no paid models |
-| `hub score --all` | Score every job again on the next nightly run |
+| `hub eval` | Check how well postings are read and ranked, on example postings and the ones you labeled; compares with the last run and shows the cost. Says how many model calls it makes and asks first |
+| `hub score --all` | Score every job again on the next nightly run, with new answers (this can cost money) |
 | `hub menubar` | The menu-bar icon with the count and an "Open Today" item (Mac only; `uv sync --extra menubar`; start at login with `menubar_on`) |
 | `hub web [--port N]` | The local web app on 127.0.0.1; prints a private link to open |
 | `hub demo [--reset] [--port N]` | The web app on made-up data in its own folder (`CareerHubDemo`, next to the real one); labeled "Demo data" on every page; no model calls, network, or Keychain; `--reset` rebuilds it |
-| `hub attention [--json \| --notify]` | What the menu-bar icon counts; `--notify` shows the morning notification once a day |
+| `hub attention [--json \| --notify [--wait]]` | What the menu-bar icon counts; `--notify` shows the morning notification once a day (`--wait` lets tonight's run finish first) |
 | `hub backup list`, `restore <file> --to <new folder>` | List backups; restore one into a new folder and check it (your live data is never touched) |
 | `hub shortlist build` | Write the shortlist page to your data folder |
 | `hub paths <company>` | Who you know at a company, strongest first, with reasons |
 | `hub people find`, `tag`, `import-alumni` (also `hub alumni import`) | Find people, record how you know them, import an alumni list in any common layout |
+| `hub people import-linkedin [file]` | Import your LinkedIn connections from the export you downloaded (`inputs/linkedin/Connections.csv`); safe to run again |
 | `hub alumni mappings`, `forget <file>` | The column mappings remembered per alumni file name |
 | `hub plan` | Suggested blocks for the next 7 days from your free time and time budget |
-| `hub schedule install` | Write the nightly launchd job (and the midday one if `midday_refresh_on`) and print the commands that start them |
+| `hub schedule install` | Write the launchd jobs (nightly, catch-up, the morning notification, and the midday one if `midday_refresh_on`) and print the commands that start them |
+
+Every setting and its default is in [`docs/settings.md`](docs/settings.md).
 
 Checks that need your real Mac (Keychain, launchd, calendar) are listed in
 [`docs/mac-session.md`](docs/mac-session.md).
@@ -105,7 +114,7 @@ src/careerhub/        the application, one package per layer
   power.py            reads whether the Mac is plugged in (step 10)
   catchup.py          decides whether to run a night that was skipped on battery (CH-181)
 tests/                tests, mirroring src/
-evals/                evaluation sets and samples for hub eval
+evals/                evaluation sets and samples for `hub eval`
 spikes/               short experiments that answer one question before we commit to a design
 docs/prd/             the product requirements (prd.md) and the team (team.md)
 docs/decisions/       architecture decision records (why things are the way they are)
@@ -113,19 +122,22 @@ docs/design/          wireframes for the interface
 CLAUDE.md             instructions every Claude session follows: team, workflow, rules
 ```
 
-Packages for later steps (such as the menu-bar helper) are added when their ticket starts, not before.
+New packages are added when their ticket starts, not before.
 
 ## Development
 
 Requires macOS (or Linux for development), Python 3.12+, and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uv sync --group dev          # install dependencies
-uv run pre-commit install    # turn on the secret scanner and formatters for every commit
-uv run pytest                # run tests
-uv run ruff check .          # lint
-uv run mypy                  # type-check
+uv sync --group dev
+uv run pre-commit install
+uv run pytest
+uv run ruff check .
+uv run mypy
 ```
+
+In order: install dependencies, turn on the secret scanner and formatters for every commit, run the
+tests, lint, and type-check.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how work flows from ticket to merge. `main` only changes
 through pull requests whose checks pass.

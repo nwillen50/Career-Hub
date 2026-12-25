@@ -182,3 +182,61 @@ def test_splitting_a_company_that_had_absorbed_another_hands_the_log_back(
         "Zeta Foundry",
         "Zeta Foundry Collective",
     }
+
+
+def test_a_split_also_takes_the_jobs_that_arrived_since_the_merge(session: Session) -> None:
+    """They stayed behind, under the wrong company, for good (CH-281)."""
+    keep = world(session)
+    board = Source(kind="lever", name="Acme Robotics", url="https://x/own", status="approved")
+    session.add(board)
+    session.flush()
+    named = NormalizedJob("Acme Robotics", "3", "Designer", "u3", "Boston", "t", {"company": "x"})
+    by_board = NormalizedJob("Acme Robotics", "4", "Analyst", "u4", "Boston", "t")
+    ours = NormalizedJob("Acme", "5", "Writer", "u5", "Boston", "t", {"company_name": "Acme"})
+    store_jobs(session, board, [by_board])
+    muse = source(session, "muse")
+    store_jobs(session, muse, [named, ours], partial=True)
+    session.scalars(select(Job).where(Job.external_id == "3")).one().raw_payload = {
+        "company": {"name": "Acme Robotics, Inc."}
+    }
+    session.commit()
+    split_company(session, keep, "Acme Robotics")
+    at = {job.title: job.company.name for job in session.scalars(select(Job))}
+    assert at["Designer"] == at["Analyst"] == "Acme Robotics" and at["Writer"] == "Acme"
+
+
+def test_a_chain_of_merges_can_be_split_in_any_order(session: Session) -> None:
+    """Splitting the inner one first left it listed inside the other, and then crashed (CH-281)."""
+    inner, middle, outer = (
+        get_or_create_company(session, name) for name in ("Zeta", "Zeta Foundry", "Zeta Collective")
+    )
+    assert inner and middle and outer
+    merge_companies(session, middle, inner)
+    merge_companies(session, outer, middle)
+    split_company(session, outer, "Zeta")
+    assert [entry["name"] for _, entry in list_merges(session)] == ["Zeta Foundry"]
+    split_company(session, outer, "Zeta Foundry")
+    assert list_merges(session) == []
+    (foundry,) = find_companies(session, "Zeta Foundry")
+    assert foundry.name == "Zeta Foundry" and not foundry.merged_keys
+    with pytest.raises(LookupError):
+        split_company(session, foundry, "Zeta")
+    names = sorted(session.scalars(select(Company.name)))
+    assert names == ["Zeta", "Zeta Collective", "Zeta Foundry"]
+
+
+def test_a_split_takes_the_users_copy_of_a_job_too(session: Session) -> None:
+    keep = world(session)
+    mine = Source(kind="manual", name="Added by you", url="manual://x", status="approved")
+    session.add(mine)
+    session.flush()
+    link = NormalizedJob("Acme Robotics", "9", "Pilot", "https://x/9", "Boston", "t")
+    store_jobs(session, mine, [link], close_missing=False)
+    board = Source(kind="lever", name="Acme Robotics", url="https://x/own", status="approved")
+    session.add(board)
+    session.flush()
+    store_jobs(session, board, [link])
+    split_company(session, keep, "Acme Robotics")
+    pilots = session.scalars(select(Job).where(Job.title == "Pilot").order_by(Job.id)).all()
+    assert [job.company.name for job in pilots] == ["Acme Robotics"] * 2
+    assert pilots[1].duplicate_of_id == pilots[0].id

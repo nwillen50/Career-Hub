@@ -12,18 +12,21 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Job, utcnow
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
+from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
-from careerhub.modules.jobs.age import age_days
+from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
+from careerhub.modules.jobs.believable import believable_facts
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.profile.changes import build_snapshot
 from careerhub.profile.extract import ProfileFacts
@@ -45,14 +48,18 @@ class ScoringError(ValueError):
     safe_message = True
 
 
-class CriterionScore(BaseModel):
+class CriterionScore(LenientAnswer):
     """The model's rating of one criterion."""
-
-    model_config = ConfigDict(extra="ignore")
 
     name: str
     score: int = Field(ge=0, le=10)
     reason: str = ""
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def _round_half_points(cls, value: object) -> object:
+        """Round 7.5 to 8: a half point is no reason to lose the job's score (CH-230)."""
+        return int(value + 0.5) if isinstance(value, float) and 0 <= value <= 10 else value
 
 
 class ScoreAnswer(BaseModel):
@@ -62,6 +69,12 @@ class ScoreAnswer(BaseModel):
 
     criteria: list[CriterionScore]
     explanation: str = Field(min_length=1, max_length=1500)
+
+    @field_validator("explanation", mode="before")
+    @classmethod
+    def _shorten(cls, value: object) -> object:
+        """Cut a long explanation instead of losing the score (CH-230)."""
+        return value[:1499] + "\u2026" if isinstance(value, str) and len(value) > 1500 else value
 
 
 def profile_text(doc: ProfileDoc, facts: ProfileFacts | None = None) -> str:
@@ -132,8 +145,8 @@ HIDDEN_FIELDS = frozenset({"preferred_skills"})
 
 
 def posting_facts(job: Job) -> dict[str, object]:
-    """Return the extracted facts for scoring: everything except nice-to-have skills."""
-    fields = (job.structured_fields or {}).get("fields") or {}
+    """Return the extracted facts for scoring: all but nice-to-have skills and misread values."""
+    fields = believable_facts((job.structured_fields or {}).get("fields") or {})
     return {k: v for k, v in fields.items() if k not in HIDDEN_FIELDS}
 
 
@@ -204,7 +217,10 @@ def input_hash(
 
 
 def profile_snapshot(
-    doc: ProfileDoc, facts: ProfileFacts | None, preferences: Preferences | None
+    doc: ProfileDoc,
+    facts: ProfileFacts | None,
+    preferences: Preferences | None,
+    rubric: Rubric | None = None,
 ) -> dict[str, list[str]]:
     """Describe the profile for change detection (see `profile/changes.py`).
 
@@ -223,6 +239,12 @@ def profile_snapshot(
         preferences=[safe(line) for line in preferences_text(doc, preferences).splitlines()],
         about=safe(doc.about),
         facts=safe(facts_text(facts, doc)),
+        rubric=[
+            f"version {rubric.version}",
+            *(safe(f"{c.name} {c.weight} {c.description}") for c in rubric.criteria),
+        ]
+        if rubric
+        else None,
     )
 
 
@@ -317,6 +339,9 @@ def current_rank_adjustments() -> dict[str, Any]:
         "internship_penalty": current_internship_penalty(),
         "stale_after_days": settings.stale_after_days,
         "stale_penalty": settings.stale_penalty_points,
+        "urgent_within_days": settings.urgent_within_days,
+        "urgency_bonus": settings.urgency_bonus_points,
+        "zone": ZoneInfo(settings.timezone),
     }
 
 
@@ -326,13 +351,18 @@ def ranked_jobs(
     internship_penalty: float = 0.0,
     stale_after_days: int = 21,
     stale_penalty: float = 0.0,
+    urgent_within_days: int = 7,
+    urgency_bonus: float = 0.0,
+    zone: tzinfo = UTC,
     now: datetime | None = None,
 ) -> list[tuple[Job, Assessment]]:
     """Return open, original (not duplicate) jobs that passed the filters, best score first.
 
     `internship_penalty` (0 to 10) ranks internships a little lower, and a posting older than
-    `stale_after_days` loses `stale_penalty` points of 100. These only change the order: the stored
-    fit score is never touched, and no job is hidden for its age.
+    `stale_after_days` loses `stale_penalty` points of 100. A posting whose deadline is within
+    `urgent_within_days` days (in the user's `zone`) gains `urgency_bonus` points (CH-243).
+    One whose deadline has passed comes last: boards often keep listing it (CH-291). These
+    only change the order: the stored fit score is never touched, and no job is hidden for its age.
     """
     query = (
         select(Job, Assessment)
@@ -344,16 +374,16 @@ def ranked_jobs(
         )
     )
     query = only_visible_copies(query).order_by(Assessment.fit_score.desc(), Job.id)
-    if internship_penalty <= 0 and stale_penalty <= 0:
-        return [(job, assessment) for job, assessment in session.execute(query.limit(limit))]
     today = now or utcnow()
     rows = [(job, assessment) for job, assessment in session.execute(query)]
 
-    def adjusted(row: tuple[Job, Assessment]) -> tuple[float, int]:
+    def adjusted(row: tuple[Job, Assessment]) -> tuple[bool, float, int]:
         job, assessment = row
         score = assessment.fit_score or 0.0
         score -= internship_penalty * PENALTY_SCALE * is_internship(job)
-        score -= stale_penalty * (age_days(job, today) > stale_after_days)
-        return (-score, job.id)
+        score -= stale_penalty * (age_days(job, today, zone) > stale_after_days)
+        left = days_left(job, today, zone)
+        score += urgency_bonus * (left is not None and left <= urgent_within_days)
+        return (deadline_passed(job, today, zone), -score, job.id)
 
     return sorted(rows, key=adjusted)[:limit]

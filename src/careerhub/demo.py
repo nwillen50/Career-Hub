@@ -15,9 +15,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
+from careerhub.core.localtime import user_day
 from careerhub.core.migrate import migrate
 from careerhub.core.models import (
     Assessment,
@@ -32,6 +34,7 @@ from careerhub.core.paths import DATA_DIR_ENV, default_data_dir
 from careerhub.core.settings import Settings, save_settings
 from careerhub.core.storage import open_database, session_factory
 from careerhub.modules.jobs.applications import set_follow_up, set_next_step, track
+from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.reactions import react
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.modules.network.interactions import log_interaction
@@ -146,6 +149,18 @@ def demo_folder() -> Path:
     """Return the demo's folder, next to the real one (`CareerHubDemo`), never inside it."""
     real = default_data_dir()
     return real.with_name(real.name + "Demo")
+
+
+def offline_client() -> httpx.Client:
+    """Return an HTTP client that never leaves this computer: every request fails (CH-247).
+
+    The demo promises no network, but its Follow and Add a job buttons would look for boards.
+    """
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("the demo has no network", request=request)
+
+    return httpx.Client(transport=httpx.MockTransport(refuse))
 
 
 def check_folder(folder: Path) -> None:
@@ -378,12 +393,13 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
         calendar = folder / "demo-calendar.ics"
         write_private(calendar, _calendar(now))
         save_settings(Settings(calendar_files=(str(calendar),)))
-        set_scoring(True, now.date())
+        set_scoring(True, user_day(now))
         engine = open_database(FileKeyStore(folder))
         migrate(engine)
         with session_factory(engine)() as session:
             jobs = _seed_jobs(session, now)
             _seed_network_and_tracker(session, jobs, now)
+            pick_for(session, user_day(now), ["robotics", "machine learning"], 1, 55)
         engine.dispose()
         write_private(folder / MARKER, "Made by `hub demo`. Safe to delete.\n")  # last: built
     except BaseException:

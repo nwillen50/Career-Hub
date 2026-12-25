@@ -19,6 +19,7 @@ from careerhub.core.models import Company, Interaction, Person, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.web.app import create_app
+from careerhub.web.people_view import MAX_CONTACTS
 
 
 @pytest.fixture
@@ -283,3 +284,43 @@ def test_the_hidden_attribute_is_not_defeated_by_the_copy_button_style(session: 
     css = web(session).get("/static/app.css").text
     assert ".copy-btn[hidden] { display: none; }" in css
     assert "Could not copy" in web(session).get("/static/copy.js").text
+
+
+def test_with_many_contacts_the_chosen_one_is_selected_and_the_count_is_true(
+    session: Session,
+) -> None:
+    """Past 300 people, a contact was saved under the first person in the menu instead."""
+    session.add_all(Person(full_name=f"Ada {n:03}") for n in range(MAX_CONTACTS + 5))
+    zoe = Person(full_name="Zoe Last")
+    session.add(zoe)
+    session.commit()
+    c = web(session)
+    page = c.get(f"/interactions?person={zoe.id}").text
+    assert re.findall(r'<option value="(\d*)" selected', page) == [str(zoe.id)]
+    # Without a person, nobody is chosen for you.
+    page = c.get("/interactions").text
+    assert '<option value="">Choose a person</option>' in page and " selected" not in page
+    total = session.query(Person).count()
+    assert f"The first {MAX_CONTACTS} of {total} people. Filter" in c.get("/contacts").text
+    assert "1 person." in c.get("/contacts?q=zoe").text
+
+
+def test_a_refused_edit_keeps_what_was_typed_and_the_filter(session: Session, ada: Person) -> None:
+    """One wrong email used to empty the row and show everyone again."""
+    c = web(session)
+    body = "q=acme&how_known=met+at+a+fair&phone=555-0100&email="
+    html = post(c, f"/people/{ada.id}", body + "not+an+email").text
+    assert "does not look like an email" in html and check_page(html) == []
+    for kept in ("met at a fair", "555-0100", "not an email", "acme"):
+        assert f'value="{kept}"' in html
+    session.expire_all()
+    assert ada.how_known == "former manager; alumni: Tufts Jumbos" and ada.phone is None
+    saved = post(c, f"/people/{ada.id}", body + "ada%40example.com")
+    assert saved.headers["location"] == "/contacts?q=acme"
+
+
+def test_a_refused_log_entry_keeps_what_was_typed(session: Session, ada: Person) -> None:
+    body = f"person={ada.id}&channel=linkedin&summary=Long+talk+%3Cb%3E&follow_up=soon"
+    html = post(web(session), "/interactions", body).text
+    assert "not understood" in html and 'value="Long talk &lt;b&gt;"' in html
+    assert '<option value="linkedin" selected>' in html

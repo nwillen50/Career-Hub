@@ -15,10 +15,12 @@ from datetime import date
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from careerhub.core.models import Job
 from careerhub.llm import Router
+from careerhub.llm.providers import ProviderError
+from careerhub.llm.router import blames_request
 from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs.extract import (
     Degree,
@@ -56,7 +58,7 @@ class Expected(BaseModel):
     @classmethod
     def _yaml_booleans(cls, value: object) -> object:
         """Read unquoted `yes`/`no` (which YAML turns into True/False) as the words."""
-        return {True: "yes", False: "no"}.get(value, value)  # type: ignore[call-overload]
+        return ("yes" if value else "no") if isinstance(value, bool) else value
 
 
 class EvalCase(BaseModel):
@@ -107,11 +109,14 @@ class EvalReport:
         counted = self.counted[name] if name in OPTIONAL_FIELDS else self.total
         return self.correct[name] / counted if counted else 0.0
 
+    def measured(self) -> list[str]:
+        """Return the fields that were measured, in report order."""
+        return [*FIELDS, *(name for name in OPTIONAL_FIELDS if self.counted[name])]
+
     def summary(self) -> str:
         """Render the report as plain text."""
         lines = [f"Extraction eval: {self.total} cases"]
-        measured = [*FIELDS, *(n for n in OPTIONAL_FIELDS if self.counted[n])]
-        lines += [f"  {name}: {self.accuracy(name):.0%}" for name in measured]
+        lines += [f"  {name}: {self.accuracy(name):.0%}" for name in self.measured()]
         lines += [
             f"  miss: {m.case_id} {m.field}: expected {m.expected!r}, got {m.got!r}"
             for m in self.misses
@@ -125,7 +130,7 @@ def load_cases(path: Path) -> list[EvalCase]:
         raise EvalError(f"{path} does not exist.")
     try:
         return _EvalFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).cases
-    except (yaml.YAMLError, ValidationError) as error:
+    except (OSError, ValueError, yaml.YAMLError) as error:
         raise EvalError(f"{path.name} is not a valid eval file ({type(error).__name__}).") from None
 
 
@@ -148,7 +153,9 @@ def run_extraction_eval(
         job = Job(title=case.title, location=case.location, raw_text=case.text)
         try:
             got: JobFields | None = extract_fields(router, job, routes, company=case.company)
-        except ValidationFailed:
+        except (ValidationFailed, ProviderError) as error:
+            if isinstance(error, ProviderError) and not blames_request(error):
+                raise  # the model is down; a posting it refuses only counts as wrong
             got = None
         for name in (*FIELDS, *OPTIONAL_FIELDS):
             if name in OPTIONAL_FIELDS:

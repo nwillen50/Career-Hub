@@ -5,19 +5,22 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+import shlex
 import sys
+import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.catchup import NIGHTLY_STEP, SKIP_STEP, record_skip
 from careerhub.catchup import decide as decide_catch_up
-from careerhub.catchup import record_skip
 from careerhub.core.backup import RestoreError, list_backups, restore_backup
 from careerhub.core.companies import (
     decide_merge,
@@ -27,10 +30,12 @@ from careerhub.core.companies import (
     split_company,
     suggest_merges,
 )
+from careerhub.core.localtime import user_day
 from careerhub.core.logging import configure_logging, log_file_path
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Company, utcnow
+from careerhub.core.models import Company, RunLog, utcnow
 from careerhub.core.paths import DATA_DIR_ENV, database_path
+from careerhub.core.runlock import RunInProgress, run_is_alive, running_step
 from careerhub.core.secrets import (
     DATABASE_KEY_NAME,
     KeychainKeyStore,
@@ -39,6 +44,7 @@ from careerhub.core.secrets import (
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import StorageError, WrongKeyError, open_database, session_factory
+from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.commands import (
     models_add,
@@ -48,7 +54,7 @@ from careerhub.llm.commands import (
     models_remove,
     models_routes,
 )
-from careerhub.modules.attention import attention_state
+from careerhub.modules.attention import AttentionState, attention_state
 from careerhub.modules.jobs import (
     FetchError,
     SourceNotApproved,
@@ -61,21 +67,27 @@ from careerhub.modules.jobs import (
 )
 from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import track_company
-from careerhub.modules.jobs.find_boards import find_boards
+from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
     classify,
+    find_by_link,
     guess_from_link,
     set_manual_job_closed,
+    with_scheme,
 )
 from careerhub.modules.jobs.scoring import profile_snapshot
+from careerhub.modules.jobs.sources import approval_note
 from careerhub.modules.jobs.targets import (
     TargetsError,
+    copy_targets,
     load_targets,
     match_reason,
     merge_import,
     read_targets,
+    save_changes,
     save_targets,
     set_enabled,
     set_unsupported,
@@ -97,25 +109,32 @@ from careerhub.modules.network.mappings import (
 )
 from careerhub.modules.network.schools import my_schools
 from careerhub.modules.network.schools_table import ambiguous_choices
-from careerhub.modules.notify import MacNotifier, notify_once_a_day
+from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_run
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
+from careerhub.modules.plan.kept import minutes_done_this_week
 from careerhub.pipeline import run_nightly, run_refresh
-from careerhub.power import read_power_source
+from careerhub.power import keep_awake, read_power_source
 from careerhub.profile.changes import check, force_rescore
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide, facts_text, pending
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
+from careerhub.profile.linkedin import connections_path, import_connections
 from careerhub.profile.models import PlanSettings, Preferences, ProfileDoc
 from careerhub.profile.profile import Profile, format_profile, load_profile
 from careerhub.profile.readiness import current_readiness, missing_items, set_scoring
+from careerhub.profile.rubric import load_rubric
 from careerhub.schedule import (
     CATCHUP_LABEL,
     LABEL,
     MENUBAR_LABEL,
+    NOTIFY_LABEL,
     REFRESH_LABEL,
+    agents_dir,
     install_plist,
     launchctl_commands,
+    parse_clock,
+    remove_other_plists,
 )
 from careerhub.web.shortlist import write_shortlist
 
@@ -129,6 +148,8 @@ USAGE = """Usage:
   hub people import-alumni <file> [--group G] [--sheet S] [--map field=Header] [--preview]
                                              (CSV, TSV or Excel; also `hub alumni import`; the
                                              --map/--sheet/--group are remembered per file name)
+  hub people import-linkedin [file]          (your LinkedIn connections: Connections.csv from the
+                                             export, in inputs/linkedin; safe to run again)
   hub alumni mappings | forget <file>        (the remembered column mappings)
   hub schedule install                       (write the nightly launchd job; prints how to start it)
   hub refresh                                (light midday run: new jobs and filters only, no paid
@@ -138,7 +159,8 @@ USAGE = """Usage:
   hub nightly [--if-plugged-in | --catch-up]   (run the whole pipeline once; --if-plugged-in
                                              skips on battery; --catch-up, run by its own launchd
                                              job, runs a skipped night once the Mac is plugged in)
-  hub attention [--json | --notify]          (menu-bar count; --notify: morning banner, once a day)
+  hub attention [--json | --notify [--wait]] (menu-bar count; --notify: morning banner, once a day;
+                                             --wait: first wait for tonight's run to finish)
   hub web [--port N]                         (the local web app on 127.0.0.1; prints a link to open)
   hub menubar                                (the menu-bar icon with the count; Mac only; needs
                                              `uv sync --extra menubar`; login agent: menubar_on)
@@ -164,6 +186,8 @@ USAGE = """Usage:
   hub profile facts                         (what was read from your resume and transcript)
   hub profile facts accept <number|all> | reject <number>
   hub score --all                           (score every job again on the next nightly run)
+  hub eval                                   (check how well postings are read and ranked; says how
+                                             many model calls it makes, and asks first)
   hub shortlist build                        (write the shortlist page)
   hub sources list
   hub sources add <kind> <name> <url>     (saved as proposed; nothing is fetched yet)
@@ -189,7 +213,7 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
                 print(note)
             return 0
         if args == ["score", "--all"]:
-            return _score_all()
+            return _score_all(store)
         if (
             len(args) == 4
             and args[0] == "ingest"
@@ -213,6 +237,10 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
             )
         if args[:2] in (["people", "import-alumni"], ["alumni", "import"]) and len(args) >= 3:
             return _with_session(store, lambda s: _people_import(s, Path(args[2]), args[3:]))
+        if args[:2] == ["people", "import-linkedin"] and len(args) <= 3:
+            return _with_session(
+                store, lambda s: _import_linkedin(s, Path(args[2]) if args[2:] else None)
+            )
         if args == ["alumni", "mappings"]:
             return _alumni_mappings()
         if args[:2] == ["alumni", "forget"] and len(args) == 3:
@@ -228,7 +256,9 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         if args[:1] == ["nightly"] and args[1:] in ([], ["--if-plugged-in"], ["--catch-up"]):
             return _nightly(store, if_plugged_in=args[1:] == ["--if-plugged-in"],
                             catch_up=args[1:] == ["--catch-up"])  # fmt: skip
-        if args[:1] == ["attention"] and args[1:] in ([], ["--json"], ["--notify"]):
+        if args[:2] == ["attention", "--notify"] and args[2:] in ([], ["--wait"]):
+            return _notify(store, wait=args[2:] == ["--wait"])
+        if args[:1] == ["attention"] and args[1:] in ([], ["--json"]):
             return _with_session(store, lambda s: _attention(s, args[1:]))
         if args[:1] == ["web"]:
             return _web(args[1:])
@@ -259,6 +289,8 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
             return _models(store, args[1:])
         if args[:2] == ["cache", "clear"] and args[2:] in ([], ["--expired"]):
             return _cache_clear(store, expired_only=bool(args[2:]))
+        if args == ["eval"]:
+            return _eval(store)
         if args == ["shortlist", "build"]:
             return _with_session(store, _shortlist_build)
         if args[:2] == ["sources", "list"] and len(args) == 2:
@@ -274,6 +306,9 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         return 1
     except (StorageError, SecretsError) as error:
         print(f"Can't open the database ({type(error).__name__}).")
+        return 1
+    except EOFError:  # Ctrl-D at a question, or no terminal to answer from
+        print("\nNo answer, so nothing was changed.")
         return 1
     print(USAGE)
     return 2
@@ -335,6 +370,8 @@ def _plan(session: Session) -> int:
     settings = load_settings()
     preferences = load_preferences()
     budget = preferences.weekly_time_budget_hours if preferences else 5.0
+    done = minutes_done_this_week(session, utcnow())  # like the Plan tab (CH-291)
+    budget = round(max(budget - done / 60, 0.0), 2)
     try:
         plan = suggest_week(
             session, settings, budget, utcnow(), preferences.plan if preferences else None
@@ -344,7 +381,8 @@ def _plan(session: Session) -> int:
         return 1
     zone = ZoneInfo(settings.timezone)
     hours, minutes = divmod(plan.planned_minutes, 60)
-    print(f"Suggested plan ({hours}h{minutes:02d}m of {budget:g}h):")
+    spent = f" left; {done} minutes done this week" if done else ""
+    print(f"Suggested plan ({hours}h{minutes:02d}m of {budget:g}h{spent}):")
     print(_plan_sources(preferences))
     for problem in plan.problems:
         print(f"  Problem: {problem}")
@@ -404,6 +442,31 @@ def _people_tag(session: Session, person_id: int, how_known: str, school: str | 
         return 1
     shown = f" (school: {', '.join(person.schools)})" if school and person.schools else ""
     print(f"{person.full_name}: {person.how_known or '(cleared)'}{shown}")
+    return 0
+
+
+def _eval(store: KeyStore) -> int:
+    """Run every eval and compare with the last run (see `evalrun.py`)."""
+    from careerhub.evalrun import run_evals
+
+    # The router logs each call on its own connection while this one is open.
+    engine = open_database(store, one_connection_per_use=True)
+    migrate(engine)
+    return run_evals(engine, store)
+
+
+def _import_linkedin(session: Session, path: Path | None = None) -> int:
+    """Import the user's LinkedIn connections export (CH-231); it is only read, never fetched."""
+    path = path or connections_path()
+    report = import_connections(session, path, _aliases())
+    if not report.found:
+        print(f"No file at {path}. Download your data from LinkedIn (Settings, Data privacy, Get a")
+        print("copy of your data, Connections), unzip it, and put Connections.csv there.")
+        return 1
+    print(
+        f"LinkedIn connections: added {report.created}, updated {report.updated}, "
+        f"unchanged {report.unchanged}, skipped {report.skipped} with no name."
+    )
     return 0
 
 
@@ -477,17 +540,32 @@ def _schedule_install() -> int:
     jobs = [("nightly", settings.nightly_run_time, LABEL)]
     if settings.midday_refresh_on:
         jobs.append(("refresh", settings.midday_refresh_time, REFRESH_LABEL))
+    if settings.morning_notification_on:
+        jobs.append(("notify", settings.morning_notification_time, NOTIFY_LABEL))
     if settings.menubar_on:
         jobs.append(("menubar", "00:00", MENUBAR_LABEL))  # starts at login; a time is unused
     if settings.nightly_require_power:
         jobs.append(("catchup", "00:00", CATCHUP_LABEL))  # looks every 30 minutes; a time is unused
     for command, run_time, label in jobs:
         require_power = command == "nightly" and settings.nightly_require_power
+        replaced = (agents_dir() / f"{label}.plist").exists()
         path = install_plist(run_time, command=command, require_power=require_power)
         start, stop = launchctl_commands(path, label)
+        if replaced:  # macOS keeps a loaded job as it was, whatever the file says now (CH-275)
+            print(
+                f"Updated {path}. macOS uses the new version once you reload it:\n"
+                f"  {stop}\n  {start}\n"
+                "(If the first line says there is no such process, the job wasn't loaded: go on.)"
+            )
+            continue
         print(
             f"Wrote {path}. It is not running yet. To start it:\n  {start}\n"
             f"To stop it later:\n  {stop}"
+        )
+    for label in remove_other_plists({label for _, _, label in jobs}):
+        _, stop = launchctl_commands(agents_dir(), label)
+        print(
+            f"Removed the {label} job, which is switched off. If it is running, stop it:\n  {stop}"
         )
     return 0
 
@@ -498,7 +576,7 @@ def _backup_list() -> int:
     if not found:
         print("No backups yet. The nightly run writes one.")
     for path in reversed(found):
-        print(f"{path}  ({path.stat().st_size // 1024} KB)")
+        print(f"{shlex.quote(str(path))}  ({path.stat().st_size // 1024} KB)")  # ready to paste
     return 0
 
 
@@ -516,14 +594,26 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
     total = sum(report.counts.values())
     print(f"Restored {backup.name} to {report.path}: {len(report.counts)} tables, {total} rows,")
     print("integrity check passed and row counts match the backup.")
-    print("Nothing was changed in your live data. To switch over, quit Career Hub, move")
-    print(f"{database_path()} aside, then copy {report.path} to that place.")
+    # The live database can have two side files (-wal, -shm) after a crash. Left in place, they make
+    # the restored one refuse to open, so all three move together (CH-273).
+    live, aside = database_path(), database_path().parent / f"replaced-{utcnow():%Y%m%dT%H%M%SZ}"
+    print("Nothing was changed in your live data. To switch over, quit Career Hub, then run:")
+    print(f"  mkdir {shlex.quote(str(aside))}")
+    print(f"  mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
+    print(f"  cp {shlex.quote(str(report.path))} {shlex.quote(str(live))}")
     return 0
 
 
 def _start_logging() -> None:
     """Write the redacted log file (`logs/careerhub.log` in the data folder) for this command."""
-    configure_logging(log_file=log_file_path())
+    try:
+        level = load_settings().log_level
+    except SettingsError:  # the command itself reports the broken file
+        level = "INFO"
+    configure_logging(level, log_file_path())
+
+
+_IN_PROGRESS = "A run is already in progress, so this one did nothing."
 
 
 def _nightly(
@@ -545,6 +635,12 @@ def _nightly(
     runs once.
     """
     _start_logging()
+    working = running_step()
+    # Before the battery check: this night is not being skipped. A refresh is no reason to stop: a
+    # full run waits for it (`only_run`).
+    if working is not None and (light or working != "refresh"):
+        print(_IN_PROGRESS)
+        return 0
     if if_plugged_in and power() == "battery":
         print("Skipped: the Mac is on battery power. The next scheduled run will try again.")
         logging.getLogger("careerhub.nightly").info("skipped: on battery")
@@ -565,29 +661,76 @@ def _nightly(
             print(f"Catch-up: nothing to do ({decision.reason}).")
             return 0
         print(f"Catch-up: running tonight's skipped run ({decision.reason}).")
-    report = (run_refresh if light else run_nightly)(engine, store)
+    try:
+        with keep_awake():
+            report = (run_refresh if light else run_nightly)(engine, store)
+    except RunInProgress:
+        print(_IN_PROGRESS)
+        return 0
     print(report.summary())
     return 1 if any(p.startswith("run failed") for p in report.problems) else 0
 
 
 def _attention(session: Session, options: list[str]) -> int:
-    """`hub attention [--json | --notify]`: print what the menu-bar icon shows (counts only).
-
-    With `--notify`, show the morning notification (at most once a day) on this Mac.
-    """
+    """`hub attention [--json]`: print what the menu-bar icon shows (counts only)."""
     import json
 
     state = attention_state(session)
-    if options == ["--notify"]:
-        try:
-            today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date()  # the user's day
-            shown = notify_once_a_day(state, today, MacNotifier())
-        except (RuntimeError, OSError) as error:
-            print(f"Could not show the notification: {error}")
-            return 1
-        print(f"Showed: {shown.body}" if shown else "Nothing to show (or already shown today).")
-        return 0
     print(json.dumps(state.as_json(), sort_keys=True) if options else state.description)
+    return 0
+
+
+def _tonights_run_started(store: KeyStore) -> bool:
+    """Say whether a nightly run (or a skip on battery) started since it was last due."""
+    settings = load_settings()
+    local = utcnow().astimezone()  # the Mac's own clock, which is what macOS starts jobs by
+    hour, minute = parse_clock(settings.nightly_run_time)
+    due = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if due > local:
+        due -= timedelta(days=1)
+    engine = open_database(store)
+    migrate(engine)
+    with session_factory(engine)() as session:
+        query = select(RunLog.id).where(
+            RunLog.step.in_((NIGHTLY_STEP, SKIP_STEP)),
+            RunLog.started_at >= due.astimezone(UTC),
+        )
+        return session.scalar(query.limit(1)) is not None
+
+
+def _notify(
+    store: KeyStore, wait: bool = False, sleep: Callable[[float], None] = time.sleep
+) -> int:
+    """`hub attention --notify [--wait]`: show the morning notification, at most once a day.
+
+    It is about a finished run, so it never reports while one is working. A settings or profile
+    file with a mistake in it makes the run fail, so that is announced too (CH-274).
+    """
+    state: AttentionState | None = None
+    try:
+        if wait:
+            load_settings()  # with a broken file no run can start, so there is none to wait for
+            wait_for_run(lambda: _tonights_run_started(store), run_is_alive, sleep)
+        elif run_is_alive():  # also what a job installed before `--wait` existed does
+            print("A run is in progress; the notification waits for it.", flush=True)
+            wait_for_run(lambda: True, run_is_alive, sleep)
+        if run_is_alive():
+            print("The run is taking very long, so there is nothing to show yet.")
+            return 0
+        engine = open_database(store)
+        migrate(engine)
+        with session_factory(engine)() as session:
+            state = attention_state(session)
+        today = user_day(utcnow())
+    except (SettingsError, ProfileFileError) as error:
+        print(f"Problem with a settings or profile file: {error}")
+        state, today = None, datetime.now().date()  # the timezone setting may be what's broken
+    try:
+        shown = notify_once_a_day(state, today, MacNotifier())
+    except (RuntimeError, OSError) as error:
+        print(f"Could not show the notification: {error}")
+        return 1
+    print(f"Showed: {shown.body}" if shown else "Nothing to show (or already shown today).")
     return 0
 
 
@@ -608,6 +751,23 @@ def _port_from(options: list[str], default: int) -> int | None:
     return port
 
 
+def _port_is_free(port: int) -> bool:
+    """Say whether the web app can use `port`; if not, print what to do."""
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(("127.0.0.1", port))
+    except OSError:
+        print(
+            f"Port {port} is already in use, most likely by a Career Hub that is still running. "
+            "Use the link in its terminal window, or choose another port with --port."
+        )
+        return False
+    return True
+
+
 def _serve(port: int, app_for: Callable[[str], Any]) -> int:
     """Print the one-time link and serve `app_for(token)` on 127.0.0.1 until Ctrl-C."""
     import secrets
@@ -623,9 +783,15 @@ def _serve(port: int, app_for: Callable[[str], Any]) -> int:
 
 def _web(options: list[str]) -> int:
     """`hub web [--port N]`: serve the web app on 127.0.0.1 only and print the link to open it."""
-    port = _port_from(options, load_settings().web_port)
+    try:
+        usual = load_settings().web_port
+    except SettingsError:  # serve anyway: the page then says what is wrong with the file (CH-274)
+        usual = Settings().web_port
+    port = _port_from(options, usual)
     if port is None:
         return 2
+    if not _port_is_free(port):
+        return 1
     _start_logging()
     from careerhub.web.app import (
         create_app,
@@ -656,6 +822,7 @@ def _demo(options: list[str]) -> int:
         build_demo,
         check_folder,
         demo_folder,
+        offline_client,
         reset_folder,
     )
     from careerhub.web.app import create_app, database_opens, make_session_opener
@@ -665,6 +832,8 @@ def _demo(options: list[str]) -> int:
     port = _port_from([o for o in options if o != "--reset"], Settings().web_port)
     if port is None:
         return 2
+    if not _port_is_free(port):  # before --reset, which would empty the running demo
+        return 1
     folder = demo_folder()
     try:
         check_folder(folder)
@@ -690,6 +859,7 @@ def _demo(options: list[str]) -> int:
             keys,
             lambda: False,
             banner=LABEL,
+            track_client=offline_client,
         ),
     )
 
@@ -704,12 +874,17 @@ def _add_job(
 ) -> int:
     """Add a job from its link (see `modules/jobs/manual.py`); asks only for what is missing."""
     stdin = stdin or sys.stdin
+    try:
+        url = with_scheme(url)
+    except ManualJobError as error:
+        print(f"Couldn't add the job. {error}")
+        return 1
     flags = dict(zip(options[::2], options[1::2], strict=True))
     if not set(flags) <= {"--company", "--title", "--text-file"}:
         print(USAGE)
         return 2
     company, title = flags.get("--company"), flags.get("--title")
-    if classify(url) is None:
+    if classify(url) is None and find_by_link(session, url) is None:
         guess = guess_from_link(url)
         if guess and not title:
             title = title or guess[0]
@@ -724,13 +899,16 @@ def _add_job(
             result = add_job(session, url, company, title, None, client, aliases=_aliases())
         except ManualJobError:
             if "--text-file" in flags:
-                text = Path(flags["--text-file"]).read_text(encoding="utf-8")
+                text = decode_text(Path(flags["--text-file"]).read_bytes())
             elif not stdin.isatty():
                 text = stdin.read()
             result = add_job(session, url, company, title, text, client, aliases=_aliases())
     except (ManualJobError, OSError) as error:
         print(f"Couldn't add the job. {error}")
         return 1
+    if result.listed:
+        print(f"Nothing added: #{result.job.id} {result.job.title} is {result.how}.")
+        return 0
     print(f"Added #{result.job.id} {result.job.title}: {result.how}. Run `hub nightly` to rank it.")
     return 0
 
@@ -740,18 +918,18 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
     try:
         targets = load_targets()
         try:
+            before = copy_targets(targets)
             report = find_boards(
                 session, targets, client, progress=lambda line: print(line, flush=True)
             )
         finally:
-            save_targets(targets)  # also when stopped with Ctrl-C: keep what was found
+            save_changes(before, targets)  # also when stopped with Ctrl-C: keep what was found
     except TargetsError as error:
         print(error)
         return 1
     for name, hit in report.found:
-        print(
-            f"Found {name}: {hit.kind} board {hit.token!r} (proposed; approve it with hub sources)."
-        )
+        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        print(f"Found {name}: {hit.kind} board {hit.token!r} ({note}).")
     for name, hit in report.uncertain:
         print(
             f"Unsure about {name}: a {hit.kind} board {hit.token!r} answered, "
@@ -759,6 +937,8 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
         )
     if report.missed:
         print("No board found for: " + ", ".join(report.missed))
+    if report.unanswered:
+        print("Some job boards didn't answer for: " + ", ".join(report.unanswered) + ". Try later.")
     if report.stopped:
         print(report.stopped)
     return 0
@@ -780,8 +960,9 @@ def _targets_add(session: Session, args: list[str], client: httpx.Client | None 
         return 2
     try:
         targets = load_targets()
+        before = copy_targets(targets)
         lines = track_company(session, targets, " ".join(words), url, client, _aliases())
-        save_targets(targets)
+        save_changes(before, targets)
     except TargetsError as error:
         print(error)
         return 1
@@ -833,7 +1014,7 @@ def _targets(args: list[str]) -> int:
                 print("Add interests to profile.md first.")
                 return 1
             preview = args[1:] == ["--preview"]
-            today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date().isoformat()
+            today = user_day(utcnow()).isoformat()
             hits = []
             for target in targets:
                 reason = match_reason(target, doc.interests)
@@ -936,7 +1117,7 @@ def _cache_clear(store: KeyStore, expired_only: bool) -> int:
 
 def _rescore_summary(store: KeyStore) -> str:
     """Say whether the next nightly run will score jobs again because the profile changed."""
-    doc, preferences = load_profile_doc(), load_preferences()
+    doc, preferences, rubric = load_profile_doc(), load_preferences(), load_rubric()
     if doc is None:
         return "\nRe-scoring: no profile yet."
     try:
@@ -944,11 +1125,12 @@ def _rescore_summary(store: KeyStore) -> str:
         migrate(engine)
         with session_factory(engine)() as session:
             facts = accepted_facts(session)
+            doc = with_confirmed(session, doc)
     except (StorageError, SecretsError):
         facts = None
     settings = load_settings()
     fingerprint = check(
-        profile_snapshot(doc, facts, preferences),
+        profile_snapshot(doc, facts, preferences, rubric),
         settings.score_typo_distance,
         settings.score_free_text_change_percent,
         save=False,
@@ -956,17 +1138,24 @@ def _rescore_summary(store: KeyStore) -> str:
     if fingerprint.first_run:
         return "\nRe-scoring: nothing has been scored yet, so the first run scores every job."
     if not fingerprint.reasons:
-        return "\nRe-scoring: the profile has not changed enough; scores stay as they are."
+        return "\nRe-scoring: nothing important changed; scores stay as they are."
     return "\nRe-scoring: the next nightly run will score jobs again because of:\n" + "\n".join(
         f"  - {reason}" for reason in fingerprint.reasons
     )
 
 
-def _score_all() -> int:
-    """`hub score --all`: make the next nightly run score and tailor every job again."""
+def _score_all(store: KeyStore) -> int:
+    """`hub score --all`: make the next nightly run score and tailor every job again.
+
+    Saved model answers are removed first: the questions haven't changed, so each would be answered
+    from the cache with the score it already has.
+    """
     if force_rescore() is None:
         print("Nothing has been scored yet, so the first nightly run scores every job anyway.")
         return 0
+    engine = open_database(store)
+    migrate(engine)
+    ResponseCache(session_factory(engine)).clear()
     print("The next nightly run will score and tailor every job again (this can cost money).")
     return 0
 
@@ -1010,7 +1199,7 @@ def _readiness_summary(store: KeyStore) -> str:
 def _profile_ready(session: Session, off: bool) -> int:
     """Switch scoring on once the profile checklist passes, or off with `--off`."""
     if off:
-        set_scoring(False, utcnow().date())
+        set_scoring(False, user_day(utcnow()))
         print("Scoring is off. Nightly runs still ingest, read, and filter jobs.")
         return 0
     missing = missing_items(session, load_settings().profile_min_skills)
@@ -1018,7 +1207,7 @@ def _profile_ready(session: Session, off: bool) -> int:
         print("The profile isn't ready yet. Still needed:")
         print("\n".join(f"  - {item}" for item in missing))
         return 1
-    set_scoring(True, utcnow().date())
+    set_scoring(True, user_day(utcnow()))
     print("Scoring is on. The next nightly run will score and write tailoring notes.")
     return 0
 
@@ -1030,7 +1219,7 @@ def _profile_facts(session: Session, args: list[str]) -> int:
         for row in rows:
             print(f"#{row.id} from your {row.kind} (read by {row.model_used}):")
             facts = ProfileFacts.model_validate(row.facts)
-            shown = facts_text(facts, ProfileDoc(name="")) or "(nothing found)"
+            shown = facts_text(facts, ProfileDoc(name=""), limit=None) or "(nothing found)"
             print("  " + shown.replace("\n", "\n  "))
         if not rows:
             print("No facts are waiting for review.")
@@ -1210,6 +1399,8 @@ def _ingest(
         f"{report.new} new, {report.seen_again} seen again, {report.reopened} reopened, "
         f"{report.closed} closed, {report.duplicates} duplicates of other sources."
     )
+    if report.note:
+        print(report.note)
     return 0
 
 

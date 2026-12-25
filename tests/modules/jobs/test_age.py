@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
@@ -15,8 +16,8 @@ from careerhub.core.models import Assessment, Job, Source
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
-from careerhub.modules.jobs import NormalizedJob, store_jobs
-from careerhub.modules.jobs.age import age_days, posting_date
+from careerhub.modules.jobs import NormalizedJob, age, store_jobs
+from careerhub.modules.jobs.age import age_days, posting_date, stated_date
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.web.shortlist import ShortlistData, gather_shortlist, render_shortlist
 
@@ -120,11 +121,11 @@ def test_the_threshold_boundary_is_strictly_older_than(session: Session) -> None
 def test_the_page_shows_age_as_a_small_footnote_and_says_when_it_is_old(session: Session) -> None:
     seed(session, {"old": 24, "new": 0, "one": 1}, {"old": 90.0, "new": 80.0, "one": 70.0})
     entries = {e.title: e for e in gather_shortlist(session, now=NOW).entries}
-    assert entries["Job old"].footnotes[0] == "Posted 24 days ago, older than 3 weeks"
-    assert entries["Job new"].footnotes[0] == "Posted today"
-    assert entries["Job one"].footnotes[0] == "Posted 1 day ago"
+    assert entries["Job old"].footnotes[0] == "First seen 24 days ago, older than 3 weeks"
+    assert entries["Job new"].footnotes[0] == "First seen today"
+    assert entries["Job one"].footnotes[0] == "First seen 1 day ago"
     html = render_shortlist(ShortlistData([entries["Job old"]], NOW), NOW)
-    assert '<p class="footnote">Posted 24 days ago, older than 3 weeks</p>' in html
+    assert '<p class="footnote">First seen 24 days ago, older than 3 weeks</p>' in html
     assert "badge" not in html
 
 
@@ -132,7 +133,7 @@ def test_the_footnote_names_odd_thresholds_in_days(session: Session, tmp_path: P
     (tmp_path / "settings.json").write_text(Settings(stale_after_days=10).model_dump_json())
     seed(session, {"old": 12}, {"old": 90.0})
     entry = gather_shortlist(session, now=NOW).entries[0]
-    assert entry.footnotes[0] == "Posted 12 days ago, older than 10 days"
+    assert entry.footnotes[0] == "First seen 12 days ago, older than 10 days"
 
 
 def test_the_new_settings_are_validated() -> None:
@@ -144,3 +145,19 @@ def test_the_new_settings_are_validated() -> None:
     ):
         with pytest.raises(ValueError):
             Settings(**bad)
+
+
+def test_a_posting_from_today_east_of_utc_is_not_in_the_future(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In Tokyo it was already Dec 24, which the UTC date took for a date still to come."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Clock:
+            return cls(2026, 12, 23, 17, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(age, "datetime", Clock)
+    record = {"publishedAt": "2026-12-23T16:00:00+00:00", "updated_at": "2026-12-01T00:00:00Z"}
+    assert stated_date(record, ZoneInfo("Asia/Tokyo")) == date(2026, 12, 24)
+    assert stated_date({"publishedAt": "2026-12-25"}, ZoneInfo("Asia/Tokyo")) is None

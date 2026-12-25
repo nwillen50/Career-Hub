@@ -234,3 +234,12 @@ def test_a_board_saved_with_different_letter_case_is_not_added_twice(session: Se
     session.commit()
     accept(session, pending.id)
     assert session.query(Source).count() == 1
+
+
+def test_a_declined_board_is_not_suggested_again_under_another_name(session: Session) -> None:
+    change = SourceChange(kind="greenhouse", company="Acme", token="acme")
+    reject(session, propose_source_change(session, change).id)
+    with pytest.raises(ProposalError, match="declined that source"):
+        propose_source_change(session, change.model_copy(update={"company": "Acme Inc"}))
+    other = propose_source_change(session, change.model_copy(update={"token": "acmelabs"}))
+    assert other.status == "pending"

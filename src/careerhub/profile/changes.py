@@ -10,8 +10,12 @@ the data folder). Each night the current profile is compared with that snapshot:
   have changed since the snapshot. Small edits add up because the snapshot only moves when a
   meaningful change is found.
 
+- **The scoring rubric**: any change to a criterion counts, even when its `version` wasn't raised by
+  hand (CH-285).
+
 A meaningful change moves the snapshot forward and raises its `epoch`; scoring and tailoring put the
-epoch, not the profile text, in their input hash. `hub score --all` raises the epoch by hand.
+epoch, not the profile text, in their input hash. `hub score --all` raises the epoch by hand,
+and `forced` is kept in the file until the next run so `hub profile show` can say so.
 """
 
 from __future__ import annotations
@@ -55,6 +59,7 @@ def build_snapshot(
     preferences: Sequence[str],
     about: str,
     facts: str,
+    rubric: Sequence[str] | None = None,
 ) -> dict[str, list[str]]:
     """Normalize the profile into lists of items (sorted) and lists of words (kept in order)."""
     lists = {
@@ -68,6 +73,8 @@ def build_snapshot(
     }
     snapshot["about_words"] = normalize(about).split()
     snapshot["facts_words"] = normalize(facts).split()
+    if rubric is not None:  # not normalized: "more than 50" and "< 50" must differ, signs and all
+        snapshot["rubric"] = sorted(" ".join(item.split()) for item in rubric)
     return snapshot
 
 
@@ -138,6 +145,8 @@ def meaningful_changes(
         percent = _word_change_percent(old.get(name, []), new.get(name, []))
         if percent >= free_percent and percent > 0:
             reasons.append(f"{label}: about {percent:.0f}% of the words changed")
+    if "rubric" in old and "rubric" in new and old["rubric"] != new["rubric"]:
+        reasons.append("the scoring rubric changed")
     return reasons
 
 
@@ -188,9 +197,16 @@ def check(
     old = stored.get("snapshot")
     old_map = {k: [str(x) for x in v] for k, v in old.items()} if isinstance(old, dict) else {}
     reasons = meaningful_changes(old_map, current, typo_distance, free_percent)
-    if reasons and save:
-        epoch += 1
-        _write(path, current, epoch)
+    if save:
+        if reasons:
+            epoch += 1
+            _write(path, current, epoch)
+        elif stored.get("forced") or ("rubric" in current and "rubric" not in old_map):
+            # the forced epoch is used now; a snapshot from before CH-285 gets a rubric to compare
+            added = {"rubric": current["rubric"]} if "rubric" in current else {}
+            _write(path, {**added, **old_map}, epoch)
+    elif stored.get("forced"):
+        reasons = ["you asked for it (`hub score --all`)", *reasons]
     return Fingerprint(epoch + (0 if save else bool(reasons)), reasons)
 
 
@@ -205,13 +221,14 @@ def force_rescore(path: Path | None = None) -> int | None:
         return None
     snapshot = stored.get("snapshot")
     epoch = int(str(stored["epoch"])) + 1
-    _write(path, snapshot if isinstance(snapshot, dict) else {}, epoch)
+    _write(path, snapshot if isinstance(snapshot, dict) else {}, epoch, forced=True)
     return epoch
 
 
-def _write(path: Path, snapshot: Mapping[str, object], epoch: int) -> None:
+def _write(path: Path, snapshot: Mapping[str, object], epoch: int, forced: bool = False) -> None:
     """Write the file whole or not at all (a crash must not leave half a file)."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    data = {"epoch": epoch, "snapshot": snapshot, **({"forced": True} if forced else {})}
     temporary = path.with_name(path.name + ".tmp")
-    write_private(temporary, json.dumps({"epoch": epoch, "snapshot": snapshot}, indent=1) + "\n")
+    write_private(temporary, json.dumps(data, indent=1) + "\n")
     os.replace(temporary, path)

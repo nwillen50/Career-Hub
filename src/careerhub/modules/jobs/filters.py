@@ -12,16 +12,29 @@ The design rule is **never drop a good job by mistake**:
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
+from careerhub.modules.jobs.believable import believable_pay, believable_window
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.places import country_matches, parse_places
+from careerhub.modules.jobs.places import (
+    Place,
+    city_country,
+    country_matches,
+    drop_accents,
+    may_be_in,
+    parse_place,
+    parse_places,
+    place_key,
+    state_code,
+)
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
 from careerhub.profile.models import HardConstraints
@@ -36,8 +49,39 @@ class FilterResult:
     uncertain: list[str] = field(default_factory=list)
 
 
-def _words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", text.lower()))
+#: One word of a title. "C++", "C#" and "F#" are words of their own, not a single letter.
+_WORD = re.compile(r"(?<![a-z0-9])(?:c\+\+|[cf]#)|[a-z0-9]+")
+#: Punctuation that ends a phrase: "Data (Entry Level)" does not say "data entry".
+#: A dash with a space on either side, a long dash, a slash, and letters `_words` can't read count
+#: too (CH-228). A break too many only turns a rejection into a flag, which is the safe direction.
+_PHRASE_BREAK = re.compile(
+    r"[,;:|/()\[\]\u2014\u2022\u00b7\u3001\uff08\uff09\uff0c\uff0f]"
+    r"|\s[-\u2013]|[-\u2013]\s"
+    r"|[^\W\d_a-zA-Z\u00c0-\u024f\u0259\u1e00-\u1eff]+"
+)
+#: Titles are at most 500 characters in the database; anything longer is not a real title.
+_TITLE_LIMIT = 1000
+#: Separators between entries when someone writes a list as one entry ("senior, staff").
+_ENTRY_BREAK = re.compile(r"[,;|\n\u3001]|\s/\s")
+
+
+def _words(text: str) -> list[str]:
+    """Return the words of `text` in order, lowercase and without accents (Latin letters only)."""
+    plain = drop_accents(text).replace("\u266f", "#")  # the sharp sign, as in C#
+    return _WORD.findall(plain.replace("&", " and ").replace("\uff06", " and "))
+
+
+def _has_other_script(text: str) -> bool:
+    """Say whether `text` has letters `_words` can't read, such as Japanese."""
+    return any(ch.isalpha() and not ch.isascii() for ch in drop_accents(text))
+
+
+def _contains(words: list[str], allowed: list[set[str]]) -> list[str] | None:
+    """Return the first run of `words` whose every word is in the matching `allowed` set."""
+    for start in range(len(words) - len(allowed) + 1):
+        if all(words[start + i] in forms for i, forms in enumerate(allowed)):
+            return words[start : start + len(allowed)]
+    return None
 
 
 #: Endings that still mean the same word: "intern" matches "interns" and "internship", but
@@ -53,11 +97,24 @@ ABBREVIATIONS = {
 }
 #: Names for the same metro area. A wanted place in a group matches a job in any of its names.
 BUILT_IN_PLACES = (
-    ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "the bronx"),
+    ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
+     "staten island", "long island city"),
     ("san francisco", "sf", "bay area", "south san francisco"),
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
-)
+    # With the state, because Cambridge is also in England and Somerville also in New Jersey.
+    (
+        "boston", "greater boston",
+        "cambridge ma", "cambridge mass", "cambridge massachusetts",
+        "somerville ma", "somerville mass", "somerville massachusetts",
+        "brookline ma", "brookline mass", "brookline massachusetts",
+    ),
+)  # fmt: skip
+#: Places that name no place ("Multiple locations"), so they can't be outside yours.
+_VAGUE = re.compile(r"\b(?:multiple|various|several|flexible|nationwide|distributed|tbd)\b", re.I)
+_REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
+#: "Member of Technical Staff" is what many startups call every engineer, new graduates too.
+_TECHNICAL_STAFF = ["technical", "staff"]
 
 
 def _loose_forms(word: str) -> set[str]:
@@ -71,34 +128,109 @@ def _loose_forms(word: str) -> set[str]:
     return forms
 
 
+def _without_technical_staff(words: list[str]) -> list[str]:
+    """Return `words` without the "staff" of each "technical staff"."""
+    return [w for i, w in enumerate(words) if words[max(i - 1, 0) : i + 1] != _TECHNICAL_STAFF]
+
+
 def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str]]:
-    """Return (exact hits, loose-hit explanations) of excluded words in `title`.
+    """Return (exact hits, loose-hit explanations) of excluded entries in `title`.
 
-    An exact hit is the same whole word. A loose hit is a plural or ending of it, or an
-    abbreviation ("Sr." for "senior"); it is reported with the words involved so it can be shown.
+    An exact hit is the same whole word, or for an entry of several words ("vice president") the
+    same words in a row: one of its words alone is not a hit (CH-224). A loose hit has a plural or
+    ending of a word, an abbreviation ("Sr." for "senior"), or a phrase split by punctuation; it is
+    reported with the words involved so it can be shown. An entry in another script matches nothing.
     """
-    title_words = _words(title)
-    exact = sorted(title_words & _words(" ".join(excluded)))
-    loose = []
-    for word in sorted(_words(" ".join(excluded)) - set(exact)):
-        for found in sorted(title_words & _loose_forms(word)):
-            loose.append(f"'{found}' in the title looks like your excluded word '{word}'")
-    return exact, loose
+    title = title[:_TITLE_LIMIT]
+    all_words = _words(title)
+    parts = [_words(part) for part in _PHRASE_BREAK.split(title)]
+    exact: set[str] = set()
+    loose: dict[str, str] = {}
+    for entry in _ENTRY_BREAK.split("\n".join(excluded)):
+        wanted = _words(entry)
+        if not wanted or _has_other_script(entry):
+            continue
+        name = " ".join(wanted)
+        same = [{word} for word in wanted]
+        # An entry with its own punctuation ("engineer (contract)") is looked for across it.
+        where = [all_words] if _PHRASE_BREAK.search(entry) else parts
+        if name == "staff" and _contains(all_words, [{word} for word in _TECHNICAL_STAFF]):
+            where = [_without_technical_staff(part) for part in where]
+            loose[name] = "'Technical Staff' in the title is a job name, not the level 'staff'"
+        if any(_contains(part, same) for part in where):
+            loose.pop(name, None)
+            exact.add(name)
+        elif name in loose:
+            continue
+        elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
+            loose[name] = (
+                f"the title has the words of '{name}', which you excluded, but split by punctuation"
+                if found == wanted
+                else f"'{' '.join(found)}' in the title looks like your excluded word '{name}'"
+            )
+        elif "/" in entry and (sides := _title_matches(entry.split("/"), title)[0]):
+            # "senior/staff" may mean either word; "CI/CD" doesn't. Flag it, don't guess.
+            loose[name] = (
+                f"the title has '{sides[0]}', part of your excluded entry '{entry.strip()}'"
+            )
+    return sorted(exact), [loose[name] for name in sorted(loose)]
 
 
-def _aliases(city: str, extra: list[str]) -> set[str]:
-    """Return the other names for `city`: the built-in metro groups plus the user's own."""
-    names = {" ".join(name.lower().split()) for name in extra}
+def _metro_names(city: str) -> set[str]:
+    """Return the built-in other names of the area `city` is in."""
+    names: set[str] = set()
     for group in BUILT_IN_PLACES:
         if city in group:
             names.update(group)
-    names.discard(city)
-    return {name for name in names if name}
+    return names - {city}
 
 
 def _city(place: str) -> str:
-    """Return the city part of "Boston, MA" in lowercase."""
-    return " ".join(place.split(",")[0].lower().split())
+    """Return the city part of "Boston, MA", spelled for comparing (see `place_key`)."""
+    return place_key(place.split(",")[0])
+
+
+def _names_city(city: str, place: str) -> bool:
+    """Say whether `place` names `city`. A very short name must be a whole word.
+
+    "la" (from "L.A.") is inside "Dallas" and "Atlanta", which are not Los Angeles. This is only
+    for Latin letters: Japanese or Chinese names are often two characters, with no word spaces.
+    """
+    if len(city) <= 3 and city.isascii():
+        return re.search(rf"(?<!\w){re.escape(city)}(?!\w)", place) is not None
+    return city in place
+
+
+def _says(names: Iterable[str], text: str) -> bool:
+    """Say whether `text` has any of `names` as whole words ("Cambridge MA" is "Cambridge, MA")."""
+    plain = text.replace(",", "")
+    wanted = (place_key(name).replace(",", "") for name in names)
+    return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
+
+
+def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
+    """Say whether `place` is the `wanted` city, or goes by one of its other names.
+
+    When a place says its city and state or country, only the city part is compared, and the rest
+    must agree (CH-295): "Rochester, New York" is not New York City, nor is "Cambridge, UK" the one
+    in Massachusetts. Any other text is searched as a whole. The user's own names always count.
+    """
+    text, city, mine = place_key(place.text), _city(wanted), parse_place(wanted)
+    if _says(own_names, text):
+        return True
+    if place.city is None or place.country is None or place_key(place.city) == "us":
+        return bool(city) and (_names_city(city, text) or _says(_metro_names(city), text))
+    state = state_code(place.region)
+    if mine.city is None and mine.region is not None:  # a whole state: "New York", "California"
+        if state == mine.region and place.country == mine.country:
+            return True
+    elif (home := mine.country or city_country(mine.city)) and home != place.country:
+        return False
+    elif (there := state_code(mine.region)) and state and there != state:
+        return False
+    here = place_key(place.city)
+    named = f"{here} {place_key(state or '')}".strip()
+    return bool(city) and (_names_city(city, here) or _says(_metro_names(city), named))
 
 
 def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
@@ -113,30 +245,97 @@ def _mode_switched_off(constraints: HardConstraints, mode: str) -> str | None:
     return None
 
 
+def _country_wanted(wanted: str) -> str | None:
+    """Return the country if a wanted place is a whole one ("Germany"), not a city or a region."""
+    place = parse_place(wanted)
+    return place.country if place.city is None and place.region is None else None
+
+
+def _could_include(place: Place, wanted: Place) -> bool:
+    """Say whether a place that names no city ("United States") could mean the `wanted` one."""
+    home = wanted.country or city_country(wanted.city)
+    if _VAGUE.search(place.text):  # "Multiple locations", but not "Multiple locations, India"
+        return home is None or may_be_in(place, home)
+    if place.city is not None and place_key(place.city) == "us":  # "U.S."
+        place = parse_place("United States")
+    elif place.city is not None and place.country == "US":  # "Massachusetts, US"
+        place = parse_place(place.city)
+    if place.city is not None:
+        return False
+    if home is None:
+        return True  # which country the wanted city is in isn't known either
+    if place.country is None:
+        return place.region is not None and may_be_in(place, home)
+    here, there = state_code(place.region), state_code(wanted.region)
+    return place.country == home and (here is None or there is None or here == there)
+
+
 def _location_ok(
-    constraints: HardConstraints, job_places: list[str], fields: JobFields | None
+    constraints: HardConstraints,
+    job_places: list[str],
+    fields: JobFields | None,
+    listed: str | None = None,
 ) -> tuple[bool | None, str]:
-    """Return (True/False/None for unknown, why) for the location rules."""
+    """Return (True/False/None for unknown, why) for the location rules.
+
+    `job_places` are the places read from the posting's text, or else the listed one. `listed` is
+    what the job board says: an office only it names counts too (CH-290).
+    """
     if not constraints.locations:
         return True, ""
     if constraints.remote_ok and fields is not None and fields.remote == "remote":
         return True, ""  # a remote job passes from anywhere
     if not job_places:
         return None, "no location was found for this job"
-    places = [" ".join(place.lower().split()) for place in job_places]
-    read_places = parse_places(job_places)
+    read_places = parse_places([*job_places, *([listed] if listed else [])])
     for wanted in constraints.locations:
         if country_matches(
             wanted, read_places
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
-        city = _city(wanted)
-        if city and any(city in place for place in places):
+        own_names = constraints.location_aliases.get(wanted, [])
+        if any(_is_in(place, wanted, own_names) for place in read_places):
             return True, ""
-        names = _aliases(city, constraints.location_aliases.get(wanted, []))
-        if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", p) for name in names for p in places):
-            return True, ""
-    return False, f"located in {', '.join(job_places)}, outside your locations"
+    where = ", ".join(job_places)
+    mode = fields.remote if fields else "unknown"
+    if constraints.remote_ok and mode == "unknown" and _REMOTE_LISTED.search(listed or ""):
+        return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+    read_places = parse_places(job_places)
+    countries = [c for wanted in constraints.locations if (c := _country_wanted(wanted))]
+    if any(may_be_in(place, country) for place in read_places for country in countries):
+        # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
+        return None, f"the country of {where} couldn't be read"
+    if any(
+        _could_include(place, parse_place(wanted))
+        for place in read_places
+        for wanted in constraints.locations
+        if constraints.remote_ok or not place.remote
+    ):
+        return None, f"{where} doesn't say which city"
+    return False, f"located in {where}, outside your locations"
+
+
+def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
+    """Return (True/False/None for unknown, why) for the minimum salary."""
+    low = (fields.salary_min_usd or None) if fields else None
+    top = fields.salary_max_usd if fields else None
+    if not believable_pay(low, top):
+        listed = " to ".join(f"${pay:,}" for pay in (low, top) if pay is not None)
+        return None, f"the listed pay ({listed}) doesn't read as a yearly range"
+    if not top:
+        if low is None:
+            return None, "no salary was listed"
+        return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")
+    if top < minimum:
+        return False, f"pay tops out at ${top:,}, below your ${minimum:,}"
+    return True, ""
+
+
+def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
+    """Say whether `graduation` is in the window, by month: a May date often means "May 2027"."""
+    month = (graduation.year, graduation.month)
+    after = earliest is None or month >= (earliest.year, earliest.month)
+    return after and (latest is None or month <= (latest.year, latest.month))
 
 
 def _eligibility(
@@ -162,7 +361,9 @@ def _eligibility(
     if low or high:
         if me.graduation is None:
             uncertain.append("targets a graduation window; your graduation date isn't known")
-        elif (high and me.graduation > high) or (low and me.graduation < low):
+        elif not believable_window(low, high):
+            uncertain.append("targets a graduation window, but its dates don't make sense")
+        elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
             reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
     if fields.work_authorization == "clearance_required":
@@ -187,6 +388,9 @@ def apply_filters(
     excluded = {company_key(name, aliases) for name in constraints.excluded_companies}
     if company_key(job.company.name, aliases) in excluded:
         reasons.append(f"company {job.company.name} is on your excluded list")
+    elif merged := names_of(job.company) & excluded:  # merging said they are one employer (CH-280)
+        old = ", ".join(sorted(merged))
+        reasons.append(f"company {job.company.name} includes '{old}', on your excluded list")
     bad_words, loose_hits = _title_matches(constraints.excluded_title_words, job.title)
     if bad_words:
         reasons.append(f"title contains excluded word(s): {', '.join(bad_words)}")
@@ -202,7 +406,7 @@ def apply_filters(
     if switched_off:
         reasons.append(switched_off)  # one clear reason; the location rule would only repeat it
     else:
-        ok, why = _location_ok(constraints, places, fields)
+        ok, why = _location_ok(constraints, places, fields, job.location)
         if ok is False:
             reasons.append(why)
         elif ok is None:
@@ -212,17 +416,21 @@ def apply_filters(
     ):
         uncertain.append("whether the job is remote, hybrid, or onsite wasn't stated")
     if constraints.min_salary_usd is not None:
-        top = fields.salary_max_usd if fields else None
-        if top is None:
-            uncertain.append("no salary was listed")
-        elif top < constraints.min_salary_usd:
-            reasons.append(f"pay tops out at ${top:,}, below your ${constraints.min_salary_usd:,}")
+        ok, why = _pay_ok(constraints.min_salary_usd, fields)
+        if ok is False:
+            reasons.append(why)
+        elif ok is None:
+            uncertain.append(why)
     me = eligibility or Eligibility()
     _eligibility(fields, me, reasons, uncertain)
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)
         if flag is not None and flag.posting_refuses:  # known facts only; "not stated" passes
-            reasons.append(f"{flag.text[0].lower()}{flag.text[1:]}")
+            why = f"{flag.text[0].lower()}{flag.text[1:]}"
+            if me.work_rights is None:  # where you can work isn't known either (CH-284)
+                uncertain.append(f"{why}; set work_rights in preferences.yaml")
+            else:
+                reasons.append(why)
     return FilterResult(not reasons, reasons, uncertain)
 
 
@@ -243,5 +451,55 @@ def assess_filters(
         session.add(assessment)
     assessment.filter_passed = result.passed
     assessment.filter_results = {"reasons": result.reasons, "uncertain": result.uncertain}
+    session.commit()
+    return assessment
+
+
+#: Words in a listed location that may mean the job can be done from your places (CH-216).
+_REMOTE_HINTS = re.compile(
+    r"remote|hybrid|anywhere|work from home|distributed|flexible|multiple|various|nationwide"
+    r"|worldwide|global|north america|americas|emea|apac",
+    re.I,
+)
+
+
+def prefilter(
+    session: Session,
+    job: Job,
+    constraints: HardConstraints,
+    aliases: Mapping[str, str] | None = None,
+) -> Assessment | None:
+    """Rule a job out *before* any model reads it, from its title, company and listed location.
+
+    Returns the saved failing `Assessment`, or None when the job must be read first. Only
+    the cheap, certain rules run: an excluded company, an excluded title word, and a listed
+    location that is outside every wanted place and doesn't mention remote or hybrid. Anything
+    unsure passes on to extraction, so a good job is never dropped for a guess.
+    """
+    pre = constraints.model_copy(update={"min_salary_usd": None, "hide_no_visa_abroad": False})
+    # A place is final only when both sides are "City, Region" shaped: a bare "Munich" for a wanted
+    # "Germany" is a guess, and a model may find the posting is remote.
+    # "Austin, Texas, United States" names one, and "United States" may be anywhere in it.
+    listed = parse_places([job.location or ""])
+    sure = all(place.city and place.country and "," in place.text for place in listed) and all(
+        "," in wanted for wanted in constraints.locations
+    )
+    if not listed or not sure or _REMOTE_HINTS.search(job.location or ""):
+        pre = pre.model_copy(update={"locations": []})
+    result = apply_filters(job, None, pre, None, aliases)
+    assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
+    if result.passed:
+        if assessment is not None and not assessment.filter_passed:
+            # An earlier run ruled this unread job out, but today's rules don't. Drop the old
+            # reason now: a model may not get to the job for days (daily cap) (CH-223).
+            assessment.filter_passed = True
+            assessment.filter_results = {"reasons": [], "uncertain": result.uncertain}
+            session.commit()
+        return None
+    if assessment is None:
+        assessment = Assessment(job_id=job.id)
+        session.add(assessment)
+    assessment.filter_passed = False
+    assessment.filter_results = {"reasons": result.reasons, "uncertain": [], "prefiltered": True}
     session.commit()
     return assessment

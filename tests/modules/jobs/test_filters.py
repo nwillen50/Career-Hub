@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,8 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.extract import JobFields
-from careerhub.modules.jobs.filters import apply_filters, assess_filters
+from careerhub.modules.jobs.filters import apply_filters, assess_filters, prefilter
+from careerhub.profile.eligibility import Eligibility
 from careerhub.profile.models import HardConstraints
 
 
@@ -210,6 +212,77 @@ def test_different_words_that_start_the_same_are_not_matched(title: str) -> None
     assert result.passed and result.uncertain == []
 
 
+@pytest.mark.parametrize(
+    ("title", "excluded"),
+    [
+        ("Machine Learning Engineer", "machine operator"),
+        ("Assistant to the President", "vice president"),
+        ("President, Vice Media", "vice president"),
+        ("Series C Startup Engineer", "C++"),
+        ("C Developer", "C#"),
+        ("C++ Developer", "C"),
+        ("ベッド 販売", "ペット"),
+        ("データ Analyst", "データ entry"),
+    ],
+)
+def test_a_title_with_only_part_of_an_excluded_entry_passes(title: str, excluded: str) -> None:
+    """CH-224: a phrase is excluded as a phrase, not word by word."""
+    assert titled(title, [excluded]).passed
+
+
+@pytest.mark.parametrize(
+    ("title", "excluded"),
+    [
+        ("Vice President, Sales", "vice president"),
+        ("Vice-President of Sales", "Vice  President"),
+        ("Senior C++ Developer", "c++"),
+        ("Developer (C#)", "C#"),
+        ("S\u00e9nior Engineer", "senior"),
+        ("Ing\u00e9nieur logiciel", "ing\u00e9nieur"),
+        ("Engineer#2", "engineer"),
+        ("Sales_Lead", "sales"),
+        ("Staff Engineer", "senior, staff"),
+        ("Staff Engineer", "senior | staff"),
+        ("Senior工程师", "senior"),
+        ("Salesforce™ Developer", "salesforce"),
+        ("Engineer², Platform", "engineer"),
+        ("Intern# 1234", "intern"),
+        ("C#Developer", "c#"),
+        ("C♯ Developer", "c#"),
+        ("CI/CD Engineer", "CI/CD"),
+        ("Part\u2013Time Cashier", "part-time"),
+        ("Engineer (Contract)", "engineer (contract)"),
+    ],
+)
+def test_a_whole_excluded_entry_still_rejects(title: str, excluded: str) -> None:
+    result = titled(title, [excluded])
+    assert not result.passed
+    assert "excluded word(s)" in result.reasons[0]
+
+
+def test_a_loose_form_inside_a_phrase_is_flagged_not_rejected() -> None:
+    result = titled("Machine Operators, Night Shift", ["machine operator"])
+    assert result.passed
+    assert any("'machine operators'" in note for note in result.uncertain)
+
+
+@pytest.mark.parametrize(
+    "title", ["Software Engineer, Data (Entry Level)", "Software Engineer, Data / Entry Level"]
+)
+def test_a_phrase_split_by_punctuation_is_flagged_not_rejected(title: str) -> None:
+    result = titled(title, ["data entry"])
+    assert result.passed
+    assert any("'data entry'" in note for note in result.uncertain)
+
+
+def test_a_huge_title_is_checked_quickly() -> None:
+    assert titled("data " * 100_000, ["data " * 5_000 + "x", "senior"]).passed
+
+
+def test_blank_and_symbol_only_entries_exclude_nothing() -> None:
+    assert titled("Software Engineer", ["", "  ", "!!", "-"]).passed
+
+
 def test_an_exact_hit_and_a_loose_hit_are_reported_separately() -> None:
     result = titled("Sr. Intern", ["intern", "senior"])
     assert not result.passed and "intern" in result.reasons[0]
@@ -253,3 +326,172 @@ def test_your_own_aliases_are_added_to_the_built_in_ones() -> None:
 def test_the_plain_city_substring_check_is_unchanged() -> None:
     constraints = HardConstraints(locations=["Boston, MA"], remote_ok=False)
     assert apply_filters(job(location="Greater Boston Area"), None, constraints).passed
+
+
+def _stored(session: Session, title: str, location: str | None, company: str = "Acme") -> Job:
+    source = session.scalars(select(Source)).first()
+    if source is None:
+        source = Source(kind="greenhouse", name="s", url="u", status="approved")
+        session.add(source)
+        session.commit()
+    store_jobs(session, source, [NormalizedJob(company, title, title, "u", location)])
+    return session.scalars(select(Job).where(Job.title == title)).one()
+
+
+def test_prefilter_rules_out_an_excluded_title_before_any_model_reads_it(session: Session) -> None:
+    saved = _stored(session, "Senior Engineer", "Boston, MA")
+    result = prefilter(session, saved, HardConstraints(excluded_title_words=["senior"]))
+    assert result is not None and not result.filter_passed
+    assert result.filter_results["prefiltered"] is True
+
+
+def test_prefilter_rules_out_a_clearly_distant_place(session: Session) -> None:
+    saved = _stored(session, "Analyst", "Berlin, Germany")
+    assert prefilter(session, saved, HardConstraints(locations=["Boston, MA"])) is not None
+
+
+@pytest.mark.parametrize(
+    "where",
+    ["Remote - US", "Hybrid, Paris", "Anywhere", None, "United States", "Multiple Locations", "US"],
+)
+def test_prefilter_keeps_jobs_that_remote_or_missing_places_could_save(
+    session: Session, where: str | None
+) -> None:
+    saved = _stored(session, "Analyst", where)
+    assert prefilter(session, saved, HardConstraints(locations=["Boston, MA"])) is None
+
+
+def test_prefilter_ignores_salary_and_passes_a_good_job(session: Session) -> None:
+    saved = _stored(session, "Analyst", "Boston, MA")
+    assert prefilter(session, saved, HardConstraints(min_salary_usd=200_000)) is None
+
+
+def test_prefilter_keeps_a_bare_city_when_a_country_is_wanted(session: Session) -> None:
+    saved = _stored(session, "Analyst", "Munich")
+    assert prefilter(session, saved, HardConstraints(locations=["Germany"])) is None
+
+
+@pytest.mark.parametrize(
+    ("listed", "wanted"),
+    [
+        ("Zürich, Switzerland", "Zurich, Switzerland"),
+        ("São Paulo, Brazil", "Sao Paulo, Brazil"),
+        ("Montréal, QC", "Montreal, QC"),
+        ("Zurich, Switzerland", "Zürich, Switzerland"),
+    ],
+)
+def test_prefilter_ignores_accents_when_matching_places(
+    session: Session, listed: str, wanted: str
+) -> None:
+    saved = _stored(session, "Analyst", listed)
+    assert prefilter(session, saved, HardConstraints(locations=[wanted])) is None
+
+
+@pytest.mark.parametrize(
+    ("listed", "wanted"),
+    [
+        ("Saint Louis, MO", "St. Louis, MO"),
+        ("St Louis, MO", "St. Louis, MO"),
+        ("St. Paul, MN", "Saint Paul, MN"),
+        ("Ft. Worth, TX", "Fort Worth, TX"),
+        ("Winston Salem, NC", "Winston-Salem, NC"),
+        ("Coeur d\u2019Alene, ID", "Coeur d'Alene, ID"),
+        ("Bos\u200bton, MA", "Boston, MA"),
+        ("St.Louis, MO", "St. Louis, MO"),
+        ("Coeur d\u2018Alene, ID", "Coeur d'Alene, ID"),
+        ("K\u0101ne\u02bbohe, HI", "Kaneohe, HI"),
+        ("O Fallon, MO", "O'Fallon, MO"),
+        ("St. Johns, NL", "St. John's, NL"),
+        ("Winston\u2212Salem, NC", "Winston-Salem, NC"),
+        ("Los Angeles, CA", "L.A., CA"),
+        ("NYC.Manhattan, NY", "New York, NY"),
+        ("L.A., CA", "L.A, CA"),
+        ("東京都, 日本", "東京, 日本"),
+    ],
+)
+def test_prefilter_accepts_other_spellings_of_a_wanted_city(
+    session: Session, listed: str, wanted: str
+) -> None:
+    saved = _stored(session, "Analyst", listed)
+    assert prefilter(session, saved, HardConstraints(locations=[wanted])) is None
+
+
+@pytest.mark.parametrize(
+    ("listed", "wanted"),
+    [
+        ("Saint Paul, MN", "St. Louis, MO"),
+        ("Fort Wayne, IN", "Ft. Worth, TX"),
+        ("Stamford, CT", "St. Louis, MO"),
+        ("Dallas, TX", "L.A., CA"),
+        ("Atlanta, GA", "LA, CA"),
+    ],
+)
+def test_prefilter_still_rules_out_a_different_city(
+    session: Session, listed: str, wanted: str
+) -> None:
+    saved = _stored(session, "Analyst", listed)
+    assert prefilter(session, saved, HardConstraints(locations=[wanted])) is not None
+
+
+def test_an_alias_still_matches_after_an_apostrophe() -> None:
+    limits = HardConstraints(
+        locations=["Barcelona, Spain"], location_aliases={"Barcelona, Spain": ["Hospitalet"]}
+    )
+    assert apply_filters(job(location="L'Hospitalet de Llobregat, Spain"), None, limits).passed
+
+
+def test_prefilter_clears_a_rejection_the_full_filters_saved(session: Session) -> None:
+    """With no model set up, `assess_filters` rejects unread jobs; that must not stick either."""
+    saved = _stored(session, "Analyst", "Dallas, TX")
+    assert not assess_filters(
+        session, saved, HardConstraints(locations=["Boston, MA"])
+    ).filter_passed
+    assert prefilter(session, saved, HardConstraints()) is None
+    assert session.scalars(select(Assessment)).one().filter_passed
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "",
+        "(" * 5000,
+        "A" * 200_000 + ", MA",
+        "Boston, MA\x00‮<script>alert(1)</script>",
+        "((((a+)+)+)+)+$, ZZ",
+        "́́́, MA",
+    ],
+)
+def test_filters_survive_hostile_listed_locations(hostile: str) -> None:
+    constraints = HardConstraints(
+        locations=["Boston, MA", "(x+)+"], excluded_title_words=["senior"]
+    )
+    result = apply_filters(job(title="Senior (x+)+ ‮ Engineer", location=hostile), None, constraints)
+    assert isinstance(result.passed, bool)
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [(None, 45), (None, 120), (40, 45), (None, 0), (120_000, 12_000), (120_000, 80_000)],
+)
+def test_pay_that_cannot_be_a_yearly_range_is_uncertain_not_rejected(
+    low: int | None, high: int
+) -> None:
+    """CH-225: a model may return hourly pay, thousands, or a range that contradicts itself."""
+    fields = JobFields(salary_min_usd=low, salary_max_usd=high)
+    result = apply_filters(job(), fields, HardConstraints(min_salary_usd=90_000))
+    assert result.passed
+    assert any("pay" in note for note in result.uncertain)
+
+
+def test_a_believable_low_yearly_range_still_rejects() -> None:
+    fields = JobFields(salary_min_usd=30_000, salary_max_usd=40_000)
+    assert not apply_filters(job(), fields, HardConstraints(min_salary_usd=90_000)).passed
+
+
+def test_a_graduation_window_that_ends_before_it_starts_is_uncertain() -> None:
+    fields = JobFields(graduation_earliest=date(2028, 1, 1), graduation_latest=date(2026, 1, 1))
+    result = apply_filters(
+        job(), fields, HardConstraints(), Eligibility(graduation=date(2027, 5, 1))
+    )
+    assert result.passed
+    assert any("graduation window" in note for note in result.uncertain)

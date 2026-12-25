@@ -8,6 +8,9 @@ then a few settings:
 - ``busy_timeout`` so a second process waits briefly instead of failing at once
 - SQLCipher's own logging off, so a wrong key doesn't print to the terminal
 
+Connections are opened and closed one at a time (CH-293): the SQLite inside SQLCipher 4.12 (3.51.1)
+can freeze the whole process when one thread closes a connection while another opens one.
+
 Typical use::
 
     engine = open_database(KeychainKeyStore())
@@ -19,15 +22,17 @@ Typical use::
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
 import sqlcipher3
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 from careerhub.core.paths import database_path
+from careerhub.core.search import fold
 from careerhub.core.secrets import KeyStore, get_or_create_database_key, is_valid_database_key
 
 #: How long a connection waits for another process's lock before giving up, in milliseconds.
@@ -35,6 +40,20 @@ BUSY_TIMEOUT_MS = 5_000
 
 # Only the user may read or write the database file (rw-------).
 _PRIVATE_FILE_MODE = 0o600
+
+
+#: Held while a connection is opened or closed. SQLite takes two of its own locks in opposite order
+#: in those two places; the threads then wait for each other for ever, and Python with them.
+_OPENING_OR_CLOSING = threading.RLock()
+
+
+class _Connection(sqlcipher3.Connection):
+    """A connection that is never closed while another one is being opened."""
+
+    def close(self) -> None:
+        """Close the connection, waiting for any other to finish opening or closing."""
+        with _OPENING_OR_CLOSING:
+            super().close()
 
 
 class StorageError(Exception):
@@ -64,11 +83,16 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         raise ValueError("The database key must be 64 lowercase hexadecimal characters.")
 
     def connect() -> sqlcipher3.Connection:
-        conn = sqlcipher3.connect(str(path))
+        with _OPENING_OR_CLOSING:
+            return _open()
+
+    def _open() -> sqlcipher3.Connection:
+        conn = sqlcipher3.connect(str(path), factory=_Connection)
         conn.execute("PRAGMA cipher_log_level = NONE")
         # x'...' passes the key as raw bytes, skipping the slow password-stretching step that
         # only human-chosen passwords need.
         conn.execute(f"PRAGMA key = \"x'{key}'\"")
+        conn.create_function("fold", 1, lambda t: None if t is None else fold(str(t)))
         try:
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
         except sqlcipher3.DatabaseError:
@@ -77,19 +101,14 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
                 f"The database key doesn't open {path.name}. If the key in the Keychain was "
                 "changed or replaced, restore it or restore the database from a backup."
             ) from None
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        _make_private(path)
         return conn
 
     pool: dict[str, Any] = {"poolclass": NullPool} if one_connection_per_use else {}
     engine = create_engine("sqlite://", creator=connect, module=sqlcipher3.dbapi2, **pool)
-
-    @event.listens_for(engine, "connect")
-    def _configure(dbapi_conn: sqlcipher3.Connection, _record: object) -> None:
-        cursor = dbapi_conn.cursor()
-        cursor.execute("PRAGMA foreign_keys = ON")
-        cursor.execute("PRAGMA journal_mode = WAL")
-        cursor.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-        cursor.close()
-        _make_private(path)
 
     # Open one connection now so the file exists (with private permissions) and a wrong key is
     # reported immediately.

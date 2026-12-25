@@ -1,17 +1,20 @@
 {% extends "base.html" %}
-{% from "macros.html" import reactions with context %}
+{% from "macros.html" import reactions, shortcuts with context %}
 {% block content %}
 <p><a href="/today">&larr; Today</a></p>
+{% if listed %}<p class="card" role="status">This job was already in your list, so nothing was added. Its saved link and description stay as they were.</p>{% endif %}
 <article class="card job">
   <p class="where">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}{% if job.salary %} · {{ job.salary }}{% endif %}{% if job.source_credit %} · {{ job.source_credit }}{% endif %}</p>
   <p>{% if job.score is not none %}Fit score <strong>{{ job.score|round|int }}</strong> out of 100{% else %}Not scored yet{% endif %}
      · status: {{ job.status }} · first seen {{ job.first_seen.strftime("%b %d") }}</p>
   <p>{% if job.link %}<a href="{{ job.link }}" rel="noopener noreferrer">Open the posting</a>{% else %}<span class="muted">No safe link to the posting.</span>{% endif %}</p>
   {% if job.deadline %}<p>Application deadline: <strong>{{ job.deadline.strftime("%a %b %d") }}</strong></p>{% endif %}
+  {% if job.visa_flag %}<p><strong>Visa:</strong> {{ job.visa_flag }}</p>{% endif %}
   <ul class="footnotes">{% for note in job.footnotes %}<li class="muted">{{ note }}</li>{% endfor %}</ul>
   {% if job.reaction %}<p>Your reaction: <strong>{{ job.reaction|replace("_", " ") }}</strong></p>{% endif %}
   {{ reactions(job.job_id, csrf, reasons) }}
 </article>
+{{ shortcuts(many=false) }}
 
 <p><a href="/conversation?job={{ job.job_id }}">Ask a question about this job</a></p>
 <form method="post" action="/jobs/{{ job.job_id }}/track" class="inline-form">
@@ -29,11 +32,13 @@
   {% if job.explanation %}
   <p>{{ job.explanation }}</p>
   {% if job.criteria %}
+  <div class="table-scroll" role="region" aria-label="How it scored on each criterion" tabindex="0">
   <table>
     <caption class="muted">How it scored on each criterion</caption>
     <thead><tr><th scope="col">Criterion</th><th scope="col">Score</th><th scope="col">Why</th></tr></thead>
     <tbody>{% for c in job.criteria %}<tr><td>{{ c.get("name", "") }}</td><td>{{ c.get("score", "") }}/10</td><td>{{ c.get("reason", "") }}</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   {% endif %}
   {% else %}<p class="muted">This job has not been scored yet.</p>{% endif %}
 </section>

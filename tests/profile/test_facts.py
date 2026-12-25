@@ -201,3 +201,31 @@ def test_a_malformed_eval_file_is_a_clear_error(tmp_path: Path) -> None:
     with pytest.raises(ProfileEvalError):
         load_cases(tmp_path / "bad.yaml")
     assert isinstance(ProfileFacts(), ProfileFacts)
+
+
+def test_putting_an_earlier_resume_back_uses_its_facts_again(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scoring kept using the other resume's facts, and nothing said so (CH-270)."""
+    from careerhub.profile.extract import file_sha256
+
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    resume = tmp_path / "data" / "inputs" / "resume" / "resume.txt"
+    resume.parent.mkdir(parents=True)
+
+    def skills_now() -> list[str]:
+        facts = accepted_facts(session)
+        return facts.skills if facts else []
+
+    for text in ("Python", "Welding"):
+        resume.write_text(f"Skills: {text}")
+        row = add_extraction(session, facts={"skills": [text]})
+        row.file_sha256 = file_sha256(resume)
+        decide(session, row.id, True)
+        assert skills_now() == [text]
+    resume.write_text("Skills: Python")
+    assert skills_now() == ["Python"]
+    resume.write_text("Skills: something new, not reviewed yet")
+    assert skills_now() == ["Welding"]
+    resume.unlink()
+    assert skills_now() == ["Welding"]

@@ -35,6 +35,16 @@ def propose_source(
     return source
 
 
+def approval_note(session: Session, url: str) -> str:
+    """Say what the user still has to do for the source at `url`."""
+    source = session.scalars(select(Source).where(Source.url == url)).first()
+    if source is not None and source.status == "approved":
+        return "it is already one of your sources"
+    if source is not None and source.status in ("disabled", "rejected"):
+        return "you switched it off; approve it with hub sources to use it"
+    return "proposed; approve it with hub sources"
+
+
 def _get(session: Session, source_id: int) -> Source:
     source = session.get(Source, source_id)
     if source is None:

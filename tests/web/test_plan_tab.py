@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from test_today import add_job  # noqa: F401  (saved-data helper)
 
 from careerhub.core.migrate import migrate
+from careerhub.core.models import PlanBlock
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import Settings, save_settings
 from careerhub.core.storage import open_engine, session_factory
@@ -110,8 +111,9 @@ def test_the_page_is_read_only_and_passes_the_accessibility_checks(session: Sess
     add_job(session, 1, 80)
     c = web(session)
     html = c.get("/plan").text
-    assert check_page(html) == [] and "<form" in html  # only the end-session form
-    assert html.count("<form") == 1
+    # Two forms: "End this session" and "Keep this plan" (CH-241). Loading the page saves nothing.
+    assert check_page(html) == [] and html.count("<form") == 2
+    assert session.query(PlanBlock).count() == 0
 
 
 def test_sources_text_lists_files_by_name_only() -> None:
@@ -131,3 +133,18 @@ def test_jobs_already_reacted_to_are_not_planned_again(session: Session) -> None
     titles = " ".join(b.title for day in view.days for b in day.blocks)
     assert jobs[2].title in titles
     assert jobs[0].title not in titles and jobs[1].title not in titles
+
+
+def test_a_renamed_apple_calendar_is_a_warning_not_free_time(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Renamed:
+        def calendar_names(self) -> list[str]:
+            return ["Work (Google)"]
+
+        def events(self, *_: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr("careerhub.modules.plan.suggest.open_event_kit_store", Renamed)
+    save_settings(Settings(use_apple_calendar=True, apple_calendars=("Work",)))
+    assert "may double-book you" in web(session).get("/plan").text

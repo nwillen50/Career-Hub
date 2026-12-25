@@ -19,10 +19,11 @@ send anything personal to it, and the settings below never route it there.
 
 1. Switch the models on (each asks for the key, hidden, and stores it in the Keychain):
    ```bash
-   uv run hub models add anthropic          # one key switches on Haiku and Sonnet
+   uv run hub models add anthropic
    uv run hub models add gemini --tier free
-   uv run hub models add local              # prints the Ollama steps
+   uv run hub models add local
    ```
+   The Anthropic key switches on both Haiku and Sonnet. The last command prints the Ollama steps.
 2. Copy [`examples/settings.recommended.json`](examples/settings.recommended.json) to
    `~/Library/Application Support/CareerHub/settings.json` (or merge it into yours). It sets the
    routes above and a **$5 monthly budget**.
@@ -33,13 +34,21 @@ send anything personal to it, and the settings below never route it there.
    shows prices and when they were last checked.
 5. In the Anthropic Console, set a **monthly spend limit** as a hard backstop beyond the app's
    budget.
-6. The Mac must be plugged in and awake for the nightly run. The wake schedule (`pmset`) is part of
-   the scheduling work (CH-34).
+6. The Mac must be plugged in for the nightly run, and wake for it: see step 7 of
+   [`setup.md`](setup.md).
 
 ## When something is unavailable
 
-- Gemini's key is missing, or its free-tier rate limit is hit: extraction falls through to the
-  local model, and the nightly report lists "fell back past a model (gemini-free: ProviderError, Nx)".
+- Gemini's key is missing, or its free-tier rate limit is hit: extraction waits and retries a
+  429 once, paces itself to the free tier (8 requests a minute, 250 a day; change them with
+  `requests_per_minute` and `requests_per_day`), stops at the daily cap ("daily limit of 250
+  requests reached; the rest waits for tomorrow"), and a model that fails 3 calls in a row is
+  skipped for 10 minutes, then tried again. Extraction falls through to the
+  next model in the list, the local one, and the nightly report lists "fell back past a model
+  (gemini-free: ProviderError, Nx)".
+- Without Ollama running, reading stops at Gemini's daily cap and the rest waits for the next night. To
+  have Haiku read them instead (it costs money, within your budget), change the route in
+  `settings.json` to `"extract": ["gemini-free", "claude-haiku", "local-8b"]`.
 - Haiku is paused by the monthly budget: tailoring and profile extraction use the local model;
   scoring is essential and keeps running up to the budget ceiling in ADR-0020.
 - The local model is not running: the task reports a problem and is skipped; nothing crashes.

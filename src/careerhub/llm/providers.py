@@ -10,11 +10,13 @@ API keys live in the Keychain under `api_key_name(provider_name)`; use `load_api
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 
 import httpx
 
 from careerhub.core.secrets import KeyStore
+from careerhub.core.settings import check_runs_here
 from careerhub.llm.provider import Destination
 from careerhub.llm.types import LLMRequest, LLMResponse
 
@@ -26,13 +28,37 @@ class ProviderError(Exception):
     """A provider call failed. The message has the status code only, never the response body.
 
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
-    provider's name; it defaults to the message.
+    provider's name; it defaults to the message. `status` is the HTTP status code when the
+    provider replied at all (the router waits and retries once on 429).
     """
 
-    def __init__(self, message: str, reason: str | None = None) -> None:
-        """Keep the message and the short `reason` (the message itself if none is given)."""
+    def __init__(self, message: str, reason: str | None = None, status: int | None = None) -> None:
+        """Keep the message, the short `reason` (the message itself if none) and the `status`."""
         super().__init__(message)
         self.reason = reason or message
+        self.status = status
+
+
+class UnusableReply(ProviderError):
+    """The provider answered, but with no text we can use (blocked, or cut off while thinking).
+
+    It says little about whether the model is healthy, and the tokens it reports were still
+    billed, so they are carried here for the cost log (CH-227).
+    """
+
+    def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        """Keep the message and the tokens the reply says it used."""
+        super().__init__(message, "reply had no usable text")
+        self.input_tokens = input_tokens
+        self.output_tokens = output_tokens
+
+
+def _tokens(usage: object, *names: str) -> int:
+    """Add up the named counts in a reply's usage block; anything missing or odd counts as 0."""
+    if not isinstance(usage, dict):
+        return 0
+    counts = [usage.get(name) for name in names]
+    return sum(n for n in counts if isinstance(n, int) and not isinstance(n, bool) and n > 0)
 
 
 #: What the common HTTP failures usually mean, so a failing model can be diagnosed from the log.
@@ -106,15 +132,22 @@ class _HttpProvider:
             raise ProviderError(f"{self.name}: {reason}", reason) from None
         if reply.status_code != 200:
             reason = describe_status(reply.status_code)
-            raise ProviderError(f"{self.name}: {reason}", reason)
+            raise ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
         try:
             data: dict[str, Any] = reply.json()
         except ValueError:
             raise ProviderError(f"{self.name}: reply was not JSON") from None
+        if not isinstance(data, dict):
+            raise UnusableReply(f"{self.name}: reply had an unexpected shape")
         return data
 
-    def _bad_shape(self) -> ProviderError:
-        return ProviderError(f"{self.name}: reply had an unexpected shape")
+    def _answer(self, text: object, input_tokens: int, output_tokens: int) -> LLMResponse:
+        """Return the reply as a response, or raise `UnusableReply` if it holds no text."""
+        if not isinstance(text, str) or not text.strip():
+            raise UnusableReply(
+                f"{self.name}: reply had an unexpected shape", input_tokens, output_tokens
+            )
+        return LLMResponse(text, self.name, self.model, input_tokens, output_tokens)
 
 
 class AnthropicProvider(_HttpProvider):
@@ -139,18 +172,11 @@ class AnthropicProvider(_HttpProvider):
             body,
             {"x-api-key": self._api_key or "", "anthropic-version": "2023-06-01"},
         )
-        try:
+        text: object = None
+        with suppress(KeyError, TypeError, AttributeError):
             text = "".join(b["text"] for b in data["content"] if b.get("type") == "text")
-            usage = data.get("usage", {})
-            return LLMResponse(
-                text,
-                self.name,
-                self.model,
-                usage.get("input_tokens", 0),
-                usage.get("output_tokens", 0),
-            )
-        except (KeyError, TypeError, AttributeError):
-            raise self._bad_shape() from None
+        usage = data.get("usage")
+        return self._answer(text, _tokens(usage, "input_tokens"), _tokens(usage, "output_tokens"))
 
 
 class OpenAIProvider(_HttpProvider):
@@ -176,24 +202,21 @@ class OpenAIProvider(_HttpProvider):
             },
             headers,
         )
-        try:
-            usage = data.get("usage", {})
-            return LLMResponse(
-                data["choices"][0]["message"]["content"],
-                self.name,
-                self.model,
-                usage.get("prompt_tokens", 0),
-                usage.get("completion_tokens", 0),
-            )
-        except (KeyError, IndexError, TypeError):
-            raise self._bad_shape() from None
+        text: object = None
+        with suppress(KeyError, IndexError, TypeError):
+            text = data["choices"][0]["message"]["content"]
+        usage = data.get("usage")
+        return self._answer(
+            text, _tokens(usage, "prompt_tokens"), _tokens(usage, "completion_tokens")
+        )
 
 
 class LocalProvider(OpenAIProvider):
     """A model running on this Mac (Ollama, LM Studio, llama.cpp) via its OpenAI-style server.
 
     Its destination is LOCAL, so it may see every privacy tier. The URL must point at this
-    machine; anything else is refused, so "local" can't be misconfigured into a leak.
+    machine, and the model must run here (Ollama's "-cloud" models don't); anything else is refused,
+    so "local" can't be misconfigured into a leak.
     """
 
     destination = Destination.LOCAL
@@ -206,10 +229,11 @@ class LocalProvider(OpenAIProvider):
         base_url: str = "http://localhost:11434/v1",
         **kwargs: Any,
     ) -> None:
-        """Create the adapter; raises ValueError if `base_url` isn't on this machine."""
+        """Create the adapter; raises ValueError if it would leave this machine."""
         host = httpx.URL(base_url).host
         if host not in ("localhost", "127.0.0.1", "::1"):
             raise ValueError(f"A local provider must use localhost, not {host!r}.")
+        check_runs_here(model)
         super().__init__(name, model, None, base_url=base_url, **kwargs)
 
 
@@ -233,15 +257,14 @@ class GoogleProvider(_HttpProvider):
         data = self._post(
             f"/models/{self.model}:generateContent", body, {"x-goog-api-key": self._api_key or ""}
         )
-        try:
+        text: object = None
+        with suppress(KeyError, IndexError, TypeError, AttributeError):
             parts = data["candidates"][0]["content"]["parts"]
-            usage = data.get("usageMetadata", {})
-            return LLMResponse(
-                "".join(p.get("text", "") for p in parts),
-                self.name,
-                self.model,
-                usage.get("promptTokenCount", 0),
-                usage.get("candidatesTokenCount", 0),
-            )
-        except (KeyError, IndexError, TypeError):
-            raise self._bad_shape() from None
+            text = "".join(p.get("text", "") for p in parts)
+        usage = data.get("usageMetadata")
+        # Gemini counts its thinking apart from the answer and bills both at the output price.
+        return self._answer(
+            text,
+            _tokens(usage, "promptTokenCount"),
+            _tokens(usage, "candidatesTokenCount", "thoughtsTokenCount"),
+        )

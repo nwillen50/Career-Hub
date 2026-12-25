@@ -49,6 +49,8 @@ class Preset(BaseModel):
     input_per_mtok: float | None = Field(default=None, ge=0)
     output_per_mtok: float | None = Field(default=None, ge=0)
     trains_on_data: bool
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    requests_per_day: int | None = Field(default=None, ge=1)
 
 
 class Catalog(BaseModel):
@@ -107,6 +109,8 @@ def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
         "trains_on_data": preset.trains_on_data,
         "input_per_mtok": preset.input_per_mtok,
         "output_per_mtok": preset.output_per_mtok,
+        "requests_per_minute": preset.requests_per_minute,
+        "requests_per_day": preset.requests_per_day,
     }
     if override is not None:
         values.update(override.model_dump(exclude_none=True))
@@ -141,6 +145,31 @@ def _default_route(task: str, providers: list[ProviderSetting]) -> tuple[list[st
         else "public data: cheapest provider first, local last"
     )
     return names, rule
+
+
+def without_key(settings: Settings, store: KeyStore) -> frozenset[str]:
+    """Return the names of the cloud providers in `settings` that have no saved key."""
+    return frozenset(
+        p.name
+        for p in settings.providers
+        if p.kind != "local" and not store.get(api_key_name(p.name))
+    )
+
+
+def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
+    """Describe the models `task` tries, in order, marking those that can't answer yet."""
+    known = {p.name for p in setup.settings.providers}
+    names = [
+        f"{name} (no key)" if name in keyless or name not in known else name
+        for name in setup.settings.model_routes.get(task, ())
+    ]
+    return " -> ".join(names) or "(no route)"
+
+
+def can_answer(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> bool:
+    """Say whether any model on the route of `task` is set up, with a key if it needs one."""
+    ready = {p.name for p in setup.settings.providers} - keyless
+    return any(name in ready for name in setup.settings.model_routes.get(task, ()))
 
 
 def with_catalog(

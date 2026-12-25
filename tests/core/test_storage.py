@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import stat
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -140,6 +142,40 @@ def test_sqlite_side_files_are_private_too(db_path: Path) -> None:
     assert all(p.exists() for p in side_files)
     for p in [db_path, *side_files]:
         assert stat.S_IMODE(p.stat().st_mode) == 0o600, p.name
+
+
+STRESS = """
+import sys, threading, time
+from pathlib import Path
+from sqlalchemy import text
+from careerhub.core.secrets import new_database_key
+from careerhub.core.storage import open_engine
+engine = open_engine(Path(sys.argv[1]), new_database_key(), one_connection_per_use=True)
+until = time.monotonic() + 8
+def visit():
+    while time.monotonic() < until:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+threads = [threading.Thread(target=visit, daemon=True) for _ in range(3)]
+for thread in threads: thread.start()
+for thread in threads: thread.join()
+print("done")
+"""
+
+
+def test_opening_and_closing_at_the_same_time_never_freezes_the_app(tmp_path: Path) -> None:
+    """Two pages loading at once could stop `hub web` for good (CH-293).
+
+    It runs in its own process, because the freeze stops all of Python, this test included.
+    """
+    done = subprocess.run(
+        [sys.executable, "-c", STRESS, str(tmp_path / "t.db")],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert done.stdout.strip() == "done"
 
 
 def test_a_connection_per_use_engine_serves_other_threads_without_complaint(tmp_path: Path) -> None:

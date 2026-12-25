@@ -1,5 +1,7 @@
 """What the Browse tab shows (CH-187, part 1): every open job, searchable, sortable, and paged.
 
+A job that isn't scored yet is listed too, after the scored ones, and says so (CH-236).
+
 Reads only. The cards are the same ones Today shows, so a reaction here counts the same. Search is
 a plain `LIKE` over the title, company, location, and the job summary: no model is called. The
 page, sort, search text, and grouping live in the URL, so a view can be bookmarked.
@@ -7,16 +9,21 @@ page, sort, search text, and grouping live in the URL, so a view can be bookmark
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, String, case, func, or_, select
+from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, Company, Feedback, Job, Source, utcnow
+from careerhub.core.models import Assessment, Company, Job, Source, utcnow
+from careerhub.core.search import contains
+from careerhub.core.settings import load_settings
+from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -29,7 +36,10 @@ DEFAULT_SORT = "score"
 
 MODES = {"remote": "Remote", "hybrid": "Hybrid", "onsite": "On-site", "unknown": "Not stated"}
 AGES = {"1": "Today", "7": "Past week", "30": "Past month"}
-REACTED = {"hide": "Hide jobs I reacted to", "only": "Only jobs I reacted to"}
+REACTED = {
+    "hide": "Hide jobs I reacted to or track",
+    "only": "Only jobs I reacted to or track",
+}
 
 
 def _score(value: str | None) -> int | None:
@@ -151,35 +161,41 @@ class BrowseView:
         return self.query.page < self.pages
 
 
-def _like(text: str) -> str:
-    """Return `text` as a LIKE pattern that matches it literally anywhere."""
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
+def _posted(now: datetime) -> Any:
+    """Return SQL for the day a job was posted: the source's date, else the user's day we saw it.
+
+    Times are stored in UTC, so the user's offset (as of `now`) is added before taking the day.
+    """
+    offset = now.astimezone(ZoneInfo(load_settings().timezone)).utcoffset() or timedelta()
+    minutes = f"{int(offset.total_seconds() // 60):+d} minutes"
+    return func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at, minutes))
 
 
-def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
+def _filtered(
+    q: BrowseQuery, now: datetime, handled: Collection[int] = ()
+) -> Select[tuple[Any, ...]]:
     """Return the query for open, original jobs matching the search text and the filters."""
     summary = func.json_extract(Job.structured_fields, "$.fields.summary")
     mode = func.json_extract(Job.structured_fields, "$.fields.remote")
     query = (
         select(Job, Assessment)
-        .join(Assessment, Assessment.job_id == Job.id)
+        .join(Assessment, Assessment.job_id == Job.id, isouter=not q.filtered)
         .join(Company, Company.id == Job.company_id)
         .where(Job.status != "closed")
     )
     if q.filtered:  # the jobs the hard filters removed
         query = query.where(Assessment.filter_passed.is_(False))
     else:
-        query = query.where(Assessment.filter_passed.is_(True), Assessment.fit_score.is_not(None))
+        # Every other open job, also one not read or scored yet: no model ran, or a limit was hit.
+        query = query.where(or_(Assessment.id.is_(None), Assessment.filter_passed.is_(True)))
     query = only_visible_copies(query)
     for word in q.text.split():  # every word must appear somewhere
-        pattern = _like(word)
         query = query.where(
             or_(
-                Job.title.ilike(pattern, escape="\\"),
-                Company.name.ilike(pattern, escape="\\"),
-                Job.location.ilike(pattern, escape="\\"),
-                summary.ilike(pattern, escape="\\"),
+                contains(Job.title, word),
+                contains(Company.name, word),
+                contains(Job.location, word),
+                contains(summary, word),
             )
         )
     if q.min_score is not None:
@@ -187,36 +203,43 @@ def _filtered(q: BrowseQuery, now: datetime) -> Select[tuple[Any, ...]]:
     if q.max_score is not None:
         query = query.where(Assessment.fit_score <= q.max_score)
     if q.company:
-        query = query.where(Company.name.ilike(_like(q.company), escape="\\"))
+        query = query.where(contains(Company.name, q.company))
     if q.place:
-        query = query.where(Job.location.ilike(_like(q.place), escape="\\"))
+        query = query.where(contains(Job.location, q.place))
     if q.mode == "unknown":
         query = query.where(or_(mode.is_(None), mode == "unknown"))
     elif q.mode:
         query = query.where(mode == q.mode)
     if q.age:
-        query = query.where(Job.first_seen_at >= now - timedelta(days=int(q.age)))
+        days = 0 if q.age == "1" else int(q.age)
+        today = now.astimezone(ZoneInfo(load_settings().timezone)).date()
+        query = query.where(_posted(now) >= (today - timedelta(days=days)).isoformat())
     if q.source is not None:
         query = query.where(Job.source_id == q.source)
     if q.reacted:
-        seen = select(Feedback.job_id)
-        query = query.where(Job.id.not_in(seen) if q.reacted == "hide" else Job.id.in_(seen))
+        query = query.where(Job.id.not_in(handled) if q.reacted == "hide" else Job.id.in_(handled))
     return cast("Select[tuple[Any, ...]]", query)
 
 
 def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = None) -> BrowseView:
     """Return the cards for one page of `query`, best first unless another sort is chosen."""
     now = now or utcnow()
-    base = _filtered(query, now)
+    # As on Today: also the other postings of a job the user has dealt with.
+    handled = handled_job_ids(session) if query.reacted else set()
+    base = _filtered(query, now, handled)
     total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, -(-total // PAGE_SIZE))
     page = min(query.page, pages)
     deadline = func.json_extract(Job.structured_fields, "$.fields.deadline")
+    posted = _posted(now)
+    today = now.astimezone(ZoneInfo(load_settings().timezone)).date().isoformat()
+    # Deadlines still ahead, soonest first; then jobs without one; then those whose has passed.
+    over = case((deadline.is_(None), 1), (deadline < today, 2), else_=0)
     order: tuple[Any, ...] = {
-        "score": (Assessment.fit_score.desc(), Job.id),
-        "newest": (Job.first_seen_at.desc(), Job.id),
-        "deadline": (deadline.is_(None), deadline, Assessment.fit_score.desc(), Job.id),
-        "company": (func.lower(Company.name), Assessment.fit_score.desc(), Job.id),
+        "score": (Assessment.fit_score.desc().nulls_last(), posted.desc(), Job.id),
+        "newest": (posted.desc(), Job.first_seen_at.desc(), Job.id),
+        "deadline": (over, deadline, Assessment.fit_score.desc(), Job.id),
+        "company": (func.fold(Company.name), Assessment.fit_score.desc(), Job.id),
     }[query.sort]
     page_query = base.order_by(*order).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)
     rows = [(row[0], row[1]) for row in session.execute(page_query)]
@@ -230,6 +253,7 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
                 [str(r) for r in (assessment.filter_results or {}).get("reasons", [])],
             )
             for job, assessment in rows
+            if assessment is not None
         ]  # fmt: skip
         return BrowseView(shown, [], total, pages, first, removed, sources)
     cards = job_cards(build_entries(session, rows, now))

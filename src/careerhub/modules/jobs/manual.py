@@ -4,7 +4,7 @@ Three paths, in this order:
 
 1. **A Greenhouse, Lever, or Ashby posting address**: fetched through that system's public API.
 2. **Any other site (LinkedIn, Handshake, ...)**: the page is *never* fetched or scraped, and no
-   code here may request linkedin.com or joinhandshake.com. The user gives the company and title
+   code here may request a site on the list in `never.py`. The user gives the company and title
    (or they are read from the link's own text); if the job is already known, or is on a company
    board we have an approved source for, that copy is used.
 3. **Otherwise**: the user pastes the description; the job is stored with the original link.
@@ -23,21 +23,24 @@ from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Company, Job, Source
+from careerhub.core.companies import company_by_key, names_of
+from careerhub.core.models import Job, Source
 from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
-from careerhub.modules.jobs.ingest import FetchError
-from careerhub.modules.jobs.store import NormalizedJob, _squash, store_jobs
+from careerhub.modules.jobs.ingest import FetchError, clean_posting
+from careerhub.modules.jobs.never import is_never_requested
+from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
+from careerhub.modules.jobs.targets import TargetsError, load_targets
 
 MANUAL_URL = "manual://added-by-you"
-#: Sites that are never requested, whatever the user pastes.
-NEVER_REQUEST = ("linkedin.com", "joinhandshake.com")
 TIMEOUT_SECONDS = 30.0
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
+#: A site name has at least one dot, like "example.com" (any alphabet).
+_HOST = re.compile(r"^[\w-]+(\.[\w-]+)+\.?$")
 _SLUG = re.compile(r"/([a-z0-9-]+?)-at-([a-z0-9-]+?)-\d{4,}(?:/|\?|$)", re.IGNORECASE)
 
 
@@ -60,17 +63,25 @@ class AddResult:
 
     job: Job
     how: str
+    #: True when the job was in the list before, so nothing new was saved.
+    listed: bool = False
 
 
-def is_never_requested(url: str) -> bool:
-    """Say whether `url` is on a site this program must not request."""
-    text = url.strip()
+def with_scheme(url: str) -> str:
+    """Return `url` with https:// added if it has no scheme ("linkedin.com/jobs/view/1").
+
+    Raises `ManualJobError` for text that can't be a web address, such as "not a link".
+    """
+    url = url.strip()
+    url = url if re.match(r"[a-z][a-z0-9+.-]*://", url, re.I) else "https://" + url
     try:
-        parsed = urlparse(text if "//" in text else "//" + text)  # also catch "linkedin.com/jobs/1"
-        host = (parsed.hostname or "").lower().rstrip(".")
+        parsed = urlparse(url)
+        good = parsed.scheme in ("http", "https") and _HOST.match(parsed.hostname or "")
     except ValueError:
-        return True  # a link that can't be read is never requested
-    return any(host == site or host.endswith("." + site) for site in NEVER_REQUEST)
+        good = None
+    if not good or re.search(r"\s", url):
+        raise ManualJobError("That is not a web address. Copy it from your browser.")
+    return url
 
 
 def classify(url: str) -> PostingRef | None:
@@ -103,7 +114,11 @@ def guess_from_link(url: str) -> tuple[str, str] | None:
 
     Only the text of the address is read; the page is not requested. Returns None if it doesn't fit.
     """
-    match = _SLUG.search(unquote(urlparse(url.strip()).path))
+    try:
+        path = unquote(urlparse(url.strip()).path)
+    except ValueError:  # such as "https://[abc"
+        return None
+    match = _SLUG.search(path)
     if not match:
         return None
     return match.group(1).replace("-", " ").title(), match.group(2).replace("-", " ").title()
@@ -154,17 +169,72 @@ def manual_source(session: Session) -> Source:
     return source
 
 
+def _listed() -> ColumnElement[bool]:
+    """Return the condition for a job the user can still see.
+
+    One from a source they stopped using is hidden (CH-261), so its link can be added again.
+    """
+    return and_(Job.status != "closed", Job.source_id.not_in(stopped_sources()))
+
+
 def find_known(
     session: Session, company: str, title: str, aliases: Mapping[str, str] | None = None
 ) -> Job | None:
-    """Return a stored, open job at `company` with this title (ignoring case and punctuation)."""
+    """Return a stored, open job at `company` with this title (ignoring case and punctuation).
+
+    `company` may be the old name of one that was merged into another.
+    """
+    employer = company_by_key(session, company_key(company, aliases))
+    if employer is None:
+        return None
     rows = session.scalars(
-        select(Job)
-        .join(Company, Job.company_id == Company.id)
-        .where(Company.name_key == company_key(company, aliases), Job.status != "closed")
+        select(Job).where(Job.company_id == employer.id, _listed()).order_by(Job.id)
+    )
+    return next((job for job in rows if squash(job.title) == squash(title)), None)
+
+
+def find_by_link(session: Session, url: str) -> Job | None:
+    """Return a stored, open job with exactly this link."""
+    return session.scalars(
+        select(Job).where(Job.url == url, _listed()).order_by(Job.id).limit(1)
+    ).first()
+
+
+def find_posting(session: Session, ref: PostingRef) -> Job | None:
+    """Return the stored, open job for a public board posting, from its feed or added by link."""
+    rows = session.execute(
+        select(Job, Source)
+        .join(Source, Source.id == Job.source_id)
+        .where(Job.external_id == ref.posting_id, _listed())
         .order_by(Job.id)
     )
-    return next((job for job in rows if _squash(job.title) == _squash(title)), None)
+    for job, source in rows:
+        board = str((source.config or {}).get("board", "")).lower()
+        if source.url == MANUAL_URL or (source.kind == ref.kind and board == ref.board.lower()):
+            return job
+    return None
+
+
+def _name_of_board(session: Session, ref: PostingRef) -> str | None:
+    """Return the company whose job board this is, if it is one of the user's sources or targets.
+
+    Lever and Ashby don't say whose board it is, and a guess from the address ("Acmerobotics") would
+    be a second company beside the real one (CH-280).
+    """
+    board = ref.board.lower()
+    for source in session.scalars(
+        select(Source).where(Source.kind == ref.kind).order_by(Source.id)
+    ):
+        if str((source.config or {}).get("board", "")).lower() == board:
+            return source.name
+    try:
+        targets = load_targets()
+    except TargetsError:
+        return None
+    return next(
+        (t.name for t in targets if t.board_kind == ref.kind and (t.board or "").lower() == board),
+        None,
+    )
 
 
 def _from_company_board(
@@ -175,10 +245,11 @@ def _from_company_board(
     aliases: Mapping[str, str] | None = None,
 ) -> Job | None:
     """Refresh the company's own approved board sources, then look for the job again."""
+    wanted = company_key(company, aliases)
+    employer = company_by_key(session, wanted)
+    names = names_of(employer) if employer is not None else {wanted}
     for source in session.scalars(select(Source).where(Source.status == "approved")):
-        if source.kind in ADAPTERS and company_key(source.name, aliases) == company_key(
-            company, aliases
-        ):
+        if source.kind in ADAPTERS and company_key(source.name, aliases) in names:
             try:
                 ADAPTERS[source.kind](session, source, client, aliases=aliases)
             except FetchError:
@@ -190,6 +261,10 @@ def _from_company_board(
 
 
 def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | None = None) -> Job:
+    try:
+        item = clean_posting(item)
+    except TypeError:
+        raise ManualJobError("The job board gave no title or address for that posting.") from None
     store_jobs(session, manual_source(session), [item], close_missing=False, aliases=aliases)
     job = session.scalars(
         select(Job).where(
@@ -215,18 +290,31 @@ def add_job(
     """
     ref = classify(url)
     if ref is not None:
+        saved = find_posting(session, ref) or find_by_link(session, url)
+        if saved is not None:
+            return AddResult(saved, "already in your list", listed=True)
         try:
-            item = fetch_posting(ref, company, client)
+            item = fetch_posting(ref, company or _name_of_board(session, ref), client)
             return AddResult(_store(session, item, aliases), f"fetched from {ref.kind}")
         except ManualJobError:
             if not (text and text.strip() and company and title):
                 raise  # a closed posting can still be added from pasted text
+    linked = find_by_link(session, url)
+    if linked is not None and not (company and title):
+        return AddResult(linked, "already in your list", listed=True)
     if company and title:
         known = find_known(session, company, title, aliases) or _from_company_board(
             session, company, title, client, aliases
         )
         if known is not None:
-            return AddResult(known, "already in your list from the company's own board")
+            manual = known.source_id == manual_source(session).id
+            origin = "" if manual else " from the company's own board"
+            return AddResult(known, "already in your list" + origin, listed=True)
+        if linked is not None:  # adding it would list one job twice; replacing it could lose one
+            raise ManualJobError(
+                f'That link is already in your list, as "{linked.title}" at {linked.company.name}. '
+                "If this is a different job, use its own link."
+            )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
         item = NormalizedJob(company, digest, title, url, None, text.strip(), {"added": "manual"})

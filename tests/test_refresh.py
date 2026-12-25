@@ -22,7 +22,7 @@ from careerhub.schedule import REFRESH_LABEL, install_plist, render_plist
 def test_refresh_reads_and_filters_new_jobs_but_never_scores_or_backs_up(env: Any) -> None:  # noqa: F811
     engine, data = env
     report = run_refresh(engine, InMemoryKeyStore(), SETTINGS, handler(), NOW)
-    assert (report.new_jobs, report.extracted, report.filtered_out) == (2, 2, 1)
+    assert (report.new_jobs, report.extracted, report.filtered_out) == (2, 1, 1)
     assert report.scored == 0 and report.tailored == 0 and report.profile_facts == 0
     assert report.problems == []
     assert (data / "shortlist" / "index.html").exists()
@@ -110,6 +110,7 @@ def test_the_refresh_job_is_off_until_the_setting_turns_it_on(
     assert sorted(p.name for p in agents.iterdir()) == [
         "com.careerhub.catchup.plist",  # CH-181: written while the nightly requires power
         "com.careerhub.nightly.plist",
+        "com.careerhub.notify.plist",  # CH-233: the one morning notification, on by default
     ]
 
 
@@ -122,5 +123,5 @@ def test_turning_it_on_writes_a_second_plist_without_starting_it(
     out = capsys.readouterr().out
     refresh = plistlib.loads((agents / "com.careerhub.refresh.plist").read_bytes())
     assert refresh["StartCalendarInterval"] == {"Hour": 13, "Minute": 15}
-    assert out.count("It is not running yet") == 3  # nightly, refresh, and the catch-up job
+    assert out.count("It is not running yet") == 4  # nightly, refresh, notification, catch-up
     assert "bootout" in out and "com.careerhub.refresh" in out

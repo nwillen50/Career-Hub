@@ -5,7 +5,10 @@ from pathlib import Path
 import pytest
 
 from careerhub.cli import main
-from careerhub.core.secrets import InMemoryKeyStore
+from careerhub.core.migrate import migrate
+from careerhub.core.models import Person
+from careerhub.core.secrets import InMemoryKeyStore, new_database_key
+from careerhub.core.storage import open_engine, session_factory
 from careerhub.profile import ProfileFileError
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.profile import format_profile, load_profile
@@ -116,3 +119,17 @@ def test_hub_reports_a_broken_file_and_bad_usage(
     assert main(["profile", "show"], store=InMemoryKeyStore()) == 1
     assert "bogus" in capsys.readouterr().out
     assert main(["nope"]) == 2
+
+
+def test_only_linkedin_connections_are_counted_as_such(data: Path, tmp_path: Path) -> None:
+    engine = open_engine(tmp_path / "t.db", new_database_key())
+    migrate(engine)
+    with session_factory(engine)() as session:
+        session.add_all(
+            [
+                Person(full_name="Ana Sample", origin="linkedin_export"),
+                Person(full_name="Theo Sample", origin="alumni_import"),
+            ]
+        )
+        session.commit()
+        assert load_profile(session).connections == 1

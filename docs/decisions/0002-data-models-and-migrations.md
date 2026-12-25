@@ -32,6 +32,10 @@ times are stored, and when each table gets created.
 6. **New migrations are generated, then read by a person.** `new_revision()` compares the models
    with a throwaway encrypted database at the latest migration and writes the difference. Ruff
    fixes and formats the file as it's written, so it passes CI unedited.
+7. **An upgrade is all or nothing** (added Dec 24, 2026, CH-264). `migrate()` opens the transaction
+   itself with `BEGIN IMMEDIATE`, because SQLite's Python driver opens none for `CREATE` and
+   `ALTER`. Before this, a cut-off upgrade left tables without the revision that made them, and
+   every later start failed. A second program that starts during an upgrade waits for it.
 
 ## Evidence
 

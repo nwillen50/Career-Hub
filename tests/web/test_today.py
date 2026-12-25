@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from a11y import check_page
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.migrate import migrate
@@ -17,7 +18,13 @@ from careerhub.core.runlog import finish_run, start_run
 from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import load_settings
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.attention import attention_state
+from careerhub.modules.jobs.applications import track
+from careerhub.modules.jobs.explore import pick_for
+from careerhub.modules.jobs.reactions import react
+from careerhub.modules.plan.weekly import build_tasks
 from careerhub.web.app import create_app
+from careerhub.web.browse_view import BrowseQuery, gather_browse
 from careerhub.web.today import MAX_FOLLOW_UPS, MAX_TOP_JOBS, clean_section, gather_today
 
 TOKEN = "t"
@@ -198,9 +205,9 @@ def test_one_section_at_a_time_is_remembered(session: Session) -> None:
     assert clean_section("<script>") == "all" and clean_section(None) == "all"
 
 
-def test_exploration_says_it_is_not_ready_yet(session: Session) -> None:
+def test_exploration_says_so_when_there_is_no_pick(session: Session) -> None:
     html = web(session).get("/today?section=exploration").text
-    assert "Exploration picks start once Career Hub has learned" in html
+    assert "No pick right now." in html and "Top jobs (" not in html
 
 
 def test_nothing_is_changed_by_reading_today(session: Session) -> None:
@@ -284,3 +291,88 @@ def test_job_card_reads_headline_facts_reason_buttons_then_the_fold_out(session:
     order = ["Boston, MA", "Fit score", "Strong match.", "Interested", "Why it scored"]
     positions = [card.index(text) for text in order]
     assert positions == sorted(positions)
+
+
+def _plan_titles(session: Session) -> list[str]:
+    return [task.title for task in build_tasks(session, ZoneInfo("America/New_York"))]
+
+
+@pytest.mark.parametrize("status", ["applied", "interviewing", "offer", "rejected", "withdrawn"])
+def test_a_job_moved_on_in_the_tracker_leaves_today_the_count_and_the_plan(
+    session: Session, status: str
+) -> None:
+    """Bug CH-235: only reactions counted, so Plan scheduled time to apply again."""
+    tracked, reacted, new = (add_job(session, n, 90 - n) for n in (1, 2, 3))
+    track(session, tracked.id, status)  # from the Tracker, with no reaction
+    react(session, reacted.id, "interested")
+    track(session, reacted.id, status)
+    assert [entry.job_id for entry in gather_today(session).jobs] == [new.id]
+    assert attention_state(session).new_top_jobs == 1
+    assert _plan_titles(session) == ["Apply: Role 3 at Acme"]
+
+
+def test_a_job_still_to_apply_for_stays_in_the_plan_only(session: Session) -> None:
+    for n, status in ((1, "interested"), (2, "reached_out")):
+        track(session, add_job(session, n, 90 - n).id, status)
+    assert gather_today(session).jobs == []
+    assert len(_plan_titles(session)) == 2
+
+
+def test_the_tracker_wins_over_an_older_applied_reaction(session: Session) -> None:
+    job = add_job(session, 1, 90)
+    react(session, job.id, "applied")
+    assert _plan_titles(session) == []
+    track(session, job.id, "interested")  # marked Applied by mistake, then put back
+    assert _plan_titles(session) == ["Apply: Role 1 at Acme"]
+
+
+def test_browse_hides_tracked_jobs_like_reacted_ones(session: Session) -> None:
+    tracked, new = add_job(session, 1, 90), add_job(session, 2, 80)
+    track(session, tracked.id, "applied")
+    for choice, job in (("hide", new), ("only", tracked)):
+        view = gather_browse(session, BrowseQuery.clean({"reacted": choice}))
+        assert [card.entry.job_id for card in view.cards] == [job.id]
+
+
+def test_the_exploration_pick_shows_why_and_can_be_reacted_to(session: Session) -> None:
+    for n in range(1, 6):
+        add_job(session, n, 95 - n)
+    pick = add_job(session, 6, 70, company="Globex")
+    pick.structured_fields = {"fields": {"role_focus": "health <b>data</b>"}}
+    session.commit()
+    client = web(session)
+    assert "No pick right now." in client.get("/today").text
+    pick_for(session, local_today(), [], 1, 55)
+    for path in ("/today", "/today?section=exploration"):
+        html = client.get(path).text
+        assert "A different field from your top jobs: health &lt;b&gt;data" in html
+        assert f'action="/jobs/{pick.id}/react"' in html and "shortcuts.js" in html
+        assert check_page(html) == []
+
+
+def test_a_tracked_jobs_deadline_shows_without_a_score(session: Session) -> None:
+    soon = (local_today() + timedelta(days=1)).isoformat()
+    for n, status in ((1, "interested"), (2, "applied"), (3, None)):
+        job = add_job(session, n, 90, deadline=soon)
+        session.scalars(
+            select(Assessment).where(Assessment.job_id == job.id)
+        ).one().fit_score = None
+        session.commit()
+        if status:
+            track(session, job.id, status)
+    block = web(session).get("/today").text.split("Deadlines this week", 1)[1]
+    assert "Role 1" in block and "Role 2" not in block and "Role 3" not in block
+
+
+def test_follow_ups_only_due_today_are_not_called_overdue(session: Session) -> None:
+    person = Person(full_name="Ben Example")
+    session.add(person)
+    session.flush()
+    now = utcnow()
+    for _ in range(MAX_FOLLOW_UPS + 2):
+        session.add(
+            Interaction(person_id=person.id, occurred_at=now, channel="call", follow_up_due=now)
+        )
+    session.commit()
+    html = web(session).get("/today").text
+    assert "+2 more due<" in html and "more overdue" not in html

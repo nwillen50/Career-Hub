@@ -1,11 +1,16 @@
+{% set was = saved or row %}
 <tr id="app-{{ row.application_id }}"{% if row.overdue %} class="overdue"{% endif %}>
   <td>
     <form id="row-{{ row.application_id }}" method="post" action="/applications/{{ row.application_id }}" hx-post="/applications/{{ row.application_id }}" hx-target="closest tr" hx-swap="outerHTML">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      {# what this page showed, so that only edited fields are saved #}
+      <input type="hidden" name="was_status" value="{{ was.status }}">
+      <input type="hidden" name="was_follow_up" value="{{ was.follow_up }}">
+      <input type="hidden" name="was_next_step" value="{{ was.next_step }}">
     </form>
     {{ row.company }}
   </td>
-  <td><a href="/jobs/{{ row.job_id }}">{{ row.title }}</a></td>
+  <td><a href="/jobs/{{ row.job_id }}">{{ row.title }}</a>{% if row.posting_closed %}<br><span class="muted">The posting has closed</span>{% endif %}</td>
   <td>
     <select name="status" form="row-{{ row.application_id }}" aria-label="Status for {{ row.title }} at {{ row.company }}">
       {% for key, label in status_choices %}<option value="{{ key }}"{% if key == row.status %} selected{% endif %}>{{ label }}</option>{% endfor %}

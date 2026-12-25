@@ -20,6 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from careerhub.core.textfile import decode_text
+
 #: Files bigger than this are refused, so a huge file can't use all memory.
 MAX_FILE_BYTES = 20 * 1024 * 1024
 #: Fewer characters per page than this means the PDF has no real text layer (a scan).
@@ -28,7 +30,9 @@ TEXTUTIL_FORMATS = {".doc", ".rtf", ".odt"}
 SUPPORTED = (".tex", ".pdf", ".docx", ".txt", ".md", *sorted(TEXTUTIL_FORMATS))
 
 
-_COMMENT = re.compile(r"(?<!\\)%.*")
+_COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
+#: A line break: "\\" or "\\[2pt]". Read first, since "\\Python" holds no command "\Python".
+_LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]{0,40}\])?")
 _ENVIRONMENT = re.compile(r"\\(?:begin|end)\{[^}]*\}")
 _COMMAND_WITH_ARG = re.compile(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?\{([^{}]*)\}")
 _BARE_COMMAND = re.compile(r"\\[a-zA-Z]+\*?")
@@ -44,6 +48,15 @@ _ACCENT = re.compile(r"\\(?:([`'^~=.\"])\s*\{?\\?([A-Za-z])\}?|([uvHcrk])\s*\{([
 _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\ae": "æ", r"\AE": "Æ", r"\l": "ł"}
 
 
+#: The end of one argument and the start of the next, or of another command: "}{", "}\\textbf". They
+#: print apart, so they are kept apart; joined ("JordanSample"), a name or a phone number could not
+#: be recognized and removed before a model reads the text (CH-266).
+_NEXT_ARGUMENT = re.compile(r"\}[ \t]*(?=\{|\\[A-Za-z])")
+# "~" and "\," print as a space, but "/~name" is a home page: split, its name would be left behind.
+_SPACES = re.compile(r"(?<![\\/])~|\\[,;: ]")
+_INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar print as nothing
+
+
 def _accented(match: re.Match[str]) -> str:
     """Turn a LaTeX accent command (acute e, cedilla c...) into the accented letter."""
     mark = match.group(1) or match.group(3)
@@ -53,14 +66,17 @@ def _accented(match: re.Match[str]) -> str:
 
 def latex_to_text(source: str) -> str:
     """Reduce LaTeX source to readable text: comments, commands, and braces removed."""
-    text = _ESCAPED.sub(r"\1", _COMMENT.sub("", source))
+    text = _LINE_BREAK.sub("\n", _COMMENT.sub(r"\1", source))
+    text = _ESCAPED.sub(r"\1", text)
     text = _ACCENT.sub(_accented, text)
     for command, letter in _SPECIAL.items():
         text = re.sub(re.escape(command) + r"(?![A-Za-z])\s?", letter, text)
+    text = _INVISIBLE.sub("", _SPACES.sub(" ", text))
     text = _ENVIRONMENT.sub("\n", text)
+    text = _NEXT_ARGUMENT.sub("} ", text)
     for _ in range(5):  # unwrap nested \textbf{\emph{...}}
         text = _COMMAND_WITH_ARG.sub(r"\1", text)
-    text = _BARE_COMMAND.sub(" ", text).replace("\\\\", "\n")
+    text = _BARE_COMMAND.sub(" ", text)
     text = re.sub(r"[{}]", "", text)
     lines = (" ".join(line.split()) for line in text.splitlines())
     return "\n".join(line for line in lines if line)
@@ -106,7 +122,7 @@ def read_document(path: Path) -> DocumentText:
             return _read_docx(path)
         if suffix in TEXTUTIL_FORMATS:
             return _read_with_textutil(path, kind)
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = decode_text(path.read_bytes())
         if suffix == ".tex":
             raw = latex_to_text(raw)
         return DocumentText(raw.replace("\x00", ""), kind, None)
@@ -171,31 +187,94 @@ _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 
 
+#: What a paragraph's pieces read as. Anything else (images, field codes, deleted text) is skipped.
+_BREAKS = {"tab": "\t", "ptab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
+
+
+def _within(element: Any, *names: str) -> bool:
+    """Say whether `element` is inside one of the Word elements called `names`."""
+    return any(a.tag in {f"{{{_W}}}{name}" for name in names} for a in element.iterancestors())
+
+
+def _nearest(element: Any, *names: str) -> Any:
+    """Return the closest element around `element` that is called one of `names`, or None."""
+    wanted = {f"{{{_W}}}{name}" for name in names}
+    return next((a for a in element.iterancestors() if a.tag in wanted), None)
+
+
+def _is_prompt(element: Any) -> bool:
+    """Say whether `element` is in a fill-in field that still shows its prompt ("[Job Title]")."""
+    field = _nearest(element, "sdt")
+    while field is not None:
+        if field.find(f"{{{_W}}}sdtPr/{{{_W}}}showingPlcHdr") is not None:
+            return True
+        field = _nearest(field, "sdt")
+    return False
+
+
+def _paragraph_text(paragraph: Any) -> str:
+    """Return a paragraph's text, with filled-in fields and tracked insertions (CH-270).
+
+    `python-docx` leaves both out. Text boxes anchored in the paragraph are read on their own, and
+    the old place of text that was moved with tracking on is skipped.
+    """
+    parts = []
+    for piece in paragraph.iter():
+        if not isinstance(piece.tag, str) or _nearest(piece, "p") is not paragraph:
+            continue
+        name = piece.tag.removeprefix(f"{{{_W}}}")
+        if name == "t" and not _within(piece, "moveFrom") and not _is_prompt(piece):
+            parts.append(piece.text or "")
+        elif name in _BREAKS and not _within(piece, "tabs"):  # "tabs" sets where the stops are
+            parts.append(_BREAKS[name])
+    return "".join(parts)
+
+
+def _cell_text(cell: Any) -> str:
+    """Return the text of a table cell's own paragraphs (not of tables inside it)."""
+    return " ".join(
+        _paragraph_text(p)
+        for p in cell.iter(f"{{{_W}}}p")
+        if _nearest(p, "tc", "txbxContent") is cell
+    )
+
+
 def _table_lines(table: Any) -> list[str]:
     """Return a table's rows as "cell | cell" lines, then the rows of tables nested in its cells."""
     lines: list[str] = []
-    nested: list[Any] = []
-    for row in table.rows:
-        lines.append(" | ".join(cell.text for cell in row.cells))
-        for cell in row.cells:
-            nested.extend(cell.tables)
-    for inner in nested:
-        lines.extend(_table_lines(inner))
+    above: dict[int, str] = {}  # what each column last said, for cells merged down over rows
+    for row in table.iter(f"{{{_W}}}tr"):
+        if _nearest(row, "tbl", "txbxContent") is not table:
+            continue
+        cells, column = [], 0
+        for cell in row.iter(f"{{{_W}}}tc"):
+            if _nearest(cell, "tr") is not row:
+                continue
+            merged = cell.find(f"{{{_W}}}tcPr/{{{_W}}}vMerge")
+            if merged is None or merged.get(f"{{{_W}}}val") == "restart":
+                above[column] = _cell_text(cell)
+            cells.append(above.get(column, ""))
+            span = cell.find(f"{{{_W}}}tcPr/{{{_W}}}gridSpan")
+            width = "1" if span is None else span.get(f"{{{_W}}}val", "1")
+            column += int(width) if width.isdigit() else 1
+        lines.append(" | ".join(cells))
+    for inner in table.iter(f"{{{_W}}}tbl"):
+        if inner is not table and _nearest(inner, "tbl", "txbxContent") is table:
+            lines.extend(_table_lines(inner))
     return lines
 
 
-def _text_box_lines(document: Any) -> list[str]:
+def _text_box_lines(body: Any) -> list[str]:
     """Return the paragraphs inside text boxes (some resume templates keep skills there).
 
     Word stores each text box twice (a modern copy and a `Fallback` copy); the fallback is skipped.
     Headers and footers are not read: they are usually contact details.
     """
     lines = []
-    for box in document.element.body.iter(f"{{{_W}}}txbxContent"):
+    for box in body.iter(f"{{{_W}}}txbxContent"):
         if any(a.tag == f"{{{_MC}}}Fallback" for a in box.iterancestors()):
             continue
-        for paragraph in box.iter(f"{{{_W}}}p"):
-            lines.append("".join(t.text or "" for t in paragraph.iter(f"{{{_W}}}t")))
+        lines += [_paragraph_text(p) for p in box.iter(f"{{{_W}}}p")]
     return lines
 
 
@@ -203,11 +282,16 @@ def _read_docx(path: Path) -> DocumentText:
     """Extract paragraphs, table cells (nested tables too), and text boxes from a Word file."""
     import docx
 
-    document = docx.Document(str(path))
-    lines = [p.text for p in document.paragraphs]
-    for table in document.tables:
-        lines.extend(_table_lines(table))
-    lines.extend(_text_box_lines(document))
+    body = docx.Document(str(path)).element.body
+    lines = [
+        _paragraph_text(p)
+        for p in body.iter(f"{{{_W}}}p")
+        if _nearest(p, "tbl", "txbxContent") is None
+    ]
+    for table in body.iter(f"{{{_W}}}tbl"):
+        if _nearest(table, "tbl", "txbxContent") is None:
+            lines.extend(_table_lines(table))
+    lines.extend(_text_box_lines(body))
     text = "\n".join(" ".join(line.split()) for line in lines if line.strip())
     return DocumentText(text, "docx", None)
 

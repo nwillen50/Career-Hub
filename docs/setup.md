@@ -1,0 +1,118 @@
+# Set up Career Hub
+
+From nothing to your first shortlist, on a Mac. Plan about 30 minutes, plus the time the first run
+needs to read postings. `uv run hub web` shows the same steps under **Get started** and ticks them off
+as you go.
+
+Want to look around first? `uv run hub demo` opens the app on invented data and touches nothing of
+yours.
+
+## 1. Install
+
+You need macOS and [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/nwillen50/Career-Hub.git
+cd Career-Hub
+uv sync --group dev
+uv run hub web
+```
+
+If you use the menu-bar icon, write `uv sync --group dev --extra menubar` here and after every update:
+without it, uv removes the icon's library again. After an update, also stop and start `hub web`, run
+`uv run hub schedule install` again, and paste the commands it prints.
+
+Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
+encrypted database, in `~/Library/Application Support/CareerHub`. Leave this running and open a second
+terminal window for the next steps.
+
+## 2. Add a model
+
+Follow [`model-setup.md`](model-setup.md): a free Gemini key reads public postings, and Claude Haiku
+scores them against your profile. Then check that they answer:
+
+```bash
+uv run hub models check
+```
+
+## 3. Describe yourself
+
+Copy the three starter files, then edit them in any text editor:
+
+```bash
+HUB="$HOME/Library/Application Support/CareerHub"
+mkdir -p "$HUB/profile" "$HUB/inputs/resume" "$HUB/inputs/transcript" "$HUB/inputs/linkedin"
+cp -n docs/examples/profile.md docs/examples/preferences.yaml docs/examples/rubric.yaml "$HUB/profile/"
+open "$HUB/profile"
+```
+
+| File | What it holds |
+| --- | --- |
+| `profile.md` | Your name (so it can be removed), school, graduation date, skills, interests |
+| `preferences.yaml` | Your rules: places, work modes, minimum pay, words that rule a job out |
+| `rubric.yaml` | What makes a job a good fit, and how much each part counts |
+
+Every option is in the [profile README](../src/careerhub/profile/README.md).
+
+## 4. Add your documents
+
+| Put this | In this folder of `CareerHub` |
+| --- | --- |
+| Your resume (PDF, Word, LaTeX, or text; not a scan) | `inputs/resume/` |
+| Your transcript, if you like | `inputs/transcript/` |
+| LinkedIn's `Connections.csv` (Settings, Data privacy, Get a copy of your data) | `inputs/linkedin/` |
+
+```bash
+uv run hub people import-linkedin
+uv run hub profile ready
+```
+
+The first reads who you know at each company. The second says what is still missing, then switches
+scoring on.
+
+## 5. Choose where jobs come from
+
+```bash
+uv run hub targets add "Company Name"
+```
+
+This follows a company and looks for its public job board.
+
+On the **System status** page, press **Approve** beside each board you want. Nothing is fetched before
+that. You can also paste any job's link under **Browse**, "Add a job by link".
+
+## 6. Run it
+
+```bash
+uv run hub nightly
+```
+
+Then open **Today**. If the list is empty, System status says why under "Problems from the last run".
+
+The nightly run also reads your resume and transcript. Accept or reject what it found on the
+**Profile** page.
+
+## 7. Let it run by itself
+
+```bash
+uv run hub schedule install
+```
+
+It writes the scheduled jobs and prints the commands that start them. Career Hub never starts them
+for you.
+
+At night the Mac must be **plugged in, with the lid open**. It may be asleep if you let it wake
+itself just before the run (once; it asks for your Mac password, and Career Hub never changes this
+for you):
+
+```bash
+sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00
+```
+
+To undo it: `sudo pmset repeat cancel`.
+
+That is two minutes before the default run time; use yours if you changed `nightly_run_time`. It
+replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
+missed run starts when you next open the Mac. While a run works, Career Hub keeps the Mac from going
+to sleep on its own. [`settings.md`](settings.md) lists the times and every other
+setting.

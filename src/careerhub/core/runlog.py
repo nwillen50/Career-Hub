@@ -1,15 +1,19 @@
 """Records each run of a pipeline step in the `run_log` table.
 
 Use `start_run` when a step begins and `finish_run` when it ends. If a run is interrupted, its row
-stays `running`, which is how a later session can tell it never finished.
+stays `running`, which is how `ended_runs` and the next run can tell it never finished.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import RunLog, utcnow
+from careerhub.core.models import LLMUsage, RunLog, utcnow
+from careerhub.core.runlock import run_is_alive
 
 
 def start_run(session: Session, step: str) -> RunLog:
@@ -37,6 +41,64 @@ def close_interrupted_runs(session: Session, step: str) -> int:
     if stuck:
         session.commit()
     return len(stuck)
+
+
+#: A run marked `running` that started this long ago, and has called no model since, was cut off.
+QUIET = timedelta(hours=1)
+#: The steps that hold the run lock while they work (`core/runlock.py`).
+LOCKED_STEPS = ("nightly", "refresh")
+CUT_OFF = "The run was cut off before it finished (the Mac was off or asleep, or it was stopped)."
+
+
+def ended_runs(
+    session: Session, steps: Sequence[str], now: datetime, limit: int = 20
+) -> list[RunLog]:
+    """Return the newest runs of `steps` that are over, also ones that were cut off.
+
+    A run that was cut off keeps the status `running` until the next one starts, so the morning
+    after it looked as if nothing was wrong (CH-262). One that is still working is left out, also
+    when it started hours ago and the Mac slept in between (CH-274).
+    """
+    query = select(RunLog).where(RunLog.step.in_(steps))
+    runs = session.scalars(query.order_by(RunLog.started_at.desc(), RunLog.id.desc()).limit(limit))
+    return [run for run in runs if run.status != "running" or _is_dead(session, run, now)]
+
+
+def why_it_failed(run: RunLog) -> str | None:
+    """Return the reason an ended run failed, or None if it succeeded."""
+    if run.status == "succeeded":
+        return None
+    if run.status == "running":
+        return CUT_OFF
+    return run.error_summary or "The last run failed."
+
+
+def _is_dead(session: Session, run: RunLog, now: datetime) -> bool:
+    """Say whether a `running` run is over: it has shown no sign of life for `QUIET`.
+
+    A run that holds the run lock is alive. Only one can, so that is the newest one still running.
+    """
+    if now - run.started_at < QUIET:
+        return False
+    if run.step in LOCKED_STEPS and run_is_alive():
+        newest = select(RunLog.id).where(RunLog.step.in_(LOCKED_STEPS), RunLog.status == "running")
+        if session.scalar(newest.order_by(RunLog.id.desc()).limit(1)) == run.id:
+            return False
+    recent = select(LLMUsage.id).where(LLMUsage.run_id == run.id, LLMUsage.created_at > now - QUIET)
+    return session.scalar(recent.limit(1)) is None
+
+
+#: The most lines kept for one run, and the most characters of each.
+MAX_LINES, MAX_LINE = 50, 500
+
+
+def save_messages(
+    session: Session, run: RunLog, problems: Sequence[str], notes: Sequence[str]
+) -> None:
+    """Keep a run's problems and notes for System status (they hold no personal data)."""
+    run.problems = [line[:MAX_LINE] for line in problems[:MAX_LINES]]
+    run.notes = [line[:MAX_LINE] for line in notes[:MAX_LINES]]
+    session.commit()
 
 
 def finish_run(

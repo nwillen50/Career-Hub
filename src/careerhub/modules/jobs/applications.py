@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, tzinfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import (
     APPLICATION_STATUSES,
     Application,
@@ -57,6 +58,12 @@ _RANK = {
 }  # fmt: skip
 #: Statuses where nothing more is due (no follow-up or deadline to chase).
 CLOSED_STATUSES = frozenset({"rejected", "withdrawn", "ghosted"})
+#: Statuses where the user has not applied yet, so applying is still worth planning.
+TO_APPLY_STATUSES = frozenset({"interested", "reached_out"})
+#: "Applied" taken back within this time was a mistake, not an application.
+CORRECTION_TIME = timedelta(hours=1)
+#: "Interested" for longer than this after "Applied" was meant, not a slip in the menu.
+SLIP_TIME = timedelta(days=1)
 
 
 class TrackerError(ValueError):
@@ -77,6 +84,8 @@ class TrackerRow:
     next_step: str | None
     deadline: str | None
     location: str | None = None
+    #: True when the posting is gone and the user hasn't applied: there is nothing to apply to.
+    posting_closed: bool = False
 
 
 def track(
@@ -88,6 +97,10 @@ def track(
     commit: bool = True,
 ) -> Application:
     """Start tracking a job, or change its status. "Applied" stamps the date the first time.
+
+    "Applied" can be a mistake, and so can going back from it (CH-289). Back to Interested within
+    `CORRECTION_TIME` removes the date. An older date stays, and holds if Applied is chosen again
+    soon; after more than `SLIP_TIME` as Interested, you applied now and not then.
 
     With `forward_only` (a reaction on a card) the status never moves back: clicking Interested on
     a job you are interviewing for leaves it Interviewing.
@@ -101,8 +114,15 @@ def track(
     if application is None:
         application = Application(job_id=job_id, status=status)
         session.add(application)
+    was = application.status
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
+    stamped = application.applied_at
+    if stamped and was == "interested" and application.status == "applied":
+        if now - application.updated_at > SLIP_TIME:
+            application.applied_at = None
+    elif stamped and application.status == "interested" and now - stamped < CORRECTION_TIME:
+        application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
         application.applied_at = now
     if commit:
@@ -150,28 +170,88 @@ def sync_with_reaction(
 ) -> None:
     """Keep the tracker in line with the newest reaction to a job.
 
-    Interested or Applied start tracking (never moving a status back). If the newest reaction is
-    now "not interested", or none is left (an undo), an application that only the reaction created
-    (still interested or applied, nothing of yours added to it) is removed.
+    Interested or Applied start tracking (never moving a status back). "Not interested" removes an
+    application that is still interested or applied and has nothing of yours added to it.
+    `snapshot` and `restore` take a reaction back.
     """
     if newest in ("interested", "applied"):
         track(session, job_id, newest, forward_only=True, commit=False)
     else:
-        application = session.scalars(
-            select(Application).where(Application.job_id == job_id)
-        ).first()
-        untouched = application is not None and not any(
-            (application.next_step, application.follow_up_due, application.referrer,
-             application.resume_variant)
-        )  # fmt: skip
+        application = _find(session, job_id)
         if (
             application is not None
-            and untouched
+            and _untouched(application)
             and application.status in ("interested", "applied")
         ):
             session.delete(application)
     if commit:
         session.commit()
+
+
+def _find(session: Session, job_id: int) -> Application | None:
+    """Return the application for a job, if it is tracked."""
+    return session.scalars(select(Application).where(Application.job_id == job_id)).first()
+
+
+#: How long ago an application was added or changed decides "over a week" and Ghosted, so an undo
+#: puts these back too.
+_KEPT_TIMES = ("created_at", "updated_at")
+
+
+def snapshot(session: Session, job_id: int) -> dict[str, str | None] | None:
+    """Return what a reaction can change about a job in the tracker (None if it is not tracked)."""
+    session.flush()
+    application = _find(session, job_id)
+    if application is None:
+        return None
+    times = {name: getattr(application, name) for name in ("applied_at", *_KEPT_TIMES)}
+    return {
+        "status": application.status,
+        **{name: moment.isoformat() if moment else None for name, moment in times.items()},
+    }
+
+
+def restore(
+    session: Session,
+    job_id: int,
+    before: dict[str, str | None] | None,
+    after: dict[str, str | None] | None,
+) -> None:
+    """Put a job's tracker entry back to `before`, unless it changed again since `after`.
+
+    An entry the reaction created goes away again, but not once the user added something to it.
+    """
+    if _state(snapshot(session, job_id)) != _state(after) or _state(before) == _state(after):
+        return
+    application = _find(session, job_id)
+    if before is None:
+        if application is not None and _untouched(application):
+            session.delete(application)
+        return
+    if application is None:
+        application = Application(job_id=job_id)
+        session.add(application)
+    application.status = str(before["status"])
+    for name in ("applied_at", *_KEPT_TIMES):
+        moment = before[name]
+        setattr(application, name, datetime.fromisoformat(moment) if moment else None)
+
+
+def _state(entry: dict[str, str | None] | None) -> tuple[str | None, str | None] | None:
+    """Return the part of a snapshot that says whether the entry changed."""
+    return None if entry is None else (entry["status"], entry["applied_at"])
+
+
+def _untouched(application: Application) -> bool:
+    """Say whether the entry holds nothing the user added by hand."""
+    return not any(
+        (
+            application.next_step,
+            application.follow_up_due,
+            application.referrer,
+            application.resume_variant,
+        )
+    )
 
 
 def set_follow_up(session: Session, application_id: int, due: datetime | None) -> Application:
@@ -250,6 +330,7 @@ def tracker_rows(
                 application.next_step,
                 _deadline(job),
                 job.location,
+                job.status == "closed" and application.status in TO_APPLY_STATUSES,
             )
         )
     return rows
@@ -274,17 +355,17 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "interviewing":
         return a.status == "interviewing"
     if view == "deadlines_week":
-        if a.status in CLOSED_STATUSES:
+        if a.status in CLOSED_STATUSES or job.status == "closed":
             return False
         try:
             due = date.fromisoformat((_deadline(job) or "")[:10])  # "...T17:00" is that day
         except ValueError:
             return False
-        return now.date() <= due <= (now + timedelta(days=7)).date()
+        today = user_day(now)
+        return today <= due <= today + timedelta(days=7)
     if view == "interested_stale":
-        return a.status == "interested" and a.created_at <= now - timedelta(
-            days=STALE_INTEREST_DAYS
-        )
+        long_ago = now - timedelta(days=STALE_INTEREST_DAYS)
+        return a.status == "interested" and a.created_at <= long_ago and job.status != "closed"
     if view == "warm_path":
         return bool(warm_paths(session, job.company_id, limit=1, now=now))
     return a.status == "interested"  # "interested"

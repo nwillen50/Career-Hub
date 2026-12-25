@@ -12,10 +12,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.cli import _add_job
+from careerhub.cli import _add_job, main
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Job, Source
-from careerhub.core.secrets import new_database_key
+from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, approve_source, propose_source, store_jobs
 from careerhub.modules.jobs.manual import (
@@ -25,7 +25,9 @@ from careerhub.modules.jobs.manual import (
     classify,
     guess_from_link,
     is_never_requested,
+    with_scheme,
 )
+from careerhub.web.add_job import AddJobForm, add_from_form
 
 LINKEDIN = (
     "https://www.linkedin.com/jobs/view/machine-learning-engineer-at-acme-robotics-3912345678"
@@ -272,6 +274,8 @@ def test_the_command_reports_what_is_missing_and_bad_options(
         "linkedin.com/jobs/view/1",
         "https://joinhandshake.com./x",
         "www.linkedin.com:443/jobs",
+        "https://www.linkedin\u3002com/jobs/view/1",
+        "https://lnkd.in/abc",
     ],
 )
 def test_odd_spellings_of_the_never_request_sites_are_still_never_requested(url: str) -> None:
@@ -374,3 +378,77 @@ def test_hub_jobs_close_asks_first(session: Session, capsys: pytest.CaptureFixtu
     assert _jobs_close(session, False, job.id, ask=lambda prompt: "yes") == 0
     assert _jobs_close(session, True, 999, ask=lambda prompt: "y") == 1
     assert "No job numbered 999" in capsys.readouterr().out
+
+
+def test_one_link_is_one_job(session: Session) -> None:
+    """The same link under another title made a second job."""
+    first = add_job(session, LINKEDIN, "Acme", "Engineer", "Text").job
+    alone = add_job(session, LINKEDIN)
+    assert alone.job.id == first.id and alone.listed
+    with pytest.raises(ManualJobError, match='already in your list, as "Engineer" at Acme'):
+        add_job(session, LINKEDIN, "Acme", "Engineer v2", "Other text")
+    assert first.raw_text == "Text" and session.scalars(select(Job)).all() == [first]
+
+
+@pytest.mark.parametrize("text", ["not a link", "acme", "https://", "ftp://a.b", "https://a b.com"])
+def test_text_that_is_not_a_link_is_refused(text: str) -> None:
+    with pytest.raises(ManualJobError, match="not a web address"):
+        with_scheme(text)
+
+
+@pytest.mark.parametrize(
+    "link", ["example.com/jobs/1", "https://jobs.exämple.de/1", "http://a.b:80/"]
+)
+def test_real_links_are_accepted(link: str) -> None:
+    assert with_scheme(link).endswith(link)
+
+
+def test_no_answer_to_a_question_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ctrl-D at the question printed a traceback."""
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+
+    def no_terminal(prompt: str = "") -> str:
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", no_terminal)
+    assert main(["jobs", "close", "1"], InMemoryKeyStore()) == 1
+    assert "nothing was changed" in capsys.readouterr().out
+
+
+def test_a_board_posting_already_listed_is_found_without_a_request(session: Session) -> None:
+    """The company was guessed from the board's name, so a listed job was added a second time."""
+    ref = classify(GH_URL)
+    assert ref is not None
+    config = {"board": ref.board}
+    board = approve_source(
+        session, propose_source(session, "greenhouse", "Acme Robotics Inc", "u", config).id
+    )
+    store_jobs(session, board, [NormalizedJob("Acme Robotics Inc", ref.posting_id, "Dev", GH_URL)])
+    seen: list[httpx.Request] = []
+    result = add_job(session, GH_URL, client=client({}, seen))
+    assert result.listed and seen == [] and session.query(Job).count() == 1
+
+
+def test_a_board_posting_added_twice_says_so(session: Session) -> None:
+    ref = classify(GH_URL)
+    assert ref is not None
+    record = {"id": ref.posting_id, "title": "Dev", "absolute_url": "https://e.x/1", "content": ""}
+    path = f"boards-api.greenhouse.io/v1/boards/{ref.board}/jobs/{ref.posting_id}"
+    http = client({path: record}, [])
+    first = add_job(session, GH_URL, client=http)
+    again = add_job(session, GH_URL, client=http)
+    assert (first.listed, again.listed, again.job.id) == (False, True, first.job.id)
+
+
+def test_a_saved_link_is_found_even_when_its_text_names_another_title(
+    session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    """A title guessed from the link counted as typed, so the saved link was refused."""
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    job = add_job(session, LINKEDIN, "Acme", "ML Engineer", "Text").job
+    form = AddJobForm(url=LINKEDIN)
+    assert add_from_form(session, form, client({}, [])) == (job.id, True)
+    assert _add_job(session, LINKEDIN, [], client({}, []), stdin=io.StringIO()) == 0
+    assert "Nothing added" in capsys.readouterr().out

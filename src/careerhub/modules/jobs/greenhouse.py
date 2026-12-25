@@ -20,7 +20,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Job, Source
-from careerhub.modules.jobs.ingest import FetchError, ingest_source, retryable_status
+from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -29,6 +29,10 @@ API_BASE = "https://boards-api.greenhouse.io/v1/boards"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 KIND = "greenhouse"
 TIMEOUT_SECONDS = 30.0
+
+
+#: Tags whose start and end each begin a new line of text.
+_NEW_LINE = frozenset("br p li ul ol div tr td th h1 h2 h3 h4 h5 h6".split())
 
 
 class _TextOnly(HTMLParser):
@@ -42,7 +46,11 @@ class _TextOnly(HTMLParser):
         self.parts.append(data)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in ("br", "p", "li", "div", "h1", "h2", "h3", "h4"):
+        if tag in _NEW_LINE:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _NEW_LINE:
             self.parts.append("\n")
 
 
@@ -50,6 +58,7 @@ def html_to_text(content: str) -> str:
     """Turn Greenhouse's HTML-escaped job description into plain text."""
     parser = _TextOnly()
     parser.feed(html.unescape(content))
+    parser.close()  # hands over any text held back at the very end, such as "R&D"
     lines = (line.strip() for line in "".join(parser.parts).splitlines())
     return "\n".join(line for line in lines if line)
 
@@ -96,8 +105,7 @@ def fetch_greenhouse(source: Source, client: httpx.Client | None = None) -> list
             retryable=retryable_status(reply.status_code),
         )
     try:
-        records = reply.json()["jobs"]
-        return [normalize(record, source.name) for record in records]
+        return read_listing(reply.json()["jobs"], lambda record: normalize(record, source.name))
     except (ValueError, KeyError, TypeError):
         raise FetchError("Greenhouse's reply had an unexpected shape.") from None
 

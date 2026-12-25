@@ -5,11 +5,13 @@
 {% if problem %}<section class="card error" role="alert"><p>{{ problem }}</p></section>{% endif %}
 {% if report %}
 <section aria-labelledby="res-h"><h2 id="res-h">Before and after ({{ report.postings }} labeled postings)</h2>
+  <div class="table-scroll" role="region" aria-label="The ranking check" tabindex="0">
   <table>
     <caption class="muted">The ranking check, with the old rubric and the new one</caption>
     <thead><tr><th scope="col">Measure</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
     <tbody>{% for measure, before, after in rows %}<tr><td>{{ measure }}</td><td>{{ before }}</td><td>{{ after }}</td></tr>{% endfor %}</tbody>
   </table>
+  </div>
   <p class="muted">Nothing was changed. To go back, restore the <code>rubric.yaml.before-…</code> copy next to your rubric file.</p>
 </section>
 {% else %}

@@ -7,7 +7,7 @@ on a list, and "done" is the user saying so.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,6 +24,8 @@ CHANNELS = (
     ("other", "Other"),
 )
 MAX_SUMMARY = 1000
+#: The same contact logged again within this time is one double click, not two contacts.
+_SAME_PRESS = timedelta(seconds=10)
 MAX_HOW_KNOWN = 500
 #: Imported alumni tags look like "alumni: Tufts Jumbos"; they are not the user's own words.
 _IMPORTED_PREFIX = "alumni:"
@@ -53,6 +55,19 @@ def log_interaction(
     if len(text) > MAX_SUMMARY:
         raise InteractionError(f"Keep the summary under {MAX_SUMMARY} characters.")
     when = occurred_at or utcnow()
+    twin = session.scalars(
+        select(Interaction)
+        .where(Interaction.person_id == person_id, Interaction.created_at > utcnow() - _SAME_PRESS)
+        .order_by(Interaction.id.desc())
+        .limit(1)
+    ).first()
+    if (
+        occurred_at is None
+        and twin is not None
+        and (twin.channel, twin.summary, twin.follow_up_due)
+        == (channel, text or None, follow_up_due)
+    ):
+        return twin  # the button was pressed twice (CH-287)
     interaction = Interaction(
         person_id=person_id,
         occurred_at=when,

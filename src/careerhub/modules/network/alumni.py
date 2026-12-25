@@ -20,11 +20,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
+from careerhub.core.people import PeopleIndex, different_profiles, employer_before, name_key
 from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
 from careerhub.modules.network.schools import school_key
 from careerhub.profile.files import ProfileFileError
@@ -68,7 +68,7 @@ def _check(table: Table, path: Path, group: str | None) -> None:
     if "company" not in table.mapping:
         problems.append("Company")
     if "group" not in table.mapping and not (group and group.strip()):
-        problems.append("a Group column (or pass --group)")
+        problems.append('a Group column (or add --group "Your school")')
     if problems:
         raise ProfileFileError(f"{path.name} needs {', '.join(problems)}.")
 
@@ -87,6 +87,7 @@ def import_alumni(
     _check(table, path, group)
     created = tagged = unchanged = skipped = 0
     lacked: set[str] = set()
+    people = PeopleIndex(session)
     for row in table.rows:
         name = table.person_name(row)
         company_name = table.get(row, "company")
@@ -103,8 +104,8 @@ def import_alumni(
             continue
         company = _company(session, company_name, aliases)
         email, url = _valid_email(table.get(row, "email")), _valid_url(table.get(row, "url"))
-        person = _find(session, name, company, email, url)
         tag = tag_for(row_group)
+        person = _find(people, name, company, email, url)
         school = table.get(row, "school")
         if person is None:
             extras = "; ".join(
@@ -112,19 +113,18 @@ def import_alumni(
                 for label, value in ((f.replace("_", " "), table.get(row, f)) for f in EXTRA_FIELDS)
                 if value
             )
-            session.add(
-                Person(
-                    full_name=name,
-                    company=company,
-                    title=table.get(row, "title") or None,
-                    email=email or None,
-                    profile_url=url or None,
-                    origin=ORIGIN,
-                    how_known=tag,
-                    notes=extras or None,
-                    schools=[school] if school else None,
-                )
+            person = Person(
+                full_name=name,
+                company=company,
+                title=table.get(row, "title") or None,
+                email=email or None,
+                profile_url=url or None,
+                origin=ORIGIN,
+                how_known=tag,
+                notes=extras or None,
+                schools=[school] if school else None,
             )
+            session.add(person)
             created += 1
         elif tag in _notes(person.how_known):
             unchanged += 1
@@ -133,7 +133,8 @@ def import_alumni(
             person.how_known = f"{person.how_known}; {tag}" if person.how_known else tag
             _add_school(person, school)
             tagged += 1
-        session.flush()  # so a repeat of the same person later in the file is found
+        session.flush()  # gives a new person's company its id
+        people.add(person)  # so a repeat of the same person later in the file is found
     if commit:
         session.commit()
     return AlumniReport(created, tagged, unchanged, skipped, tuple(sorted(lacked)), table.truncated)
@@ -204,31 +205,27 @@ def _same_person(a: str, b: str) -> bool:
     "Ada Sample" and "Augusta Ada Sample" can; "John Smith" and "Jane Smith" cannot (relatives can
     share an email address). Commas and hyphens count as spaces.
     """
-    words_a, words_b = (set(re.split(r"[\s,\-]+", _name_key(n))) - {""} for n in (a, b))
+    words_a, words_b = (set(re.split(r"[\s,\-]+", name_key(n))) - {""} for n in (a, b))
     shorter, longer = sorted((words_a, words_b), key=len)
     return bool(shorter) and shorter <= longer
 
 
-def _name_key(name: str) -> str:
-    """Fold case (all alphabets, not just ASCII) and collapse spaces, so names compare fairly."""
-    return " ".join(name.split()).casefold()
-
-
-def _find(session: Session, name: str, company: Company, email: str, url: str) -> Person | None:
+def _find(people: PeopleIndex, name: str, company: Company, email: str, url: str) -> Person | None:
     """Find an existing person: a matching link or email, or the same name at the same company.
 
     A shared email or link also needs the names to be compatible ("Ada Sample" and "Augusta Ada
     Sample"), because an office address, a copied cell, or a relative's shared address must not
-    merge different people. Names are compared in Python because SQLite folds only ASCII case.
+    merge different people. A namesake with another LinkedIn profile is another person.
     """
-    wanted = _name_key(name)
-    for column, value in ((Person.profile_url, url), (Person.email, email.lower())):
-        if value:
-            for found in session.scalars(select(Person).where(func.lower(column) == value.lower())):
-                if _same_person(found.full_name, name):
-                    return found
-    for found in session.scalars(select(Person).where(Person.company_id == company.id)):
-        if _name_key(found.full_name) == wanted:
+    for found in [*people.with_link(url), *people.with_email(email)]:
+        if _same_person(found.full_name, name):
+            return found
+    namesakes = [p for p in people.named(name) if not different_profiles(url, p.profile_url)]
+    for found in namesakes:
+        if found.company_id == company.id:
+            return found
+    for found in namesakes:  # the list is older than their last move
+        if company.name_key in employer_before(found):
             return found
     return None
 

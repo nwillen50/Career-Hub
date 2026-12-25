@@ -10,6 +10,7 @@ company the user already has. `match_interests` finds companies whose sectors ma
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
@@ -88,6 +89,42 @@ def save_targets(targets: list[Target], path: Path | None = None) -> Path:
     data = TargetsFile(targets=targets).model_dump(mode="json", exclude_none=True)
     write_private(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100))
     return path
+
+
+def copy_targets(targets: list[Target]) -> list[Target]:
+    """Copy `targets` as they are now, to compare with after a long search (`save_changes`)."""
+    return [target.model_copy() for target in targets]
+
+
+def save_changes(before: list[Target], after: list[Target], path: Path | None = None) -> Path:
+    """Save what differs between `before` and `after`, keeping changes made to the file meanwhile.
+
+    A search for job boards takes minutes. Saving the whole list it started with dropped a company
+    followed in the browser during the search (CH-273).
+    """
+    # A hand-written list can hold one name twice (two boards), so the 2nd "Acme" is its own entry.
+    old, now = _by_name(before), _by_name(load_targets(path))
+    for key, target in _by_name(after).items():
+        if key not in old:
+            now.setdefault(key, target)
+        elif key in now:  # not one that was removed meanwhile
+            changed = {
+                name: value
+                for name, value in target.model_dump().items()
+                if value != getattr(old[key], name)
+            }
+            now[key] = now[key].model_copy(update=changed)
+    return save_targets(list(now.values()), path)
+
+
+def _by_name(targets: list[Target]) -> dict[tuple[str, int], Target]:
+    """Index `targets`, in order, by name and which entry with that name it is."""
+    seen: Counter[str] = Counter()
+    found = {}
+    for target in targets:
+        found[target.name, seen[target.name]] = target
+        seen[target.name] += 1
+    return found
 
 
 def merge_import(existing: list[Target], incoming: list[Target]) -> tuple[list[Target], int]:

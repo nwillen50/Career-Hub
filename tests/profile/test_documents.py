@@ -216,3 +216,61 @@ def test_docx_text_boxes_and_nested_tables_are_read_once(tmp_path: Path) -> None
     assert text.count("Skills: Python, SQL") == 1  # the fallback copy is skipped
     assert "Acme Corp | 2024" in text and "Experience" in text
     assert "jane@example.com" not in text  # headers stay skipped
+
+
+def test_docx_fill_in_fields_and_tracked_changes_are_read(tmp_path: Path) -> None:
+    """Word's templates keep text in fill-in fields; it was skipped with no message (CH-270)."""
+    from docx.oxml import parse_xml
+
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    run = "<w:r><w:t>{}</w:t></w:r>"
+    document = docx.Document()
+    document.add_paragraph("EXPERIENCE")
+    field = f"<w:p>{run.format('Research Assistant, Acme')}</w:p>"
+    document.element.body.insert(
+        1, parse_xml(f"<w:sdt {ns}><w:sdtContent>{field}</w:sdtContent></w:sdt>")
+    )
+    line = document.add_paragraph("Skills: ")._p
+    skill = f"<w:sdt {ns}><w:sdtContent>{run.format('Python')}</w:sdtContent></w:sdt>"
+    line.append(parse_xml(skill))
+    line.append(parse_xml(f'<w:ins {ns} w:id="1" w:author="x">{run.format(", SQL")}</w:ins>'))
+    gone = "<w:r><w:delText>, Fax</w:delText></w:r>"
+    line.append(parse_xml(f'<w:del {ns} w:id="2" w:author="x">{gone}</w:del>'))
+    phone = "<w:r><w:t>617</w:t><w:noBreakHyphen/><w:t>555</w:t><w:tab/><w:t>x</w:t></w:r>"
+    line.append(parse_xml(phone.replace("<w:r>", f"<w:r {ns}>", 1)))
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "2025"
+    table.cell(0, 1).paragraphs[0]._p.append(parse_xml(skill.replace("Python", "Tutor")))
+    document.save(str(tmp_path / "r.docx"))
+    assert read_document(tmp_path / "r.docx").text.splitlines() == [
+        "EXPERIENCE",
+        "Research Assistant, Acme",
+        "Skills: Python, SQL617-555 x",
+        "2025 | Tutor",
+    ]
+
+
+def test_docx_prompts_are_left_out_and_merged_cells_repeat_their_label(tmp_path: Path) -> None:
+    from docx.oxml import parse_xml
+
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    document = docx.Document()
+    document.add_paragraph("Python, SQL")
+    prompt = (
+        f"<w:p {ns}><w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>"
+        "<w:r><w:t>[Job Title] at [Company]</w:t></w:r></w:sdtContent></w:sdt></w:p>"
+    )
+    document.element.body.insert(1, parse_xml(prompt))
+    table = document.add_table(rows=3, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 1)).text = "Courses"
+    table.cell(0, 2).merge(table.cell(1, 2)).text = "3.9"
+    table.cell(1, 0).merge(table.cell(2, 0)).text = "Fall 2024"
+    table.cell(1, 1).text, table.cell(2, 1).text = "CS 101 A", "CS 102 B"
+    table.cell(2, 2).text = "4.0"
+    document.save(str(tmp_path / "r.docx"))
+    assert read_document(tmp_path / "r.docx").text.splitlines() == [
+        "Python, SQL",
+        "Courses | 3.9",
+        "Fall 2024 | CS 101 A | 3.9",
+        "Fall 2024 | CS 102 B | 4.0",
+    ]

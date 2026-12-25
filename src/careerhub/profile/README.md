@@ -10,6 +10,14 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `rubric` | `rubric.yaml`: versioned criteria, weights, descriptions | CH-57 | Built |
 | `inputs` | Finds the LaTeX resume and the transcript PDF | CH-57 | Built |
 | `profile` | `load_profile()` assembles everything; `format_profile()` prints it | CH-57 | Built |
+| `documents` | Reads the text of a resume or transcript: PDF, Word, LaTeX, text | CH-90 | Built |
+| `extract` | Resume and transcript into facts for you to review | CH-91 | Built |
+| `facts` | Accept or reject those facts; scoring uses only accepted ones | CH-110 | Built |
+| `eligibility` | Your highest degree, graduation date, and work authorization | CH-113 | Built |
+| `readiness` | Whether the profile is complete enough to switch scoring on | CH-102 | Built |
+| `changes` | Whether a profile edit is big enough to score jobs again | CH-115 | Built |
+| `redact` | Removes your name and contact details from text before a model sees it | CH-107 | Built |
+| `evals` | `run_profile_eval`: how well made-up resumes and transcripts are read | CH-110 | Built |
 
 ## Files (in the data folder, `profile/`)
 
@@ -36,7 +44,7 @@ hard_constraints:
   onsite_ok: true     # onsite jobs pass only in one of your locations
   min_salary_usd: 90000
   excluded_companies: [Acme]
-  excluded_title_words: [senior]
+  excluded_title_words: [senior, vice president]   # a phrase matches only as a phrase
 timeline: {earliest_start: 2027-06-01}
 weekly_time_budget_hours: 6
 company_aliases: {"Old Name Labs": "New Name"}   # optional; loops are rejected
@@ -48,10 +56,11 @@ See [ADR-0008](../../../docs/decisions/0008-profile-files.md).
 
 ## LinkedIn import
 
-`import_connections(session)` reads `inputs/linkedin/Connections.csv` (an unzipped LinkedIn data
+`hub people import-linkedin [file]` (`import_connections(session)`) reads `inputs/linkedin/Connections.csv` (an unzipped LinkedIn data
 export; the notes lines before the header row are skipped). People are matched by profile URL, or
 by name and company, so re-importing adds no duplicates. It refreshes only title, company, and
-email; your notes and "how I know them" are never touched, and nobody is deleted. A missing file
+email (a blank email never replaces one you typed, and a blank cell never
+erases anything on someone from your alumni list); your notes and "how I know them" are never touched, and nobody is deleted. A missing file
 returns `ImportReport(found=False)`. No scraping: the export is the supported path (PRD).
 
 ## `hub profile show`
@@ -75,7 +84,10 @@ See [ADR-0009](../../../docs/decisions/0009-profile-assembly.md).
 `internship_rank_penalty: 1` (0 to 10; ranks internships lower without changing scores), and
 `work_authorization: us_citizen | work_authorized | needs_sponsorship` (so jobs that require US
 citizenship can be checked; unset, they are only marked uncertain). `eligibility.py` reads your
-highest degree and expected graduation date from `profile.md` and your accepted facts.
+highest degree and expected graduation date from `profile.md` and your accepted facts. A degree it
+can't read (write "BBA" or "Bachelor of ...", not only the subject) may be your highest, so then no job is
+filtered for its degree. A US citizen or someone authorized to work there can always work in the US,
+whatever `work_rights` says.
 
 ## Reading documents (`documents.py`)
 
@@ -149,7 +161,9 @@ truth: nothing else has its own default hours.
 meaningfully: a list item (skill, school, location, date) added, removed, or changed by more than
 `score_typo_distance` letters (default 2), or at least `score_free_text_change_percent` (default 5)
 of the words in About or the accepted resume facts changed since the snapshot. Small edits add up.
-`hub profile show` says whether the next run will re-score and why; `hub score --all` forces it.
+`hub profile show` says whether the next run will re-score and why; `hub score --all` forces it, and
+removes saved model answers so every job gets a new one. Any change to `rubric.yaml` also counts, with
+or without a new `version` (CH-285).
 
 The snapshot holds only what a model would be sent (it goes through `personal_text`: no name, email,
 phone, or link), is written whole-or-not-at-all, and its epoch starts at the current time so a lost
@@ -158,6 +172,10 @@ file never reuses an old epoch. Numbers and dates in a line, and short or symbol
 scores and tailors existing jobs once more, because the input hash now carries the epoch.
 One decisive edit inside a long About or facts text waits until the 5 percent is reached;
 `hub score --all` forces it sooner.
+
+Accepted facts take at most 3,000 characters of a prompt. When there are more, projects, courses and each
+job's points are shortened; education, GPA, skills and awards come first. The pages where you review
+facts show all of them.
 
 ## Education from the resume (CH-212)
 

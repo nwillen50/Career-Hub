@@ -4,28 +4,37 @@ LinkedIn's export has no API behind it: the user downloads it and unzips it into
 `inputs/linkedin/` in the data folder. `Connections.csv` starts with a few lines of notes, then a
 header row (`First Name,Last Name,URL,Email Address,Company,Position,Connected On`).
 
-Re-importing is safe: a person is matched by profile URL (or, without one, by name and company),
-and only fields that come from LinkedIn (title, company, email) are refreshed. Notes and "how I
-know them" written by the user are never touched, and nobody is ever deleted.
+Run it with `hub people import-linkedin` (CH-231). Re-importing is safe: a person is matched by
+profile URL (or, without one, by name and company), and only fields that come from LinkedIn (title,
+company, email) are refreshed. LinkedIn leaves most emails blank, so a blank one never replaces an
+email the user typed. Notes and "how I know them" written by the user are never touched, and nobody
+is ever deleted.
 """
 
 from __future__ import annotations
 
 import csv
+import io
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import get_or_create_company
 from careerhub.core.models import Company, Person
+from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
+from careerhub.core.people import PeopleIndex, different_profiles, note_move
+from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
 
 CONNECTIONS_FILENAME = "Connections.csv"
 ORIGIN = "linkedin_export"
-_HEADER_START = "first name"
+#: The header row, quoted or not, and what separates its columns (Excel may save ";" or tabs).
+_HEADER = re.compile(r'^(?P<row>"?First Name"?(?P<delimiter>[,;\t]))', re.I | re.M)
 
 
 @dataclass(frozen=True)
@@ -44,81 +53,108 @@ def connections_path() -> Path:
     return data_dir() / "inputs" / "linkedin" / CONNECTIONS_FILENAME
 
 
-def import_connections(session: Session, path: Path | None = None) -> ImportReport:
+def import_connections(
+    session: Session, path: Path | None = None, aliases: Mapping[str, str] | None = None
+) -> ImportReport:
     """Read `Connections.csv` and add or refresh people. A missing file is reported, not raised.
 
+    `aliases` are the user's company aliases, so people at an old company name join the new one.
+
     Raises:
-        ProfileFileError: the file exists but has no recognizable header row.
+        ProfileFileError: the file exists but can't be read, or has no recognizable header row.
 
     """
     path = path or connections_path()
     if not path.exists():
         return ImportReport(found=False)
     created = updated = unchanged = skipped = 0
-    for row in _read_rows(path):
+    rows, people = _read_rows(path), PeopleIndex(session)
+    for row in rows:
         name = f"{row.get('First Name', '')} {row.get('Last Name', '')}".strip()
         if not name:
             skipped += 1
             continue
-        company = _get_or_create_company(session, row.get("Company", ""))
-        person = _find_person(session, name, row.get("URL", ""), company)
-        wanted = {
+        employer, url = row.get("Company", ""), row.get("URL", "").strip()
+        # An alias added since the last import must still find people saved under the old name.
+        keys = {company_key(employer), company_key(employer, aliases)} - {""}
+        company = get_or_create_company(session, employer, aliases)
+        person = _find_person(people, name, url, company, keys)
+        wanted: dict[str, Any] = {
             "title": row.get("Position", "").strip() or None,
             "email": row.get("Email Address", "").strip() or None,
             "company": company,
+            "profile_url": url or None,
         }
+        if person is not None:
+            # LinkedIn's blanks never erase an email or address, or anything on a person who came
+            # from another list. On its own people a blank company means they left the job.
+            ours = ("email", "profile_url") if person.origin == ORIGIN else tuple(wanted)
+            wanted.update({f: getattr(person, f) for f in ours if wanted[f] is None})
         if person is None:
-            session.add(
-                Person(
-                    full_name=name,
-                    profile_url=row.get("URL", "").strip() or None,
-                    origin=ORIGIN,
-                    **wanted,
-                )
-            )
+            person = Person(full_name=name, origin=ORIGIN, **wanted)
+            session.add(person)
             created += 1
         elif any(getattr(person, field) != value for field, value in wanted.items()):
+            if person.company is not company:
+                note_move(person)
             for field, value in wanted.items():
                 setattr(person, field, value)
             updated += 1
         else:
             unchanged += 1
+        people.add(person)
     session.commit()
     return ImportReport(True, created, updated, unchanged, skipped)
 
 
 def _read_rows(path: Path) -> list[dict[str, str]]:
     """Return the data rows, skipping the notes that come before the header."""
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
-    start = next(
-        (i for i, line in enumerate(lines) if line.lower().startswith(_HEADER_START)), None
-    )
-    if start is None:
+    try:
+        text = decode_text(path.read_bytes())
+    except OSError as error:
+        raise ProfileFileError(f"{path.name} can't be opened ({type(error).__name__}).") from None
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    header = _HEADER.search(text)
+    if header is None:
         raise ProfileFileError(f"{path.name} has no header row starting with 'First Name'.")
-    return [
-        {key: (value or "") for key, value in row.items() if key}
-        for row in csv.DictReader(lines[start:])
-    ]
+    try:
+        # A StringIO rather than a list of lines: only the CSV reader knows which line breaks end
+        # a row and which are inside a quoted job title.
+        table = csv.DictReader(
+            io.StringIO(text[header.start("row") :], newline=""), delimiter=header["delimiter"]
+        )
+        return [{key: (value or "") for key, value in row.items() if key} for row in table]
+    except csv.Error:
+        raise ProfileFileError(f"{path.name} can't be read as a table (CSV).") from None
 
 
-def _get_or_create_company(session: Session, name: str) -> Company | None:
-    """Return the company called `name` (creating it), or None for a blank name."""
-    return get_or_create_company(session, name)
+def _find_person(
+    people: PeopleIndex, name: str, url: str, company: Company | None, keys: set[str]
+) -> Person | None:
+    """Find an existing person by profile URL, else by name and company.
 
+    `company` is where the row's employer belongs now, after merges and aliases; `keys` are its
+    names, which find someone saved under the old one.
 
-def _find_person(session: Session, name: str, url: str, company: Company | None) -> Person | None:
-    """Find an existing person by profile URL, else by name and company (LinkedIn-sourced only)."""
-    url = url.strip()
+    The person may come from another list, such as alumni. With no company to go by, a name alone
+    is only enough for someone LinkedIn already gave us.
+    """
     if url:
-        found = session.scalars(select(Person).where(Person.profile_url == url)).first()
-        if found is not None:
-            return found
-    query = select(Person).where(Person.full_name == name, Person.origin == ORIGIN)
-    if company is None:
-        query = query.where(Person.company_id.is_(None))
-    else:
-        query = query.where(Person.company_id == company.id)
-    if url:
-        # A different URL means a different person who happens to share a name.
-        query = query.where(Person.profile_url.is_(None))
-    return session.scalars(query).first()
+        found = people.with_link(url)
+        if found:
+            return found[0]
+    for person in people.named(name):
+        # A different profile means a different person who happens to share a name. Every link in
+        # LinkedIn's own file is a profile; an alumni list may give a personal website instead.
+        from_linkedin = person.origin == ORIGIN
+        if url and person.profile_url:
+            if from_linkedin or different_profiles(url, person.profile_url):
+                continue
+        if company is None:
+            if person.company is None and from_linkedin:
+                return person
+        elif person.company is not None and (
+            person.company.id == company.id or person.company.name_key in keys
+        ):
+            return person
+    return None

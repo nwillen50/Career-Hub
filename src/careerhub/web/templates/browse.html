@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import job_card with context %}
+{% from "macros.html" import job_card, shortcuts with context %}
 {% block content %}
 <form method="get" action="/browse" class="card" role="search">
   <p>
@@ -31,7 +31,7 @@
       <label for="source">Source</label>
       <select id="source" name="source"><option value="">Any</option>{% for id, name in view.sources %}<option value="{{ id }}"{% if id == view.query.source %} selected{% endif %}>{{ name }}</option>{% endfor %}</select>
       <label for="reacted">Reactions</label>
-      <select id="reacted" name="reacted"><option value="">Show all (Today hides jobs you reacted to)</option>{% for key, label in reacted_options.items() %}<option value="{{ key }}"{% if key == view.query.reacted %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <select id="reacted" name="reacted"><option value="">Show all (Today hides jobs you reacted to or track)</option>{% for key, label in reacted_options.items() %}<option value="{{ key }}"{% if key == view.query.reacted %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
     </p>
     <p><label><input type="checkbox" name="filtered" value="1"{% if view.query.filtered %} checked{% endif %}> Show jobs your filters removed, with the reason</label></p>
   </fieldset>
@@ -40,10 +40,12 @@
     {% if view.query.text or view.query.has_filters %}<a href="/browse">Clear search and filters</a>{% endif %}
   </p>
 </form>
+<p><a href="/add-job">Add a job by link</a></p>
 <p><a href="/browse/label">Label postings for the ranking checks</a></p>
 <p class="muted" role="status">{{ view.total }} open job{{ "s" if view.total != 1 }}{% if view.query.text %} match “{{ view.query.text }}”{% endif %}{% if view.query.filtered %} (removed by your filters){% endif %}. Page {{ view.query.page }} of {{ view.pages }}.</p>
 <section aria-labelledby="jobs-h">
   <h2 id="jobs-h">Jobs</h2>
+  {% if view.cards %}{{ shortcuts() }}{% endif %}
   {% if view.query.group %}
     {% for country in place_groups %}
     <h3>{{ country.name }} ({{ country.count }})</h3>
@@ -62,7 +64,7 @@
   </ul>
   {% endif %}
   {% if not view.cards and not view.filtered_rows %}
-  <p class="card">{% if view.query.text or view.query.has_filters %}No jobs match. <a href="/browse">Clear the search and filters</a>.{% else %}Nothing ranked yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.{% endif %}</p>
+  <p class="card">{% if view.query.text or view.query.has_filters %}No jobs match. <a href="/browse">Clear the search and filters</a>.{% else %}No jobs yet. Check that a source is approved and the nightly run finished, in <a href="/status">System status</a>.{% endif %}</p>
   {% endif %}
 </section>
 {% if view.pages > 1 %}

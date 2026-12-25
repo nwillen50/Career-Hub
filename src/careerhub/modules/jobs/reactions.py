@@ -2,8 +2,8 @@
 
 A reaction is saved in the `feedback` table; the newest one for a job is the one that counts. It
 can be undone for a few seconds. Reactions hide a job from Today and are counted for the shortlist
-precision metric; they never change a stored score. (They will feed the interest model that picks
-exploration jobs, which is not built yet.)
+precision metric; they never change a stored score. They also steer the daily exploration pick
+(`explore.py`).
 """
 
 from __future__ import annotations
@@ -14,8 +14,14 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import REACTIONS, REASONS, Feedback, Job, utcnow
-from careerhub.modules.jobs.applications import sync_with_reaction
+from careerhub.core.models import REACTIONS, REASONS, Application, Feedback, Job, utcnow
+from careerhub.modules.jobs.applications import (
+    TO_APPLY_STATUSES,
+    restore,
+    snapshot,
+    sync_with_reaction,
+)
+from careerhub.modules.jobs.same_job import with_other_postings
 
 #: How long after reacting the user may undo it.
 UNDO_SECONDS = 10
@@ -44,8 +50,10 @@ def react(
     row = Feedback(job_id=job_id, reaction=reaction, reason=reason or None)
     session.add(row)
     session.flush()
+    before = snapshot(session, job_id)
     # one commit for the reaction and the tracker change, so they never disagree (CH-142)
     sync_with_reaction(session, job_id, reaction, commit=False)
+    row.tracker_change = {"before": before, "after": snapshot(session, job_id)}
     session.commit()
     return row
 
@@ -65,10 +73,23 @@ def undo(
     target = session.scalars(query.order_by(Feedback.id.desc()).limit(1)).first()
     if target is None or now - target.created_at > timedelta(seconds=UNDO_SECONDS):
         return False
+    change = target.tracker_change
+    newer = session.scalars(
+        select(Feedback)
+        .where(Feedback.job_id == job_id, Feedback.id > target.id)
+        .order_by(Feedback.id)
+        .limit(1)
+    ).first()
     session.execute(delete(Feedback).where(Feedback.id == target.id))
     session.flush()
+    if newer is not None:
+        # A newer reaction stands. If it is undone too, it goes back to before this one.
+        if change is not None and newer.tracker_change is not None:
+            newer.tracker_change = {**newer.tracker_change, "before": change["before"]}
+    elif change is not None:
+        restore(session, job_id, change["before"], change["after"])
+    session.flush()  # before expiring, which would drop changes not written yet
     session.expire_all()
-    sync_with_reaction(session, job_id, current_reaction(session, job_id), commit=False)
     session.commit()
     return True
 
@@ -78,19 +99,56 @@ def reacted_job_ids(session: Session) -> set[int]:
     return set(session.scalars(select(Feedback.job_id).distinct()))
 
 
-def settled_job_ids(session: Session) -> set[int]:
-    """Return jobs whose newest reaction is "applied" or "not interested" (nothing left to plan).
+def handled_job_ids(session: Session, settled: set[int] | None = None) -> set[int]:
+    """Return jobs the user has reacted to or tracks: they are not news, so Today leaves them out.
 
-    A job marked only "interested" is not settled: the user may still want to apply.
+    A job can be tracked without a reaction, from the Tracker (CH-235). Other postings of the job
+    count too (CH-260), except a repost of one the user is still interested in: that is good news.
+    A page that has `settled_job_ids` already can pass them, so they aren't worked out twice.
+    """
+    handled = reacted_job_ids(session) | set(session.scalars(select(Application.job_id)))
+    settled = settled_job_ids(session) if settled is None else settled
+    return with_other_postings(session, handled - settled) | settled
+
+
+def applied_job_ids(session: Session) -> set[int]:
+    """Return jobs applied for (or further along), by the Tracker or, without one, a reaction.
+
+    Other sources' postings of the job count too.
+    """
+    return with_other_postings(session, _applied(session))
+
+
+def _applied(session: Session) -> set[int]:
+    """Return the postings the user applied for, each only under its own id."""
+    tracked = {
+        row.job_id: row.status not in TO_APPLY_STATUSES
+        # Withdrawn before ever applying is not an application.
+        and not (row.status == "withdrawn" and row.applied_at is None)
+        for row in session.scalars(select(Application))
+    }
+    newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
+    reacted = session.scalars(
+        select(Feedback.job_id).where(Feedback.id.in_(newest), Feedback.reaction == "applied")
+    )
+    applied = {job_id for job_id, is_applied in tracked.items() if is_applied}
+    return applied | {job_id for job_id in reacted if job_id not in tracked}
+
+
+def settled_job_ids(session: Session) -> set[int]:
+    """Return jobs with nothing left to plan: applied for (or further), or not interested.
+
+    The Tracker's status wins over an "applied" reaction, because the user may have changed it there
+    since (CH-235). A job that is only "interested" or "reached out" is not settled: the user may
+    still want to apply. Other postings of a settled job are settled too, reposts included (CH-260).
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
-    return set(
-        session.scalars(
-            select(Feedback.job_id).where(
-                Feedback.id.in_(newest), Feedback.reaction.in_(("applied", "not_interested"))
-            )
-        )
+    declined = select(Feedback.job_id).where(
+        Feedback.id.in_(newest), Feedback.reaction == "not_interested"
     )
+    over = select(Application.job_id).where(Application.status.not_in(TO_APPLY_STATUSES))
+    settled = _applied(session) | set(session.scalars(over)) | set(session.scalars(declined))
+    return with_other_postings(session, settled, reposts=True)
 
 
 def current_reaction(session: Session, job_id: int) -> str | None:

@@ -31,6 +31,7 @@ from careerhub.modules.proposals import (
     propose,
     reject,
     render_diff,
+    reopen,
 )
 from careerhub.profile.files import load_preferences, preferences_path
 from careerhub.web.app import create_app
@@ -272,3 +273,51 @@ def test_accept_and_reject_buttons_name_their_suggestion(session: Session) -> No
     propose(session, SALES)
     page = web(session, reply("ok")).get("/conversation").text
     assert 'aria-label="Accept: Add &#39;sales&#39; to excluded title words"' in page
+
+
+def test_asking_again_refreshes_a_suggestion_that_went_out_of_date(session: Session) -> None:
+    """Accepting one change made the other impossible to accept, for good (CH-269)."""
+    senior = PreferenceChange(key="excluded_title_words", action="add", value="senior")
+    first, second = propose(session, SALES), propose(session, senior)
+    accept(session, first.id)
+    with pytest.raises(ProposalError, match="press Accept again"):
+        accept(session, second.id)
+    again = propose(session, senior)
+    assert again.id == second.id and "sales" in (again.diff or "")
+    accept(session, again.id)
+    saved = load_preferences()
+    assert saved and saved.hard_constraints.excluded_title_words == ["intern", "sales", "senior"]
+
+
+def test_a_stale_suggestion_can_be_accepted_after_a_second_look(session: Session) -> None:
+    """The refused one shows today's before and after, so pressing Accept again works (CH-289)."""
+    senior = PreferenceChange(key="excluded_title_words", action="add", value="senior")
+    first, second = propose(session, SALES), propose(session, senior)
+    accept(session, first.id)
+    with pytest.raises(ProposalError):
+        accept(session, second.id)
+    assert "sales" in (second.diff or "")
+    assert accept(session, second.id).status == "accepted"
+
+
+def test_a_reopened_suggestion_can_be_accepted(session: Session) -> None:
+    senior = PreferenceChange(key="excluded_title_words", action="add", value="senior")
+    first, second = propose(session, SALES), propose(session, senior)
+    reject(session, first.id)
+    accept(session, second.id)
+    accept(session, reopen(session, first.id).id)
+    saved = load_preferences()
+    assert saved and saved.hard_constraints.excluded_title_words[-2:] == ["senior", "sales"]
+
+
+def test_a_declined_change_is_not_suggested_again_in_other_letters(session: Session) -> None:
+    reject(session, propose(session, SALES).id)
+    with pytest.raises(ProposalError, match="declined that change"):
+        propose(session, SALES.model_copy(update={"value": "Sales"}))
+
+
+def test_asking_again_in_other_letters_keeps_the_suggestion_acceptable(session: Session) -> None:
+    first = propose(session, SALES)
+    again = propose(session, SALES.model_copy(update={"value": "Sales"}))
+    assert again.id == first.id and "Sales" in again.title
+    assert accept(session, again.id).status == "accepted"
