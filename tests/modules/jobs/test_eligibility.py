@@ -281,6 +281,8 @@ def test_not_saying_where_you_can_work_hides_nothing() -> None:
         ("BSE and MSE in Computer Science", "master"),
         ("BSE/MSE Robotics", "master"),
         ("B.S.E., MSE", "master"),
+        ("B.S.E. MSE", "master"),
+        ("BSE MSE", "master"),
         ("BA English, MEd Curriculum", "master"),
         ("B.S. in MSE", "bachelor"),
         ("BSE in MSE", "bachelor"),
