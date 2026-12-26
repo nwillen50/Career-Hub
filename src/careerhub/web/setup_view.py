@@ -167,7 +167,7 @@ def gather_setup(
     steps.append(
         SetupStep(
             6, "Companies you follow, and an approved job source", followed > 0 and approved > 0,
-            f"{unreadable or f'{followed} companies followed;'} {approved} approved sources.",
+            f"{unreadable or f'Companies followed: {followed}.'} Approved sources: {approved}.",
             "Fix that entry in `targets.yaml` in the data folder; `hub targets list` checks it."
             if unreadable else
             "`hub targets import docs/seeds/engine-resident-companies.yaml`, "

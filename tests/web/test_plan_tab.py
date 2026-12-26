@@ -60,7 +60,7 @@ def test_with_ranked_jobs_the_plan_is_grouped_by_day_within_the_budget(session: 
     assert view.planned_minutes <= view.budget_minutes == 300
     assert view.days[0].heading.startswith("Monday, Oct 19")
     assert all(b.minutes > 0 for day in view.days for b in day.blocks)
-    assert view.used.endswith("of 5h planned")
+    assert view.used.endswith("planned of your 5h a week")
     assert "Working hours only (no calendar is connected)" in view.sources
 
 

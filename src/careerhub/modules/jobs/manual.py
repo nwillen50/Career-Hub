@@ -147,8 +147,11 @@ def _get(http: httpx.Client, url: str, params: dict[str, str] | None = None) -> 
         raise ManualJobError("That site is never requested by Career Hub.")
     try:
         reply = http.get(url, params=params)
-    except httpx.HTTPError as error:
-        raise ManualJobError(f"The request failed ({type(error).__name__}).") from None
+    except httpx.HTTPError:
+        raise ManualJobError(
+            "The job board could not be reached, so nothing was added. Check your internet "
+            "connection and try again."
+        ) from None
     if reply.status_code != 200:
         raise ManualJobError(f"The job board answered HTTP {reply.status_code}.")
     return reply

@@ -138,7 +138,9 @@ def _place(
     daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in ordered), 0)
     for task in ordered:
         if plan.planned_minutes + task.minutes > budget_minutes:
-            plan.unplaced.append(Unplaced(task, "the weekly time budget is used up"))
+            left = plan.planned_minutes < budget_minutes
+            why = "is too short for it now" if left else "is used up"
+            plan.unplaced.append(Unplaced(task, f"the weekly time budget {why}"))
             continue
         spot = _find_spot(task, gaps, cursors, per_day, daily_cap, zone)
         if isinstance(spot, str):

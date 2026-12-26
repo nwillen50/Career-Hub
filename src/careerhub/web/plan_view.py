@@ -59,7 +59,9 @@ class PlanView:
     days: list[DayView] = field(default_factory=list)
     unplaced: list[str] = field(default_factory=list)
     planned_minutes: int = 0
+    #: The whole weekly budget, and how much of it blocks marked done have used already.
     budget_minutes: int = 0
+    done_minutes: int = 0
     sources: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     #: Set when the user kept a plan: how much of it is done.
@@ -77,8 +79,10 @@ class PlanView:
 
     @property
     def used(self) -> str:
-        """Describe the budget use, such as "2h 30m of 5h planned"."""
-        return f"{_hours(self.planned_minutes)} of {_hours(self.budget_minutes)} planned"
+        """Describe the budget use: "2h planned of your 5h a week, and 1h already done"."""
+        done = f", and {_hours(self.done_minutes)} already done" if self.done_minutes else ""
+        budget = _hours(self.budget_minutes)
+        return f"{_hours(self.planned_minutes)} planned of your {budget} a week{done}"
 
 
 def _hours(minutes: int) -> str:
@@ -164,7 +168,8 @@ def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
         days=_by_day(blocks),
         unplaced=[f"{item.task.title} ({item.reason})" for item in plan.unplaced],
         planned_minutes=plan.planned_minutes,
-        budget_minutes=plan.budget_minutes,
+        budget_minutes=int(budget * 60),
+        done_minutes=minutes_done_this_week(session, now),
         sources=sources,
         problems=list(plan.problems),
     )
