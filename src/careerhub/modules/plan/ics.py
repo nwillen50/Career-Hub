@@ -25,6 +25,8 @@ from careerhub.modules.plan.freebusy import Interval, merge
 #: No time zone is further than this from UTC, so asking for this much more on each side finds every
 #: all-day or zone-less event of the user's own days.
 _ANY_ZONE = timedelta(days=1)
+#: A longer event is a placeholder, not time the user is busy.
+_LONGEST = timedelta(days=5 * 366)
 
 
 class IcsError(Exception):
@@ -46,7 +48,7 @@ class IcsCalendar:
         self._calendar.subcomponents = [
             part
             for part in self._calendar.subcomponents
-            if part.name != "VEVENT" or _has_usable_start(part)
+            if part.name != "VEVENT" or (_has_usable_start(part) and not _never_ends(part))
         ]
         for part in self._calendar.walk("VEVENT"):
             if "RRULE" in part and not _repeats_sensibly(part):
@@ -68,7 +70,7 @@ class IcsCalendar:
             events = recurring_ical_events.of(self._calendar).between(
                 start - _ANY_ZONE, end + _ANY_ZONE
             )
-        except (KeyError, ValueError, TypeError, AttributeError):
+        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
             raise IcsError("The calendar file has events that can't be read.") from None
         found: list[Interval] = []
         for event in events:
@@ -104,6 +106,17 @@ def _has_usable_start(event: icalendar.Event) -> bool:
     try:
         return "DTSTART" in event and event.start is not None
     except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _never_ends(event: icalendar.Event) -> bool:
+    """Say whether an event lasts for years, such as one that ends on 9999-12-31.
+
+    It says nothing about when the user is free, and the library can't look that far.
+    """
+    try:
+        return bool(event.end - event.start > _LONGEST)
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         return False
 
 

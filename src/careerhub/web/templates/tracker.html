@@ -7,7 +7,7 @@
   {% endfor %}
   </ul>
 </nav>
-<form method="get" action="/tracker" class="filters" role="search">
+<form method="get" action="/tracker" class="filters" role="search" autocomplete="off">
   <input type="hidden" name="view" value="{{ query.view }}">
   {% if query.group %}<input type="hidden" name="group" value="place">{% endif %}
   <label for="q">Filter by company or role</label>

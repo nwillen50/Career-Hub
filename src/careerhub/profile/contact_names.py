@@ -1,0 +1,189 @@
+"""The names of other people, and the ways one name is written (CH-308, CH-313).
+
+A contact's name stays on this Mac. LinkedIn stores "Dr. Robert 'Bob' Smith-Jones, MBA"; a question
+says "Bob Smith". `name_pairs` turns the stored name into every first and last name it could go by,
+and `remove_people` replaces those, and a first name alone where the sentence is about a person.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from careerhub.core.models import Company, Person
+from careerhub.profile.redact import (
+    normalize,
+    plain_word,
+    plain_words,
+    remove_first_and_last,
+    remove_in_a_row,
+)
+
+#: What LinkedIn names carry before or after the name itself.
+_TITLES = frozenset(
+    "dr prof mr mrs ms jr sr ii iii iv mba phd md jd mph rn cpa cfa pmp esq pe msc bsc".split()
+)
+#: The titles that come before a name.
+_COURTESY = frozenset("dr prof mr mrs ms".split())
+#: Small words inside a last name: "Ana de la Cruz" is never called "Ana de".
+_PARTICLES = frozenset("de la del der den van von da di du dos das bin ibn al el le y e".split())
+_QUOTED = re.compile(r"[(\"\u201c\u2018']\s*([^\W\d_]{2,20})\s*[)\"\u201d\u2019'](?!\w)")
+#: First names that are everyday words, so a sentence must show that a person is meant.
+_WORDS_TOO = frozenset(
+    "will mark grace chase hope faith joy rich art bill rob pat drew dawn frank ernest grant max "
+    "miles page chance summer autumn rose lily ivy ray jean".split()
+)
+_MONTHS = frozenset("may june april august".split())
+#: What a person does. Only these also tell the name May from the month.
+_ACTS = (
+    r"said|says|told|tells|referred|refers|mentioned|mentions|introduced|knows|works|worked"
+    r"|thinks|recommended|offered|replied|emailed|messaged|called|asked"
+)
+#: What is only done to a person: "ask priya", "email Austin".
+_SPOKEN_TO = re.compile(r"(?:ask|asked|tell|told|email|message|messaged|thank)\s", re.IGNORECASE)
+_PERSON = re.compile(
+    rf"(?P<before>\b(?:ask|asked|tell|told|email|message|messaged|call|met|meet|thank|contact"
+    rf"|with|from|know|does|did|has|can|should)\s+)?(?<![\w@])(?P<name>[^\W\d_][\w'\u2019-]*?)"
+    rf"(?P<after>['\u2019]s\b|\s+(?:{_ACTS})\b|\s+(?:is|was)\b)?(?![\w'\u2019-])",
+    re.IGNORECASE,
+)
+
+
+#: First names that are also cities or programming languages: "experience with Ruby".
+_PLACES_TOO = frozenset(
+    "austin charlotte madison paris phoenix jordan london dallas houston jackson lincoln savannah "
+    "florence sydney chelsea brooklyn israel india georgia virginia carolina dakota santiago "
+    "victoria milan vienna verona boston denver raleigh aurora ruby julia swift pascal ada".split()
+)
+
+
+def _is_title(word: str) -> bool:
+    """Say whether a word of a stored name is a title or a degree ("MBA", "Ph.D."), or no word."""
+    return word.replace(".", "").lower() in _TITLES or not re.search(r"\w", word)
+
+
+def _words(name: str) -> tuple[list[str], list[str]]:
+    """Return the words of a stored name in order, and its nicknames ("Bob")."""
+    name = normalize(name)
+    nicknames = [n for n in _QUOTED.findall(name) if not n.isupper()]
+    name = re.sub(
+        r"\(.*?\)|(?<!\w)[\"\u201c'\u2018][^\"\u201d'\u2019]{1,30}[\"\u201d'\u2019]", " ", name
+    )
+    name = re.split(r"\s*\|\s*|\s+[-\u2013\u2014]\s+", name.strip())[0]
+    left, _, right = name.partition(",")
+    first = right.split()[0] if right.split() else ""
+    if len(left.split()) == 1 and first and not _is_title(first):
+        name = f"{right} {left}"  # "Smith, John"
+    else:
+        name = left
+    plain = [w for w in name.split() if "/" not in w and w.strip(".").lower() not in _COURTESY]
+    # The first word is a name even in capitals: "J.D. Example MBA".
+    kept = [w for i, w in enumerate(plain) if i == 0 or not _is_title(w)]
+    return kept, nicknames
+
+
+def is_unlike_a_word(name: str) -> bool:
+    """Say whether a name can go wherever it stands: a username with a digit, or Chinese letters."""
+    one = name.strip()
+    return bool(one) and " " not in one and (any(c.isdigit() for c in one) or min(one) >= "\u2e80")
+
+
+def name_pairs(name: str) -> list[tuple[str, str]]:
+    """Return each (first, last) name `name` may go by, the longest first and without repeats."""
+    words, nicknames = _words(name)
+    lasts: list[str] = []
+    for word in reversed(words[1:]):  # the longest name first: "Maria Garcia Lopez"
+        parts = [word, *(word.split("-") if "-" in word else [])]
+        # "Anh Le" and "Priya K." have no other last name.
+        lasts += [
+            p.strip(".") if len(p) < 3 else p
+            for p in parts
+            if len(words) == 2 or (len(p.strip(".")) > 1 and p.lower() not in _PARTICLES)
+        ]
+    firsts = [*words[:1], *nicknames]
+    if words and "-" in words[0]:
+        firsts.append(words[0].split("-")[0])
+    return list(dict.fromkeys((f, last) for f in firsts for last in lasts if f != last))
+
+
+@dataclass
+class People:
+    """The people whose names stay here, prepared once for a text."""
+
+    pairs: list[tuple[str, str]] = field(default_factory=list)
+    #: Every word of each longer name: "Ana de la Cruz".
+    whole: list[tuple[str, ...]] = field(default_factory=list)
+    #: First names and nicknames, in lowercase without accents.
+    firsts: set[str] = field(default_factory=set)
+
+    @classmethod
+    def named(cls, names: Iterable[str]) -> People:
+        """Read stored names."""
+        people = cls()
+        for name in names:
+            words, nicknames = _words(name)
+            people.pairs += name_pairs(name)
+            if len(words) > 2:
+                people.whole.append(tuple(words))
+            people.firsts |= {plain_word(w) for w in [*words[:1], *nicknames] if len(w) > 2}
+        return people
+
+
+def remove_people(
+    text: str, people: People, marker: str = "[contact]", firsts: bool = True, keep: str = ""
+) -> str:
+    """Replace the people named in `text`: in full, and with `firsts` by first name alone.
+
+    A first name counts only where the words around it show a person ("ask Priya", "Priya said",
+    "Priya's team"). `keep` lists names of companies and places, which win ("a role at Chase").
+    """
+    text = normalize(text)
+    # Thousands of contacts against one text: look at whole words before building a pattern.
+    there = plain_words(text)
+    for words in dict.fromkeys(people.whole):
+        if all(plain_words(word) & there for word in words):
+            text = remove_in_a_row(text, words, marker)
+    for first, last in dict.fromkeys(people.pairs):
+        if plain_words(first) & there and plain_words(last) & there:
+            text = remove_first_and_last(text, first, last, marker)
+    if not firsts:
+        return text
+    kept = plain_words(keep)
+
+    def person(found: re.Match[str]) -> str:
+        name, before, after = found["name"], found["before"] or "", found["after"] or ""
+        word = plain_word(name)
+        if word not in people.firsts or word in kept or not (before or after):
+            return found[0]
+        acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
+        spoken_to = _SPOKEN_TO.match(before) is not None
+        if word in _MONTHS and not (acts or after[1:] == "s"):
+            return found[0]
+        if word in _PLACES_TOO and not (acts or spoken_to):
+            return found[0]
+        everyday = word in _WORDS_TOO or not (acts or spoken_to)
+        if everyday and not name[0].isupper():  # "contact dean of students"
+            return found[0]
+        if re.match(r"\s+[A-Z]", text[found.end("name") :]):  # "with Morgan Stanley"
+            return found[0]
+        return f"{before}{marker}{after}"
+
+    return _PERSON.sub(person, text)
+
+
+def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
+    """Replace the names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
+
+    Nothing is lost: the model is never given anything about a contact it could answer from. With
+    `firsts`, a first name alone goes too where the sentence is about a person ("ask Priya").
+    """
+    people = People.named(session.scalars(select(Person.full_name)))
+    if not people.pairs and not people.firsts:
+        return text
+    # A company called by one word ("Chase") is not the contact with that first name.
+    companies = [name.split()[-1] for name in session.scalars(select(Company.name)) if name.split()]
+    return remove_people(text, people, firsts=firsts, keep=" ".join(companies))

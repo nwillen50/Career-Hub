@@ -101,7 +101,8 @@ from careerhub.modules.rubric_effect import (
 from careerhub.profile.facts import UnknownExtraction, decide
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
-from careerhub.profile.rubric import load_rubric
+from careerhub.profile.rubric import load_rubric, write_starter_rubric
+from careerhub.web import rules_form
 from careerhub.web.add_job import AddJobForm, add_job_routes
 from careerhub.web.browse_view import (
     AGES,
@@ -122,6 +123,7 @@ from careerhub.web.people_view import (
 )
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
+from careerhub.web.profile_form import ABOUT_YOU, FormPage, add_form_routes, open_form, read_typed
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
 from careerhub.web.source_actions import add_source_routes
@@ -166,6 +168,11 @@ MAX_FORM_BYTES = 512 * 1024
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+#: For a refused change. Not "reload": that would send the same refused request again.
+NOT_SAVED = (
+    "Not saved: this page was opened before Career Hub was restarted or its session ended. In "
+    "another tab, open the newest link that `hub web` printed. Then press Back here and save again."
 )
 #: The tabs, in order: (path, label).
 TABS = (
@@ -318,7 +325,11 @@ def create_app(
                     request,
                     403,
                     title="Open Career Hub with its link",
-                    message="Open Career Hub with the link `hub web` printed in your terminal.",
+                    message=(
+                        "Open Career Hub with the link `hub web` printed in your terminal."
+                        if request.method not in UNSAFE_METHODS
+                        else NOT_SAVED
+                    ),
                     heading="Open Career Hub with its link",
                     plain=True,
                 )
@@ -330,7 +341,7 @@ def create_app(
                     403,
                     title="Request refused",
                     heading="Request refused",
-                    message="That request did not come from this page. Reload and try again.",
+                    message=NOT_SAVED,
                     plain=True,
                 )
             else:
@@ -463,6 +474,7 @@ def create_app(
                 ),
                 "follow_ups": data.follow_ups,
                 "more_overdue": data.more_overdue,
+                "more_applications": data.more_applications,
                 "all_overdue": data.all_overdue,
                 "deadlines": data.deadlines,
             },
@@ -519,22 +531,24 @@ def create_app(
             },
         )  # fmt: skip
 
+    def skipped(value: str | None) -> int:
+        """Read how many postings the user skipped; anything unexpected is 0."""
+        ok = value and value.isascii() and value.isdigit() and int(value) < 10_000
+        return int(value) if value and ok else 0
+
     @app.get("/browse/label", response_class=HTMLResponse)
     def label_view(request: Request, skip: str | None = None) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
-        number = (
-            int(skip) if skip and skip.isascii() and skip.isdigit() and int(skip) < 10_000 else 0
-        )
         with open_session() as session:
-            return label_page(request, session, number)
+            return label_page(request, session, skipped(skip))
 
     @app.post("/browse/label")
     async def save_job_label(request: Request) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
-        raw = form.get("job", [""])[0]
+        raw, skip = form.get("job", [""])[0], skipped(form.get("skip", [""])[0])
         with open_session() as session:
             job = (
                 session.get(Job, int(raw))
@@ -542,12 +556,13 @@ def create_app(
                 else None
             )
             if job is None:
-                return label_page(request, session, 0, "That posting is gone.")
+                return label_page(request, session, skip, "That posting is gone.")
             try:
                 save_label(job, form.get("label", [""])[0], form.get("reason", [""])[0])
             except LabelError as error:
-                return label_page(request, session, 0, str(error))
-        return RedirectResponse("/browse/label", status_code=303)
+                return label_page(request, session, skip, str(error))
+        # The posting just labeled leaves the list, so the same number is the next one.
+        return RedirectResponse(f"/browse/label{f'?skip={skip}' if skip else ''}", status_code=303)
 
     @app.get("/plan", response_class=HTMLResponse)
     def plan_tab(request: Request, over: bool = False) -> Response:
@@ -573,7 +588,7 @@ def create_app(
         )
 
     @app.get("/profile", response_class=HTMLResponse)
-    def profile_tab(request: Request) -> Response:
+    def profile_tab(request: Request, saved: str = "") -> Response:
         if open_session is None:
             return tab("/profile")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -591,6 +606,7 @@ def create_app(
                 "title": "Profile",
                 "heading": "Profile",
                 "profile": view,
+                "saved": saved,
             },
         )
 
@@ -657,6 +673,38 @@ def create_app(
         return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
 
     add_job_routes(app, open_session, track_client, add_job_page)
+
+    def form_page(template: str, heading: str) -> Callable[[Request, FormPage], Response]:
+        def render(request: Request, form: FormPage) -> Response:
+            problem = bool(form.errors or form.problem)
+            context = {
+                "tabs": TABS,
+                "current": "/profile",
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
+                "title": f"{'Problem: ' if problem else 'Not saved yet: ' if form.rescore else ''}"
+                f"{heading}",
+                "heading": heading,
+                "form": form,
+                "authorizations": rules_form.AUTHORIZATIONS,
+            }
+            return templates.TemplateResponse(request, template, context)
+
+        return render
+
+    add_form_routes(
+        app, open_session, "you", ABOUT_YOU, open_form, read_typed,
+        form_page("profile_form.html", "Edit about you"),
+    )  # fmt: skip
+    add_form_routes(
+        app, open_session, "rules", rules_form.RULES, rules_form.open_form, rules_form.read_typed,
+        form_page("rules_form.html", "Edit your rules"),
+    )  # fmt: skip
+
+    @app.post("/profile/rubric/start")
+    def start_rubric() -> Response:
+        """Write the starter rubric, when there is none yet and the user asks for it."""
+        write_starter_rubric()
+        return RedirectResponse("/profile#rubric-h", status_code=303)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId, listed: str = "") -> Response:
@@ -1264,9 +1312,11 @@ def _start_session(request: Request, token: str, sessions: dict[str, str], cooki
             "Use the newest link in your terminal.",
             status_code=403,
         )
+    response = RedirectResponse("/today", status_code=303)
+    if request.cookies.get(cookie, "") in sessions:
+        return response  # a second tab: a new session would refuse every change in the first one
     sid = secrets.token_urlsafe(32)
     sessions[sid] = secrets.token_urlsafe(32)
-    response = RedirectResponse("/today", status_code=303)
     response.set_cookie(cookie, sid, httponly=True, samesite="strict", path="/")
     return response
 

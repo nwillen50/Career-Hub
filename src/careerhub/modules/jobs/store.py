@@ -108,6 +108,29 @@ def link_duplicates(session: Session, keys: Sequence[str]) -> None:
 SEARCH_KINDS = ("themuse",)
 #: A job from a search (partial) source closes after this many days without being seen.
 PARTIAL_CLOSE_DAYS = 14
+_CLOSE_AFTER = timedelta(days=PARTIAL_CLOSE_DAYS)
+#: After this many days without a fetch, those days start over: a job nobody looked for is not
+#: missing. A weekly run is no break.
+BREAK_DAYS = 8
+#: Where a source's `config` keeps when it was first fetched again after a break.
+LOOKING_SINCE_KEY = "looking_since"
+
+
+def _looking_since(source: Source, now: datetime) -> datetime | None:
+    """Return when Career Hub last started looking at `source` again, or None for no break (CH-315).
+
+    A Mac that was off for two weeks must not close every job a first, cut-off listing leaves out.
+    """
+    last = source.last_fetched_at
+    saved = (source.config or {}).get(LOOKING_SINCE_KEY)
+    since = datetime.fromisoformat(saved) if saved else None
+    # While those days are being counted, another gap doesn't start them over: with a run every
+    # 10 days, an ended job would stay for ever.
+    counting = last is not None and since is not None and last - since < _CLOSE_AFTER
+    if last is not None and now - last > timedelta(days=BREAK_DAYS) and not counting:
+        source.config = {**(source.config or {}), LOOKING_SINCE_KEY: now.isoformat()}
+        return now
+    return since
 
 
 def _user_zone() -> tzinfo:
@@ -132,8 +155,8 @@ def store_jobs(
 
     Normally the listing is complete, so a job missing from it is closed. With `partial=True` (a
     search API that never lists everything, ADR-0011), nothing is closed because it is missing;
-    a job closes only after `PARTIAL_CLOSE_DAYS` days without being seen again, or at once when the
-    company's own board has closed it (CH-296). With
+    a job closes only after `PARTIAL_CLOSE_DAYS` days of looking without seeing it, or at once when
+    the company's own board has closed it (CH-296). With
     `close_missing=False` (jobs the user added by hand) nothing is ever closed by a listing.
     `still_listed` are ids the source lists but whose postings could not be read: those jobs keep
     what was saved and count as seen.
@@ -210,7 +233,9 @@ def store_jobs(
         new += 1
         duplicates += original is not None
     gone: list[int] = []
-    cutoff = now - timedelta(days=PARTIAL_CLOSE_DAYS)
+    cutoff = now - _CLOSE_AFTER
+    since = _looking_since(source, now)
+    looked_long_enough = since is None or since <= cutoff
     ended = _ended_at_the_company(session, source) if source.kind in SEARCH_KINDS else set()
     for external_id, job in existing.items():
         if external_id in still_listed and job.status != "closed":
@@ -218,7 +243,8 @@ def store_jobs(
             continue
         if not close_missing or external_id in listed or job.status == "closed":
             continue
-        if not partial or job.last_seen_at <= cutoff or job.id in ended:
+        unseen = looked_long_enough and job.last_seen_at <= cutoff
+        if not partial or unseen or job.id in ended:
             job.status = "closed"
             gone.append(job.id)
     closed = len(gone)
