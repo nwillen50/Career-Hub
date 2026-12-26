@@ -65,7 +65,7 @@ def accepted_rubric_changes(session: Session, limit: int = 3) -> list[Proposal]:
 def rubric_before(proposal: Proposal) -> Rubric | None:
     """Return the rubric as it was before `proposal` was accepted, from the backup kept then.
 
-    The backup is named for the moment of acceptance (`proposals.free_backup_name`); None when it
+    The backup is named for the moment of acceptance (`free_backup_name`); None when it
     is gone or unreadable.
     """
     if proposal.decided_at is None:

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "macros.html" import job_card, shortcuts with context %}
 {% block content %}
-<form method="get" action="/browse" class="card" role="search">
+<form method="get" action="/browse" class="card" role="search" autocomplete="off">
   <p>
     <label for="q">Search title, company, place, or summary</label>
     <input id="q" name="q" type="search" value="{{ view.query.text }}" maxlength="100">

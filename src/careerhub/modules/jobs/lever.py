@@ -47,6 +47,24 @@ def description(posting: dict[str, Any]) -> str:
     return "\n".join(part.strip() for part in parts if part.strip())
 
 
+def pay_text(posting: dict[str, Any]) -> str:
+    """Describe the pay, which Lever gives outside the description (`salaryRange`)."""
+    lines = [_text(posting.get("salaryDescriptionPlain")).strip()]
+    pay = posting.get("salaryRange")
+    if isinstance(pay, dict):
+        low, high = (
+            f"{end:.10g}" if isinstance(end, int | float) and end > 0 else ""
+            for end in (pay.get("min"), pay.get("max"))
+        )
+        if low or high:
+            currency = _text(pay.get("currency")) or "USD"
+            interval = _text(pay.get("interval")).replace("-", " ")
+            amount = f"{currency} {low} to {high}" if low and high else ""
+            amount = amount or (f"from {currency} {low}" if low else f"up to {currency} {high}")
+            lines.append(f"Compensation: {amount} {interval}".strip())
+    return "\n".join(line for line in lines if line)
+
+
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Lever posting into a `NormalizedJob` (Lever gives no company name; use ours)."""
     categories = posting.get("categories") or {}
@@ -55,7 +73,7 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
         every = categories.get("allLocations")
         offices = [categories.get("location"), *(every if isinstance(every, list) else [])]
     mode = _text(posting.get("workplaceType")).lower().replace("-", "")
-    text = description(posting)
+    text = "\n".join(part for part in (description(posting), pay_text(posting)) if part)
     if mode in ("remote", "hybrid", "onsite"):  # the text often doesn't say (CH-295)
         text = f"{text}\nWorkplace: {mode}".strip()
     return NormalizedJob(

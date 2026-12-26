@@ -16,6 +16,7 @@ from careerhub import cli
 from careerhub.catchup import catchup_note, decide, record_skip
 from careerhub.core.migrate import migrate
 from careerhub.core.models import RunLog
+from careerhub.core.runlock import only_run
 from careerhub.core.secrets import InMemoryKeyStore, new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
@@ -93,7 +94,15 @@ def test_it_runs_once_not_twice(session: Session) -> None:
 def test_a_run_in_progress_blocks_a_catch_up(session: Session) -> None:
     record_skip(session, SKIPPED_AT)
     run_row(session, at(6, 20), "running")
-    assert decide(session, at(6, 30), "ac", SETTINGS).reason == "a run is in progress"
+    with only_run():
+        assert decide(session, at(6, 30), "ac", SETTINGS).reason == "a run is in progress"
+
+
+def test_a_run_cut_off_the_evening_before_does_not_cost_a_skipped_night(session: Session) -> None:
+    """It stays marked "running", but nothing holds the run lock."""
+    run_row(session, at(6, 30) - timedelta(hours=9, minutes=30), "running")  # 21:00, killed
+    record_skip(session, SKIPPED_AT)
+    assert decide(session, at(6, 30), "ac", SETTINGS).run
 
 
 def test_a_run_before_the_skip_does_not_count(session: Session) -> None:
@@ -191,7 +200,8 @@ def test_review_findings_a_live_run_that_started_before_the_skip_blocks_a_catch_
 ) -> None:
     run_row(session, at(1, 50), "running")  # a manual run, alive when the 02:00 job skipped
     record_skip(session, SKIPPED_AT)
-    assert decide(session, at(6, 30), "ac", SETTINGS).reason == "a run is in progress"
+    with only_run():
+        assert decide(session, at(6, 30), "ac", SETTINGS).reason == "a run is in progress"
 
 
 def test_review_findings_an_evening_run_time_can_be_caught_up_after_midnight(
