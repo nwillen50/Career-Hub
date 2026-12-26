@@ -150,7 +150,13 @@ def _sync(old: Any, new: Any) -> None:
                     _give_tail(old, key, tail)
             elif key in old and _same_kind(old[key], value):
                 _sync(old[key], value)
-            elif key not in old or old[key] != value:
+            elif key not in old:  # what is written below the last key stays below the new one
+                last = list(old)[-1] if isinstance(old, CommentedMap) and old else None
+                tail = _take_tail(old, last) if last is not None else ""
+                old[key] = value
+                if tail:
+                    _give_tail(old, key, tail)
+            elif old[key] != value:
                 old[key] = value
     elif isinstance(old, list) and isinstance(new, list):
         _sync_list(old, new)
@@ -205,6 +211,41 @@ def _same_kind(a: Any, b: Any) -> bool:
     )
 
 
+#: Comments above the line that opens a YAML document: ruamel drops both.
+_OPENING = re.compile(r"\A(?:[ \t]*(?:#[^\n]*)?\n)*---[ \t]*\n")
+
+
+def _flow_lists(node: yaml.Node | None, path: tuple[str, ...] = ()) -> dict[Any, yaml.Node]:
+    """Return the `[...]` and `{...}` values of a composed mapping, by the keys that lead there."""
+    found: dict[Any, yaml.Node] = {}
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            here = (*path, str(key.value))
+            if isinstance(value, yaml.CollectionNode) and value.flow_style:
+                found[here] = value
+            else:
+                found |= _flow_lists(value, here)
+    return found
+
+
+def _keep_flow_comments(original: str, text: str) -> str:
+    """Put back each `[...]` with comments inside that the edit didn't change (CH-314).
+
+    ruamel writes such a list on one line, without them.
+    """
+    now = _flow_lists(yaml.compose(text, Loader=_Loader))
+    for path, old in reversed(_flow_lists(yaml.compose(original, Loader=_Loader)).items()):
+        before = original[old.start_mark.index : old.end_mark.index]
+        new = now.get(path)
+        if new is None or "\n" not in before or "#" not in before:
+            continue
+        after = text[new.start_mark.index : new.end_mark.index]
+        if load_yaml(before) == load_yaml(after):
+            text = text[: new.start_mark.index] + before + text[new.end_mark.index :]
+            now = _flow_lists(yaml.compose(text, Loader=_Loader))
+    return text
+
+
 def _plain_dump(new: Mapping[str, Any]) -> str:
     return yaml.safe_dump(dict(new), sort_keys=False, allow_unicode=True)
 
@@ -216,6 +257,8 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
     """
     if not original or not original.strip():
         return _plain_dump(new)
+    if opening := _OPENING.match(original):
+        return opening[0] + edit_yaml_text(original[opening.end() :], new)
     try:
         engine = YAML()
         engine.preserve_quotes = True
@@ -231,7 +274,7 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
         _sync(document, _quoted(new))
         out = io.StringIO()
         engine.dump(document, out)
-        text = out.getvalue()
+        text = _keep_flow_comments(original, out.getvalue())
         if load_yaml(text) != load_yaml(_plain_dump(new)):
             return _plain_dump(new)
     except (YAMLError, yaml.YAMLError, ValueError, TypeError, AttributeError, LookupError):

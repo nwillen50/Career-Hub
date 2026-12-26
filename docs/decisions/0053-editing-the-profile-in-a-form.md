@@ -18,11 +18,12 @@ again, which can cost money.
 2. **A save names the version it started from** (a hash of the file). If the file is different by then,
    nothing is written and the form says so. There is no "save anyway". After Back or a reload, the browser may put
    typed text back into a newly read form; saving that is the user's choice, and the copy keeps the old text.
-3. **The old file is kept beside the new one**, as `profile.md.before-<time>`, like an accepted proposal.
+3. **The old file is kept beside the new one**, as `profile.md.before-<local time>`, like an accepted proposal.
 4. **A warning before the cost.** If the change makes the next run score jobs again, the first Save only says
    so and the second one saves. It isn't asked when that run would score them again anyway.
 5. **Lists are typed one per line or with commas.** A comma inside brackets doesn't split. An item already in
    the file stays whole. Places and companies are one per line only: "Boston, MA" and "Acme, Inc." have commas.
+   A line that looks like several ("Boston, New York, Austin") is a mistake beside the field, not one place (CH-314).
 6. **Nicknames and usernames are in the form too**, because they are removed before a model reads the resume
    and someone who starts with the form would not know about them otherwise.
 7. **The starter rubric is written only when the user presses its button**, and never over a file. ADR-0009

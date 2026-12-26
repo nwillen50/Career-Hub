@@ -29,6 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.files import free_backup_name, write_private
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
@@ -391,7 +392,7 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            backup = free_backup_name(path, when)
+            backup = free_backup_name(path, local_time(when))
             with open(backup, "x", encoding="utf-8") as handle:
                 os.chmod(backup, 0o600)
                 handle.write(path.read_text(encoding="utf-8"))

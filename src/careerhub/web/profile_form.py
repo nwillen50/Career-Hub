@@ -8,11 +8,12 @@ for Save once more. Nothing here leaves this Mac.
 
 from __future__ import annotations
 
+import contextlib
 import re
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -22,6 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import local_time
 from careerhub.core.models import utcnow
 from careerhub.core.secrets import SecretsError
 from careerhub.core.settings import load_settings
@@ -133,7 +135,12 @@ def split_items(text: str, known: list[str], commas: bool = True) -> list[str]:
 
 
 def read_date(text: str) -> date | None:
-    """Read "2027-05-15", "May 2027" or "Spring 2027"; None if it isn't clear."""
+    """Read "2027-05-15", "15 May 2027", "May 2027" or "Spring 2027"; None if it isn't clear."""
+    for form in ("%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y"):  # the day is kept
+        with contextlib.suppress(ValueError):
+            return datetime.strptime(text.replace(",", " ").replace("  ", " "), form).date()
+    if re.search(r"\b\d{1,2}(?:st|nd|rd|th)?\b(?!-)", text.partition("-")[0]) and "-" not in text:
+        return None  # a day that can't be: "31 June 2027"
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", text):
         return parse_graduation(text)
     try:
@@ -294,7 +301,7 @@ def submit(
                 reasons = []  # the next run can't open the data either
             if reasons:
                 return again(rescore=reasons)
-        save(path, version, lambda text: form.edit(text, changes), utcnow())
+        save(path, version, lambda text: form.edit(text, changes), local_time(utcnow()))
     except FileChanged:
         return again(problem=CHANGED, reopen=True)
     except ProfileFileError as error:

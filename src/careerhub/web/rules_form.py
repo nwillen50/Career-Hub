@@ -13,6 +13,7 @@ from urllib.parse import parse_qs
 
 from sqlalchemy.orm import Session
 
+from careerhub.modules.jobs.places import city_country, parse_place, place_key, state_code
 from careerhub.profile.edit import edited_preferences, read_text, version_of
 from careerhub.profile.files import (
     ProfileFileError,
@@ -50,6 +51,39 @@ _IN_FILE = {
     name: f"hard_constraints.{name}" for name in (*LISTS, *MODES, "min_salary_usd")
 }  # the others are at the top of the file
 _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
+
+
+#: What may follow the comma in one company's name: "Acme, Inc."
+_LEGAL = re.compile(
+    r"(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|lp|llp|pllc|plc|pc|gmbh|ag|sa"
+    r"|s\.?a\.?|n\.?a|the|l\.?l\.?c|l\.?p)\.?",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_several(name: str, item: str) -> bool:
+    """Say whether one line of a one-per-line box holds several places or companies (CH-314).
+
+    Saved as one place, "Boston, New York, Austin" would hide the jobs in Boston. "Boston, MA, USA",
+    "Rochester, New York" and "Acme, Inc." are one item each.
+    """
+    first, *rest = [part.strip() for part in item.split(",") if part.strip()] or [""]
+    if name == "excluded_companies":  # "Skadden, Arps, Slate, Meagher & Flom" is one firm
+        return "&" not in item and any(not _LEGAL.fullmatch(part) for part in rest)
+    if name != "locations" or not rest:
+        return False
+    if len(rest) >= 2 and state_code(rest[-1]) is None and parse_place(rest[-1]).country is None:
+        return True
+    metro = {"new york", "new york city", "nyc", "brooklyn", "manhattan", "queens", "bronx"}
+    one = place_key(first)
+    for part in rest:
+        two = place_key(part)
+        if city_country(part) is None or one == two or {one, two} <= metro:
+            continue
+        a_region = state_code(part) is not None or parse_place(part).country is not None
+        if city_country(first) or not a_region:  # but "Rochester, New York" is one place
+            return True
+    return False
 
 
 def parse_preferences(text: str | None) -> Preferences:
@@ -103,6 +137,11 @@ def read_changes(
             known = getattr(preferences.hard_constraints, name)
             # "Boston, MA" and "Acme, Inc." are one item each.
             value = split_items(text, known, commas=name == "excluded_title_words")
+            new = [item for item in value if item not in known]
+            if several := next((item for item in new if _looks_like_several(name, item)), None):
+                errors[name] = (
+                    f"Put each on its own line: \u201c{several}\u201d looks like several."
+                )
             too_long = any(len(item) > MAX_LINE and item not in known for item in value)
             if too_long or len(value) > max(MAX_ITEMS, len(known)):
                 errors[name] = f"Up to {MAX_ITEMS} lines of {MAX_LINE} characters fit here."

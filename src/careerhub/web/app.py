@@ -681,7 +681,8 @@ def create_app(
                 "tabs": TABS,
                 "current": "/profile",
                 "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
-                "title": f"Problem: {heading}" if problem else heading,
+                "title": f"{'Problem: ' if problem else 'Not saved yet: ' if form.rescore else ''}"
+                f"{heading}",
                 "heading": heading,
                 "form": form,
                 "authorizations": rules_form.AUTHORIZATIONS,
