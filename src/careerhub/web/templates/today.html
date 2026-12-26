@@ -55,7 +55,7 @@
 {% if section in ("all", "followups") %}
 <section aria-labelledby="follow-h">
   <h2 id="follow-h">Follow-ups due ({{ follow_ups|length }})</h2>
-  {% if more_overdue %}<p><a href="/tracker">+{{ more_overdue }} more {{ "overdue" if all_overdue else "due" }}</a></p>{% endif %}
+  {% if more_overdue %}<p><a href="{{ "/tracker?view=followups_due" if more_applications == more_overdue else "/interactions" }}">+{{ more_overdue }} more {{ "overdue" if all_overdue else "due" }}</a>{% if 0 < more_applications < more_overdue %} ({{ more_applications }} of them in <a href="/tracker?view=followups_due">the Tracker</a>){% endif %}</p>{% endif %}
   {% for item in follow_ups %}
   <p class="card">{% if item.kind == "application" %}Follow up on your application: {{ item.person }}{% else %}Follow up with {{ item.person }}{% endif %}{% if item.company %} at {{ item.company }}{% endif %}
     ({% if item.overdue_days %}{{ item.overdue_days }} day{{ "s" if item.overdue_days != 1 }} overdue{% else %}due today{% endif %}){% if item.summary %}: {{ item.summary }}{% endif %}</p>

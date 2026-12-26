@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Sequence
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,7 +27,7 @@ from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
-from careerhub.modules.jobs.believable import believable_facts
+from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.profile.changes import build_snapshot
 from careerhub.profile.extract import ProfileFacts
@@ -121,22 +122,37 @@ def rubric_text(rubric: Rubric, name: str = "", aliases: Sequence[str] = ()) -> 
     )
 
 
+def _criterion_key(name: str) -> str:
+    """Return a criterion's name for comparing: "**Company_stage** (weight 1):" is "company stage".
+
+    The prompt lists each name with its weight, and models copy that or change the punctuation.
+    """
+    plain = re.sub(r"\(weight[^)]*\)", " ", name.casefold())
+    return re.sub(r"[\W_]+", " ", plain).strip()
+
+
 def combine(rubric: Rubric, answer: ScoreAnswer) -> float:
     """Return the weighted fit score, 0 to 100.
 
     Raises `ScoringError` unless every criterion is scored exactly once.
     """
+    names = [c.name for c in rubric.criteria]
+    alike = len({_criterion_key(name) for name in names}) < len(names)  # "C" and "C++"
+
+    def key_of(name: str) -> str:
+        return name.strip().lower() if alike else _criterion_key(name)
+
     scores: dict[str, int] = {}
     for item in answer.criteria:
-        key = item.name.strip().lower()
+        key = key_of(item.name)
         if key in scores:
             raise ScoringError(f"criterion {item.name!r} was scored twice")
         scores[key] = item.score
-    wanted = {c.name.strip().lower() for c in rubric.criteria}
+    wanted = {key_of(name) for name in names}
     if set(scores) != wanted:
         raise ScoringError("the answer did not score exactly the rubric's criteria")
     total = sum(c.weight for c in rubric.criteria)
-    weighted = sum(c.weight * scores[c.name.strip().lower()] for c in rubric.criteria)
+    weighted = sum(c.weight * scores[key_of(c.name)] for c in rubric.criteria)
     return round(weighted / total * 10, 1)
 
 
@@ -147,6 +163,11 @@ HIDDEN_FIELDS = frozenset({"preferred_skills"})
 def posting_facts(job: Job) -> dict[str, object]:
     """Return the extracted facts for scoring: all but nice-to-have skills and misread values."""
     fields = believable_facts((job.structured_fields or {}).get("fields") or {})
+    if job.raw_text:
+        for name in ("graduation_earliest", "graduation_latest"):
+            stated = date.fromisoformat(fields[name]) if fields.get(name) else None
+            if not states_year(f"{job.title}\n{job.raw_text}", stated):
+                fields[name] = None  # the model's guess at a year
     return {k: v for k, v in fields.items() if k not in HIDDEN_FIELDS}
 
 

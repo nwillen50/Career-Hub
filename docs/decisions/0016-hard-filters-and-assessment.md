@@ -17,10 +17,12 @@ explanation, model, and prompt version (CH-26). Hard constraints come from `pref
    `prompt_version`, `rubric_version`). Odds and urgency (in the PRD's entity) are added when
    something computes them.
 2. **Filters are pure code** (no model): excluded companies, excluded title words (whole words;
-   an entry of several words matches only as that phrase, CH-224),
+   an entry of several words matches only as that phrase, CH-224; a level offered beside an early one the user didn't
+   exclude, such as "Intern/New Grad", is only noted, CH-311),
    locations by city or remote, minimum salary against the top of the listed range.
 3. **Reject only on facts we have.** A missing location or salary is recorded under `uncertain`
-   and the job passes. Every rejection stores a plain-English reason in `filter_results`.
+   and the job passes. So is a fact that the posting's own words put in doubt: a graduation year it
+   never states, "BS/MS" read as a master's, or "U.S. person" read as citizens only (CH-311). Every rejection stores a plain-English reason in `filter_results`.
 4. **Extracted locations take priority** over the listed one; remote jobs pass the location rule
    only when `remote_ok` is true.
 5. Reruns overwrite the job's row, so changing preferences re-filters cleanly.

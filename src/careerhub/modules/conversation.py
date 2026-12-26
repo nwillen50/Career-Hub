@@ -9,13 +9,14 @@ wait for the user's Accept.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, ConversationMessage, Job
+from careerhub.core.models import Assessment, ConversationMessage, Job, Person
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
@@ -26,7 +27,7 @@ from careerhub.modules.proposals import ConversationProposal, ProposalError, pro
 from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
 from careerhub.profile.files import ProfileFileError
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import personal_text, remove_full_name
 from careerhub.profile.rubric import Rubric
 from careerhub.prompts import load_prompt, render
 
@@ -105,6 +106,38 @@ def recent_messages(session: Session, job_id: int | None = None) -> list[Convers
     return rows[::-1]
 
 
+#: What LinkedIn names carry before or after the name itself.
+_TITLES = frozenset(
+    "dr prof mr mrs ms jr sr ii iii iv mba phd md jd mph rn cpa cfa pmp esq pe msc bsc".split()
+)
+#: The titles that come before a name.
+_COURTESY = frozenset("dr prof mr mrs ms".split())
+
+
+def without_contacts(session: Session, text: str) -> str:
+    """Replace the full names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
+
+    Nothing is lost: the model is never given anything about a contact it could answer from.
+    """
+    for name in session.scalars(select(Person.full_name)):
+        text = remove_full_name(text, name, "[contact]")
+        # "Dr. John A. Smith MBA" is "John Smith" in a question.
+        # So is "Ana Example Ph.D. (She/Her)": pronouns, a nickname and an emoji are no last name.
+        plain = re.sub(r"\(.*?\)", " ", name).partition(",")[0].split()
+        words = [
+            w
+            for w in plain
+            if w.replace(".", "").lower() not in _TITLES and "/" not in w and re.search(r"\w", w)
+        ]
+        # "J.D. Example MBA" and "J.R. Example PhD" start with initials, not with a degree.
+        named = [w for w in plain if w.strip(".").lower() not in _COURTESY]
+        if named and words and named[0] != words[0] and re.fullmatch(r"(?:\w\.?){2}", named[0]):
+            words.insert(0, named[0])
+        if len(words) >= 2:
+            text = remove_full_name(text, f"{words[0]} {words[-1]}", "[contact]")
+    return text
+
+
 def ask(
     session: Session,
     router: Router,
@@ -122,7 +155,7 @@ def ask(
     request = LLMRequest(
         prompt=render(
             load_prompt(PROMPT_NAME, PROMPT_VERSION),
-            question=personal_text(question, name, aliases),
+            question=personal_text(without_contacts(session, question), name, aliases),
             context=context,
         ),
         tier=PrivacyTier.PERSONAL,

@@ -22,8 +22,10 @@ from typing import Any
 
 import yaml
 from ruamel.yaml import YAML
-from ruamel.yaml.error import YAMLError
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import CommentMark, YAMLError
 from ruamel.yaml.scalarstring import SingleQuotedScalarString
+from ruamel.yaml.tokens import CommentToken
 
 
 class _Loader(yaml.SafeLoader):
@@ -76,9 +78,9 @@ def _quoted(value: Any) -> Any:
     safety net then gave up the user's comments for a plain rewrite (CH-282).
     """
     if isinstance(value, Mapping):
-        return {key: _quoted(item) for key, item in value.items()}
+        return CommentedMap((key, _quoted(item)) for key, item in value.items())
     if isinstance(value, list):
-        return [_quoted(item) for item in value]
+        return CommentedSeq([_quoted(item) for item in value])
     if isinstance(value, str) and "\n" not in value:
         try:
             same = load_yaml(value) == value
@@ -88,13 +90,65 @@ def _quoted(value: Any) -> Any:
     return value
 
 
+def _take_tail(node: Any, key: Any) -> str:
+    """Cut off and return the comment lines that follow `node[key]`.
+
+    ruamel keeps them with the value before them, though they are about what comes next.
+    """
+    value = node[key]
+    if isinstance(value, CommentedMap | CommentedSeq) and value and not value.fa.flow_style():
+        last = list(value)[-1] if isinstance(value, CommentedMap) else len(value) - 1
+        return _take_tail(value, last)
+    tokens = node.ca.items.get(key)
+    slot = 2 if isinstance(node, CommentedMap) else 0
+    if not tokens or tokens[slot] is None:
+        return ""
+    line, _, tail = tokens[slot].value.partition("\n")
+    if line:
+        tokens[slot].value = line + "\n"
+    else:
+        tokens[slot] = None
+    return str(tail)
+
+
+def _give_tail(node: Any, key: Any, tail: str) -> None:
+    """Put comment lines after `node[key]` and any that are there."""
+    value = node[key]
+    if isinstance(value, CommentedMap | CommentedSeq) and value and not value.fa.flow_style():
+        last = list(value)[-1] if isinstance(value, CommentedMap) else len(value) - 1
+        _give_tail(value, last, tail)
+        return
+    slot = 2 if isinstance(node, CommentedMap) else 0
+    tokens = node.ca.items.setdefault(key, [None] * (4 if slot else 2))
+    if tokens[slot] is None:
+        tokens[slot] = CommentToken("\n" + tail, CommentMark(0), None)
+    else:
+        line, _, rest = tokens[slot].value.partition("\n")
+        tokens[slot].value = f"{line}\n{rest}{tail}"
+
+
 def _sync(old: Any, new: Any) -> None:
     """Change `old` (a ruamel mapping or list) in place until it holds the same data as `new`."""
     if isinstance(old, MutableMapping) and isinstance(new, Mapping):
         for key in [k for k in old if k not in new]:
             del old[key]
         for key, value in new.items():
-            if key in old and _same_kind(old[key], value):
+            if key in old and isinstance(old[key], list) and old[key] and value == []:
+                tail = _take_tail(old, key)
+                notes = old.ca.items  # type: ignore[attr-defined]
+                tokens = notes.pop(key, None)  # "key:  # note" goes after the []
+                old[key] = CommentedSeq()
+                old[key].fa.set_flow_style()
+                if tokens and (tokens[1] or tokens[2]):  # above the key, and beside it
+                    notes[key] = [None, tokens[1], tokens[2], None]
+                if tail:
+                    _give_tail(old, key, tail)
+            elif key in old and isinstance(old[key], list) and not old[key] and value:
+                tail = _take_tail(old, key)  # what comes next stays below the first items
+                old[key] = value
+                if tail:
+                    _give_tail(old, key, tail)
+            elif key in old and _same_kind(old[key], value):
                 _sync(old[key], value)
             elif key not in old or old[key] != value:
                 old[key] = value
@@ -102,7 +156,7 @@ def _sync(old: Any, new: Any) -> None:
         _sync_list(old, new)
 
 
-def _sync_list(old: list[Any], new: list[Any]) -> None:
+def _sync_list(old: Any, new: list[Any]) -> None:
     """Edit a list by value, so each item keeps its own comment when others come and go.
 
     Items are matched by equality: an unchanged item is left alone, a removed one is deleted with
@@ -114,9 +168,17 @@ def _sync_list(old: list[Any], new: list[Any]) -> None:
         b=[json.dumps(x, sort_keys=True, default=str) for x in new],
         autojunk=False,
     )
+    block = bool(old) and bool(new) and not old.fa.flow_style()
+    tail = _take_tail(old, len(old) - 1) if block else ""
     for tag, i1, i2, j1, j2 in reversed(matcher.get_opcodes()):
         if tag == "delete":
+            after = _take_tail(old, i2 - 1) if block else ""
             del old[i1:i2]
+            if after and i1:
+                _give_tail(old, i1 - 1, after)
+            elif after and old:
+                mark = CommentMark(0)
+                old.ca.items.setdefault(0, [None, None])[1] = [CommentToken(after, mark, None)]
         elif tag == "insert":
             for offset, value in enumerate(new[j1:j2]):
                 old.insert(i1 + offset, value)
@@ -132,6 +194,8 @@ def _sync_list(old: list[Any], new: list[Any]) -> None:
             else:
                 for offset, value in enumerate(new[j1 + (i2 - i1) : j2]):
                     old.insert(i2 + offset, value)
+    if tail:
+        _give_tail(old, len(old) - 1, tail)
 
 
 def _same_kind(a: Any, b: Any) -> bool:
@@ -159,6 +223,9 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
         mapping, sequence, offset = _indent_style(original)
         engine.indent(mapping=mapping, sequence=sequence, offset=offset)
         document = engine.load(original)
+        if document is None:  # only comments so far
+            text = f"{original.rstrip()}\n{_plain_dump(new)}"
+            return text if load_yaml(text) == load_yaml(_plain_dump(new)) else _plain_dump(new)
         if not isinstance(document, Mapping):
             return _plain_dump(new)
         _sync(document, _quoted(new))
@@ -167,6 +234,6 @@ def edit_yaml_text(original: str | None, new: Mapping[str, Any]) -> str:
         text = out.getvalue()
         if load_yaml(text) != load_yaml(_plain_dump(new)):
             return _plain_dump(new)
-    except (YAMLError, yaml.YAMLError, ValueError, TypeError):
+    except (YAMLError, yaml.YAMLError, ValueError, TypeError, AttributeError, LookupError):
         return _plain_dump(new)
     return text
