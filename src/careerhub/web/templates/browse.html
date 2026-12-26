@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "macros.html" import job_card, shortcuts with context %}
 {% block content %}
-<form method="get" action="/browse" class="card" role="search">
+<form method="get" action="/browse" class="card" role="search" autocomplete="off">
   <p>
     <label for="q">Search title, company, place, or summary</label>
     <input id="q" name="q" type="search" value="{{ view.query.text }}" maxlength="100">
@@ -58,7 +58,7 @@
     {% for card in view.cards %}{{ job_card(card, view.first_rank + loop.index0, csrf) }}{% endfor %}
   {% endif %}
   {% if view.filtered_rows %}
-  <p class="muted">These jobs were removed by your own rules, so they have no score and no buttons. If a rule is too strict, change it in preferences.yaml.</p>
+  <p class="muted">These jobs were removed by your own rules, so they have no score and no buttons. If a rule is too strict, <a href="/profile/rules">change your rules</a>.</p>
   <ul>
     {% for row in view.filtered_rows %}<li><a href="/jobs/{{ row.job_id }}">{{ row.title }}</a> · {{ row.company }}{% if row.location %} · {{ row.location }}{% endif %}<br><span class="muted">Removed because: {{ row.reasons|join("; ") or "no reason saved" }}</span></li>{% endfor %}
   </ul>

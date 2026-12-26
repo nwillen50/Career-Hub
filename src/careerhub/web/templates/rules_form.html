@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "form_fields.html" import box, choice, notices %}
+{% block content %}
+<p><a href="/profile">&larr; Profile</a></p>
+{{ notices(form, "/profile/rules") }}
+<form method="post" action="/profile/rules" class="card stacked">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="version" value="{{ form.version }}">
+  {% if form.rescore %}<input type="hidden" name="confirmed" value="1">{% endif %}
+  {% for name in ("locations", "excluded_companies") %}{% set asked = form.values.get(name if form.errors.get(name) else "asked_" ~ name) %}{% if asked %}<input type="hidden" name="asked_{{ name }}" value="{{ asked }}">{% endif %}{% endfor %}
+  <p class="muted">A job that breaks one of these rules is filtered out before it is scored. Browse can show those jobs.</p>
+  {{ box(form, "locations", "Places", "One per line, such as Boston, MA. Leave it empty for anywhere. Boston covers Cambridge, Somerville and Brookline, and New York its boroughs; list other towns yourself.", 4) }}
+  {% set error = form.errors.get("remote_ok") %}
+  <fieldset><legend>How you would work</legend>
+    <input type="hidden" name="modes" value="1">
+    {% if error %}<strong class="field-error" id="remote_ok-error">{{ error }}</strong>{% endif %}
+    {% for name, label in (("remote_ok", "Remote, from anywhere"), ("hybrid_ok", "Hybrid, in one of your places"), ("onsite_ok", "On site, in one of your places")) %}
+    <p><label for="{{ name }}"><input type="checkbox" id="{{ name }}" name="{{ name }}" value="yes"{% if error %} aria-describedby="remote_ok-error"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% if form.values.get(name) %} checked{% endif %}> {{ label }}</label></p>
+    {% endfor %}
+  </fieldset>
+  {{ box(form, "min_salary_usd", "Lowest yearly pay, in US dollars", "Such as 90000. Leave it empty for no minimum. A job that doesn't state its pay is kept.") }}
+  {{ box(form, "excluded_companies", "Companies to leave out", "One per line.", 3) }}
+  {{ box(form, "excluded_title_words", "Words in a job title that rule it out", "One per line, or with commas. A phrase counts only as that phrase.", 4) }}
+  {{ choice(form, "work_authorization", "Working in the United States", authorizations, "Used for jobs that ask for citizenship or don't sponsor visas.") }}
+  {{ box(form, "weekly_time_budget_hours", "Hours a week for the job search", "The weekly plan uses this.") }}
+  <p><button type="submit">Save</button> <a href="/profile">Cancel</a></p>
+  <p class="muted">Saved in <code>profile/preferences.yaml</code> on this Mac. The next nightly run applies it. Changing your places, how you would work, or the lowest pay also makes that run score jobs again.</p>
+</form>
+{% endblock %}

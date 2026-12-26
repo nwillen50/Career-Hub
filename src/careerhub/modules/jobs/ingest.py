@@ -33,6 +33,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Job, Source, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob, store_jobs
@@ -236,7 +237,7 @@ def _settle_empty_listing(
         return f"{source.name}: all {count} jobs closed"
     still_there = any(answer is False for answer in answers)
     streak = int(source.config.get(STREAK_KEY, "0"))
-    today = utcnow().date().isoformat()
+    today = user_day(utcnow()).isoformat()  # an evening run is not the next day
     # A job the system says is still listed means this is a glitch, never a closure; and only one
     # empty listing per calendar day counts, so repeated manual runs are not "three nights".
     if not still_there and source.config.get(STREAK_DATE_KEY) != today:

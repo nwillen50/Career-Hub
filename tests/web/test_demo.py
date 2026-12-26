@@ -146,3 +146,8 @@ def test_a_failed_build_leaves_nothing_that_looks_finished(
     import os
 
     assert DATA_DIR_ENV not in os.environ
+
+
+def test_the_demo_has_a_suggestion_to_accept(demo: TestClient) -> None:
+    page = demo.get("/conversation").text
+    assert "Seattle, WA" in page and "Accept" in page  # CH-309

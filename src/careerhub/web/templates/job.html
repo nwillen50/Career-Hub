@@ -3,15 +3,17 @@
 {% block content %}
 <p><a href="/today">&larr; Today</a></p>
 {% if listed %}<p class="card" role="status">This job was already in your list, so nothing was added. Its saved link and description stay as they were.</p>{% endif %}
-<article class="card job">
+<div class="card">
   <p class="where">{{ job.company }}{% if job.location %} · {{ job.location }}{% endif %}{% if job.salary %} · {{ job.salary }}{% endif %}{% if job.source_credit %} · {{ job.source_credit }}{% endif %}</p>
   <p>{% if job.score is not none %}Fit score <strong>{{ job.score|round|int }}</strong> out of 100{% else %}Not scored yet{% endif %}
-     · status: {{ job.status }} · first seen {{ job.first_seen.strftime("%b %d") }}</p>
+     {% if job.status %}· {{ job.status }} {% endif %}· first seen {{ job.first_seen.strftime("%b %d") }}</p>
   <p>{% if job.link %}<a href="{{ job.link }}" rel="noopener noreferrer">Open the posting</a>{% else %}<span class="muted">No safe link to the posting.</span>{% endif %}</p>
   {% if job.deadline %}<p>Application deadline: <strong>{{ job.deadline.strftime("%a %b %d") }}</strong></p>{% endif %}
   {% if job.visa_flag %}<p><strong>Visa:</strong> {{ job.visa_flag }}</p>{% endif %}
   <ul class="footnotes">{% for note in job.footnotes %}<li class="muted">{{ note }}</li>{% endfor %}</ul>
   {% if job.reaction %}<p>Your reaction: <strong>{{ job.reaction|replace("_", " ") }}</strong></p>{% endif %}
+</div>
+<article class="card job">
   {{ reactions(job.job_id, csrf, reasons) }}
 </article>
 {{ shortcuts(many=false) }}

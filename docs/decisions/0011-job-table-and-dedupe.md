@@ -35,6 +35,9 @@ returns. An empty search from a partial source is normal, not a "glitch" (the in
 jobs open and marks the source failing applies to complete listings only). Whether the API reports a
 job as gone is not used yet.
 
+The 14 days count only while Career Hub is looking (CH-315). After more than 8 days without a fetch
+(`BREAK_DAYS`), they start over, so one cut-off listing after a holiday doesn't close every job it leaves out.
+
 ## Amendment (CH-244, Dec 23): reposts
 
 A posting that closes and comes back under a new id is a new row, as before. Its card says "Reposted: the
@@ -75,3 +78,9 @@ titles not linked, and the database refusing a duplicate (source, external id).
 
 - Reposts under a new external id at the same source are not yet detected (later stale ticket).
 - Location differences ("Boston" vs "Boston, MA") will miss duplicates; acceptable for now.
+
+## Amendment (CH-316, Dec 26): every letter counts
+
+Titles and places were compared by a-z and digits only, so "C++ Developer" and "C# Developer" were one job, and
+so were any two titles in Japanese. They are now compared by the letters of any alphabet, without accents, and
+C++, C# and F# are words. The upgrade gives every job its new key and frees the ones hidden as copies by mistake.

@@ -140,9 +140,8 @@ def gather_setup(
             problem or (f"{waiting} facts are waiting for your review." if waiting else
                         "Both files are present and valid."),
             "Run `hub profile show`: it names the file and the line to fix." if broken else
-            "Copy the starter files from `docs/examples` to `profile/` and edit them (steps in "
-            "`docs/setup.md`), then "
-            "accept or reject the facts on the Profile tab.",
+            "On the Profile tab, press Edit beside About you and beside your rules, press Use the "
+            "starter criteria, then accept or reject the facts there.",
             ("/profile", "Profile"),
         )
     )  # fmt: skip
@@ -168,7 +167,7 @@ def gather_setup(
     steps.append(
         SetupStep(
             6, "Companies you follow, and an approved job source", followed > 0 and approved > 0,
-            f"{unreadable or f'{followed} companies followed;'} {approved} approved sources.",
+            f"{unreadable or f'Companies followed: {followed}.'} Approved sources: {approved}.",
             "Fix that entry in `targets.yaml` in the data folder; `hub targets list` checks it."
             if unreadable else
             "`hub targets import docs/seeds/engine-resident-companies.yaml`, "

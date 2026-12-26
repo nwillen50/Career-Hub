@@ -134,6 +134,10 @@ def allowed_address(url: str) -> str | None:
     return None
 
 
+#: What a request can end in. httpx reads a redirect's address too, and an odd one is no HTTPError.
+_UNREACHABLE = (httpx.HTTPError, httpx.InvalidURL, UnicodeError)
+
+
 def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx.Headers, str]:
     """GET `url` and keep at most `limit` bytes of the body (the rest is never downloaded)."""
     with client.stream("GET", url) as reply:
@@ -144,13 +148,20 @@ def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx
             size += len(chunk)
             if size >= limit:
                 break
-        text = b"".join(chunks).decode(reply.encoding or "utf-8", errors="replace")
+        body = b"".join(chunks)
+        try:
+            text = body.decode(reply.encoding or "utf-8", errors="replace")
+        except (LookupError, ValueError):  # a site may name an encoding that isn't one
+            text = body.decode("utf-8", errors="replace")
         return reply.status_code, reply.headers, text
 
 
 def _same_site_https(url: str, location: str) -> str | None:
     """Return the redirect target if it is https on the same host as `url`, else None."""
-    target = str(httpx.URL(url).join(location))
+    try:
+        target = str(httpx.URL(url).join(location))
+    except (httpx.InvalidURL, ValueError):  # "javascript:...", or a host that can't be one
+        return None
     here, there = urlsplit(url), urlsplit(target)
     return target if there.scheme == "https" and there.netloc == here.netloc else None
 
@@ -164,7 +175,7 @@ def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser 
     for _ in range(MAX_REDIRECTS + 1):
         try:
             status, headers, text = _read_capped(client, current, MAX_ROBOTS_BYTES)
-        except httpx.HTTPError:
+        except _UNREACHABLE:
             return unreadable
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
@@ -203,7 +214,7 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
             return PageResult(problem=_ROBOTS_NO)
         try:
             status, headers, text = _read_capped(client, current, MAX_BYTES)
-        except httpx.HTTPError:
+        except _UNREACHABLE:
             return PageResult(problem="The careers page could not be reached.")
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
