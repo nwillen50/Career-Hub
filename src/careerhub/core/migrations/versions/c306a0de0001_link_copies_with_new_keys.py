@@ -27,9 +27,16 @@ def upgrade() -> None:
     """Apply this migration."""
     bind = op.get_bind()
     # Two postings at one source are two openings, and nothing says which one a copy belongs to.
+    _link(bind, "1 = 1")
+    # But a closed one followed by a new one is the same opening, posted again (CH-315).
+    _link(bind, "status != 'closed'")
+
+
+def _link(bind: sa.Connection, which: str) -> None:
+    """Link the originals with one key, among the postings `which` chooses, if no source has two."""
     keys = bind.execute(
         sa.text(
-            "SELECT dedupe_key FROM job GROUP BY dedupe_key "
+            f"SELECT dedupe_key FROM job WHERE {which} GROUP BY dedupe_key "
             "HAVING count(*) > 1 AND count(DISTINCT source_id) = count(*) "
             "AND sum(duplicate_of_id IS NULL) > 1"
         )
@@ -37,8 +44,8 @@ def upgrade() -> None:
     for (key,) in keys:
         first, *others = bind.execute(
             sa.text(
-                "SELECT id FROM job WHERE dedupe_key = :key AND duplicate_of_id IS NULL "
-                "ORDER BY first_seen_at, id"
+                f"SELECT id FROM job WHERE dedupe_key = :key AND duplicate_of_id IS NULL "
+                f"AND {which} ORDER BY first_seen_at, id"
             ),
             {"key": key},
         ).scalars()

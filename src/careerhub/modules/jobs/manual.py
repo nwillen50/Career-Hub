@@ -33,6 +33,7 @@ from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
+from careerhub.modules.jobs.places import parse_places, place_key
 from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.profile.contact_names import (
@@ -46,6 +47,8 @@ from careerhub.profile.redact import redact_emails_and_phones, remove_name
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
+#: How much of a pasted page is read to find its city, which is written near the top.
+MAX_PLACE_TEXT = 1500
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 #: A site name has at least one dot, like "example.com" (any alphabet).
 _HOST = re.compile(r"^[\w-]+(\.[\w-]+)+\.?$")
@@ -186,11 +189,17 @@ def _listed() -> ColumnElement[bool]:
 
 
 def find_known(
-    session: Session, company: str, title: str, aliases: Mapping[str, str] | None = None
+    session: Session,
+    company: str,
+    title: str,
+    aliases: Mapping[str, str] | None = None,
+    text: str | None = None,
 ) -> Job | None:
     """Return a stored, open job at `company` with this title (ignoring case and punctuation).
 
-    `company` may be the old name of one that was merged into another.
+    `company` may be the old name of one that was merged into another. When the title is open in
+    several cities, it is the one whose city the pasted `text` names; if that doesn't tell, None.
+    Without text to store instead, `ManualJobError` says which ones there are (CH-315).
     """
     employer = company_by_key(session, company_key(company, aliases))
     if employer is None:
@@ -198,7 +207,24 @@ def find_known(
     rows = session.scalars(
         select(Job).where(Job.company_id == employer.id, _listed()).order_by(Job.id)
     )
-    return next((job for job in rows if squash(job.title) == squash(title)), None)
+    same = [job for job in rows if squash(job.title) == squash(title)]
+    places = {job.location for job in same}
+    if len(places) < 2:
+        return same[0] if same else None
+    if text and text.strip():
+        said = place_key(text[:MAX_PLACE_TEXT])
+        named = {
+            job.location: job
+            for job in reversed(same)
+            for place in parse_places([job.location or ""])
+            if place.city and re.search(rf"(?<!\w){re.escape(place_key(place.city))}(?!\w)", said)
+        }
+        return next(iter(named.values())) if len(named) == 1 else None
+    listed = "; ".join(sorted(place or "no place" for place in places)[:5])
+    raise ManualJobError(
+        f"{same[0].company.name} has several open jobs with that title ({listed}), and they are "
+        "already in your list. To add yours as well, paste its description."
+    )
 
 
 def find_by_link(session: Session, url: str) -> Job | None:
@@ -251,6 +277,7 @@ def _from_company_board(
     title: str,
     client: httpx.Client | None,
     aliases: Mapping[str, str] | None = None,
+    text: str | None = None,
 ) -> Job | None:
     """Refresh the company's own approved board sources, then look for the job again."""
     wanted = company_key(company, aliases)
@@ -262,7 +289,7 @@ def _from_company_board(
                 ADAPTERS[source.kind](session, source, client, aliases=aliases)
             except FetchError:
                 continue
-            found = find_known(session, company, title, aliases)
+            found = find_known(session, company, title, aliases, text)
             if found is not None:
                 return found
     return None
@@ -329,8 +356,8 @@ def add_job(
     if linked is not None and not (company and title):
         return AddResult(linked, "already in your list", listed=True)
     if company and title:
-        known = find_known(session, company, title, aliases) or _from_company_board(
-            session, company, title, client, aliases
+        known = find_known(session, company, title, aliases, text) or _from_company_board(
+            session, company, title, client, aliases, text
         )
         if known is not None:
             manual = known.source_id == manual_source(session).id

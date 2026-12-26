@@ -5,7 +5,8 @@ blocks on the calendar after the user approves is a later feature).
 
 Rules:
 
-- Tasks are placed most urgent first: soonest deadline, then highest fit score.
+- Jobs the user marked Interested get the week's budget first, then the ones that are only ranked.
+- Within the budget, tasks are placed most urgent first: soonest deadline, then highest fit score.
 - Each task goes in the earliest free gap that can hold it, and never past its deadline.
 - Total planned time never exceeds the weekly budget, and no single day gets more than half of it,
   so work spreads across the week instead of piling into one day.
@@ -93,21 +94,48 @@ def plan_week(
     daily_share: float = DEFAULTS.daily_share,
 ) -> WeekPlan:
     """Place `tasks` into the `free` gaps without passing the budget. See the module rules."""
+
+    def urgency(task: PlanTask) -> tuple[bool, datetime, bool, float]:
+        due = task.due or datetime.max.replace(tzinfo=UTC)
+        return task.due is None, due, not task.chosen, -task.priority
+
+    chosen_first = sorted(tasks, key=lambda task: (not task.chosen, *urgency(task)))
+    picked: list[PlanTask] = []
+    for task in chosen_first:
+        if sum(t.minutes for t in picked) + task.minutes <= budget_minutes:
+            picked.append(task)
+    # A job due today goes before one with no deadline, when the budget has room for both (CH-315).
+    by_deadline = [
+        *sorted(picked, key=urgency),
+        *(task for task in chosen_first if task not in picked),
+    ]
+    plan = _place(by_deadline, free, budget_minutes, zone, daily_share)
+    if any(missed.task.chosen for missed in plan.unplaced):
+        other = _place(chosen_first, free, budget_minutes, zone, daily_share)
+        if _chosen_minutes(other) > _chosen_minutes(plan):
+            return other  # no ranked job may take the place of one the user chose
+    return plan
+
+
+def _chosen_minutes(plan: WeekPlan) -> int:
+    """Return how many minutes of the plan are for jobs the user chose."""
+    return sum(block.task.minutes for block in plan.blocks if block.task.chosen)
+
+
+def _place(
+    ordered: list[PlanTask],
+    free: list[Interval],
+    budget_minutes: int,
+    zone: tzinfo,
+    daily_share: float,
+) -> WeekPlan:
+    """Give each task, in this order, the earliest free time it fits in."""
     plan = WeekPlan(budget_minutes)
     gaps = sorted(free, key=lambda gap: gap.start)
     cursors = [gap.start for gap in gaps]
     per_day: dict[date, int] = {}
     # The cap spreads work across days, but must never be smaller than the longest task.
-    daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in tasks), 0)
-    ordered = sorted(
-        tasks,
-        key=lambda t: (
-            not t.chosen,
-            t.due is None,
-            t.due or datetime.max.replace(tzinfo=UTC),
-            -t.priority,
-        ),
-    )
+    daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in ordered), 0)
     for task in ordered:
         if plan.planned_minutes + task.minutes > budget_minutes:
             plan.unplaced.append(Unplaced(task, "the weekly time budget is used up"))
