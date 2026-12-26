@@ -43,7 +43,8 @@ send anything personal to it, and the settings below never route it there.
   429 once, paces itself to the free tier (8 requests a minute, 250 a day; change them with
   `requests_per_minute` and `requests_per_day`), stops at the daily cap ("daily limit of 250
   requests reached; the rest waits for tomorrow"), and a model that fails 3 calls in a row is
-  skipped for 10 minutes, then tried again. Extraction falls through to the
+  skipped for 10 minutes, then tried again. When no other model can answer, the run waits for that,
+  up to 3 times, so a short outage doesn't end the night. Extraction falls through to the
   next model in the list, the local one, and the nightly report lists "fell back past a model
   (gemini-free: ProviderError, Nx)".
 - Without Ollama running, reading stops at Gemini's daily cap and the rest waits for the next night. To

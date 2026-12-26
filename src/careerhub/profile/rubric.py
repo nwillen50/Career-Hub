@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from careerhub.core.files import write_private
 from careerhub.core.paths import data_dir
 from careerhub.profile.files import PROFILE_DIRNAME, ProfileFileError, parse_yaml, validate_model
 
 RUBRIC_FILENAME = "rubric.yaml"
+STARTER_NOTE = (
+    "# What makes a job a good fit, and how much each part counts. Change the weights and words\n"
+    "# freely. Raise the version by one after a change, so jobs are scored again.\n"
+)
 
 
 class Criterion(BaseModel):
@@ -70,6 +76,16 @@ def starter_rubric() -> Rubric:
             ),
         ],
     )
+
+
+def write_starter_rubric() -> None:
+    """Write the starter rubric to `rubric.yaml`, unless there is a file already."""
+    path = rubric_path()
+    if path.exists():
+        return
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    text = yaml.safe_dump(starter_rubric().model_dump(), sort_keys=False, width=100)
+    write_private(path, STARTER_NOTE + text)
 
 
 def load_rubric(path: Path | None = None) -> Rubric | None:

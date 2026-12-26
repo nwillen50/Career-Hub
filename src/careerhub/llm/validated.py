@@ -23,11 +23,15 @@ from pydantic import BaseModel, ValidationError
 
 from careerhub.llm.cost import BudgetExceeded
 from careerhub.llm.providers import ProviderError
-from careerhub.llm.router import Router
+from careerhub.llm.router import Benched, Router
 from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: A model sometimes wraps JSON in a ```json fence; accept that.
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
+
+
+#: Some local models write their reasoning first, which may hold an example of the answer.
+_THINKING = re.compile(r"\A\s*<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
 
 
 class ValidationFailed(Exception):
@@ -40,10 +44,15 @@ def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
     Some models put a sentence before or after the JSON ("Here is the score:"). That alone is no
     reason to ask, and pay, again (CH-283).
     """
+    text = _THINKING.sub("", text)
+    if re.match(r"\s*<think(?:ing)?>", text, re.IGNORECASE):
+        raise ValueError("cut off while thinking")  # any JSON in it is only a draft
     fenced = _FENCE.match(text)
     plain = fenced.group(1) if fenced else text
     try:
         json.loads(plain)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
     except ValueError:
         plain = _embedded(text) or plain
     return schema.model_validate_json(plain)
@@ -51,6 +60,8 @@ def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
 
 def _embedded(text: str) -> str | None:
     """Return the JSON object inside `text`, or None if there isn't a whole one.
+
+    A real line break inside a string, which JSON doesn't allow, is accepted (CH-316).
 
     Only the first object is tried. In an answer that was cut off, the next "{" is a part of it,
     which must not be taken for the answer.
@@ -61,10 +72,10 @@ def _embedded(text: str) -> str | None:
     if start < 0:
         return None
     try:
-        _, end = json.JSONDecoder().raw_decode(text, start)
+        found, _ = json.JSONDecoder(strict=False).raw_decode(text, start)
+        return json.dumps(found)
     except (ValueError, RecursionError):
         return None
-    return text[start:end]
 
 
 def _is_valid[T: BaseModel](
@@ -127,6 +138,7 @@ def complete_validated_detailed[T: BaseModel](
         raise ValueError("routes must name at least one provider")
     problems: list[str] = []
     unavailable: ProviderError | BudgetExceeded | None = None
+    benched: list[Benched] = []
     for name in routes:
         current = request
         for _ in range(retries + 1):
@@ -141,6 +153,8 @@ def complete_validated_detailed[T: BaseModel](
                     logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
                 router.skipped.append(note)
                 unavailable = error
+                if isinstance(error, Benched):
+                    benched.append(error)
                 break  # try the next provider
             try:
                 parsed = _parse(response.text, schema)
@@ -158,5 +172,8 @@ def complete_validated_detailed[T: BaseModel](
                     ),
                 )
     if unavailable is not None and not problems:
+        # Essential work waits for a short outage to pass; a person at the page is not kept waiting.
+        if request.essential and benched and router.wait_for_bench(benched):
+            return complete_validated_detailed(router, request, schema, routes, retries, check)
         raise unavailable
     raise ValidationFailed("No valid answer. " + " | ".join(problems))

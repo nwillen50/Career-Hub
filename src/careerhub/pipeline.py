@@ -71,7 +71,7 @@ from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
-from careerhub.profile.facts import accepted_facts
+from careerhub.profile.facts import accepted_facts, education_in
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
@@ -242,6 +242,8 @@ def _run(
     if not light:
         report.cache_pruned = ResponseCache(sessions, settings.cache_ttl_days).prune()
     setup = build_router(settings, store, sessions, client, run_id)
+    # Nobody is waiting at night. What a midday refresh can't read, the night does.
+    setup.router.patient = not light
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
@@ -409,7 +411,8 @@ def _understand_and_rank(
             if not assessment.filter_passed:
                 report.filtered_out += 1
                 continue
-            if "reading" in paused and not job.structured_fields.get("fields"):
+            no_reading = "reading" in paused or not extract_routes
+            if no_reading and not job.structured_fields.get("fields"):
                 continue  # it is scored once it has been read
             step = "scoring"
             if (
@@ -452,8 +455,8 @@ def _understand_and_rank(
         return
     if doc is not None:
         _extract_profile_facts(session, setup, settings, doc, report)
-    if doc is not None and "scoring" not in paused and readiness.on:
-        _tailor_top_jobs(session, setup, settings, doc, report)
+    if doc is not None and readiness.on:
+        _tailor_top_jobs(session, setup, settings, doc, report, epoch)
     pick_for(
         session,
         utcnow().astimezone(ZoneInfo(settings.timezone)).date(),
@@ -518,8 +521,7 @@ def profile_epoch(
 
 def _accepted_education(session: Session) -> list[EducationFact]:
     """Return the education entries from the user's accepted resume and transcript facts."""
-    facts = accepted_facts(session)
-    return [e for e in facts.education if e.degree or e.level] if facts else []
+    return education_in(accepted_facts(session))
 
 
 def _tailor_top_jobs(
@@ -528,6 +530,7 @@ def _tailor_top_jobs(
     settings: Settings,
     doc: ProfileDoc,
     report: NightlyReport,
+    epoch: int | None = None,
 ) -> None:
     """Write tailoring notes for the jobs the user chose and the ones on Today.
 
@@ -547,7 +550,6 @@ def _tailor_top_jobs(
         report.problems.append("tailoring skipped: the resume could not be read (hub profile show)")
         return
     failures = 0
-    epoch = profile_epoch(session, settings, doc, load_preferences())
     for job, _assessment in jobs_to_prepare(session, MAX_JOBS):
         try:
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):

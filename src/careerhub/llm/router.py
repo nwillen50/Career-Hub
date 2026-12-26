@@ -13,7 +13,8 @@ There is no fallback: a refused call raises `PrivacyViolation` and never tries a
 on its own, so a privacy rule can't be bypassed by "retry elsewhere".
 
 Two things keep a big run from hammering a provider that can't answer (CH-216): a rate-limited
-call (HTTP 429) waits and is retried once, and a provider that fails `BENCH_AFTER` calls in a
+call (HTTP 429), or one that failed on the provider's side (HTTP 500 and up), waits and is retried
+once, and a provider that fails `BENCH_AFTER` calls in a
 row is benched for `BENCH_SECONDS`, then tried once more, so 1,500 postings don't each
 wait out a timeout before falling back to the next model.
 """
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -42,10 +43,27 @@ BENCH_AFTER_REFUSALS = 10
 BENCH_SECONDS = 600.0
 #: Seconds to wait before retrying a call the provider rate limited (HTTP 429).
 RATE_LIMIT_WAIT_SECONDS = 20.0
+#: Seconds to wait before retrying a call that failed on the provider's side (HTTP 500 and up).
+SERVER_WAIT_SECONDS = 10.0
+#: How often one run may wait for a bench to end when no other model can answer.
+MAX_BENCH_WAITS = 3
 
 
 class DailyLimitReached(ProviderError):
     """The provider's daily request cap is used up; not a sign the model is unhealthy."""
+
+
+class Benched(ProviderError):
+    """The provider is skipped for now. `seconds` says for how long.
+
+    `passing` is false when waiting won't help: a rejected key, or no credit.
+    """
+
+    def __init__(self, name: str, seconds: float, passing: bool) -> None:
+        """Keep how long the bench still lasts, and whether it is worth waiting for."""
+        super().__init__(f"{name}: benched", "skipped for a while after repeated failures in a row")
+        self.seconds = seconds
+        self.passing = passing
 
 
 @dataclass(frozen=True)
@@ -119,6 +137,11 @@ class Router:
         self._failures: dict[str, int] = {}
         self._refusals: dict[str, int] = {}
         self._benched_at: dict[str, float] = {}
+        self._bench_passes: dict[str, bool] = {}
+        self._bench_waits = 0
+        #: Only the nightly run may wait minutes for a model; a person at a page or a terminal is
+        #: told at once (CH-318).
+        self.patient = False
         self._seeded: set[str] = set()
         self._quota_day: dict[str, datetime] = {}
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
@@ -172,10 +195,8 @@ class Router:
         name = provider.name
         before = self._failures.get(name, 0)
         probing = before >= BENCH_AFTER
-        if probing and self._clock() - self._benched_at[name] < BENCH_SECONDS:
-            raise ProviderError(
-                f"{name}: benched", "skipped for a while after repeated failures in a row"
-            )
+        if probing and (left := BENCH_SECONDS - (self._clock() - self._benched_at[name])) > 0:
+            raise Benched(name, left, self._bench_passes.get(name, False))
         # Pace before touching the failure count: if the daily cap stops us here, an expired
         # bench stays in place instead of being lifted without a test call (CH-222).
         self._pace(name)
@@ -185,9 +206,12 @@ class Router:
             try:
                 response = self._send(provider, request)
             except ProviderError as error:
-                if error.status != 429:
+                busy = error.status == 429
+                if error.out_of_credit or (
+                    not busy and (error.status is None or error.status < 500)
+                ):
                     raise
-                self._sleep(RATE_LIMIT_WAIT_SECONDS)
+                self._sleep(RATE_LIMIT_WAIT_SECONDS if busy else SERVER_WAIT_SECONDS)
                 self._pace(name)  # the retry is a real request: count it against the limits
                 response = self._send(provider, request)
         except DailyLimitReached:
@@ -198,17 +222,36 @@ class Router:
             if blames_request(error):
                 self._refusals[name] = self._refusals.get(name, 0) + 1
                 if self._refusals[name] >= BENCH_AFTER_REFUSALS:
-                    self._bench(name, self._refusals[name])
+                    self._bench(name, self._refusals[name], passing=False)
                 raise  # otherwise only this posting was refused; the model itself is fine
             self._failures[name] = self._failures.get(name, 0) + 1
             if self._failures[name] == BENCH_AFTER:
-                self._bench(name, BENCH_AFTER)
+                passing = error.status is None or error.status == 429 or error.status >= 500
+                self._bench(name, BENCH_AFTER, passing and not error.out_of_credit)
             raise
         self._failures[name] = self._refusals[name] = 0
         return response
 
-    def _bench(self, name: str, failures: int) -> None:
+    def wait_for_bench(self, benched: Sequence[Benched]) -> bool:
+        """Wait until the first of these providers may be tried again; False if that won't help.
+
+        For when no other model can answer. Without it, a short outage ended the whole night: every
+        other posting failed within seconds, while the bench lasted (CH-318). A run waits at most
+        `MAX_BENCH_WAITS` times, so a provider that stays down can't hold it.
+        """
+        waits = [error.seconds for error in benched if error.passing]
+        if not self.patient or not waits or self._bench_waits >= MAX_BENCH_WAITS:
+            return False
+        self._bench_waits += 1
+        logging.getLogger("careerhub.llm").warning(
+            "no model can answer now; waiting %d seconds", int(min(waits))
+        )
+        self._sleep(min(waits) + 1)
+        return True
+
+    def _bench(self, name: str, failures: int, passing: bool) -> None:
         """Skip `name` for `BENCH_SECONDS`, after `failures` failed calls in a row."""
+        self._bench_passes[name] = passing
         self._failures[name] = BENCH_AFTER
         self._benched_at[name] = self._clock()
         logging.getLogger("careerhub.llm").warning(

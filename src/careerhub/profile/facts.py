@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import ProfileExtraction
-from careerhub.profile.extract import ProfileFacts, file_sha256
+from careerhub.profile.extract import EducationFact, ProfileFacts, file_sha256
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import ProfileDoc
 
@@ -57,6 +57,11 @@ def _file_in_use(kind: str) -> str | None:
         return file_sha256(path) if path else None
     except OSError:
         return None
+
+
+def education_in(facts: ProfileFacts | None) -> list[EducationFact]:
+    """Return the accepted education entries that name a degree or its level."""
+    return [entry for entry in facts.education if entry.degree or entry.level] if facts else []
 
 
 def accepted_facts(session: Session) -> ProfileFacts | None:

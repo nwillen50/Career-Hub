@@ -27,6 +27,7 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
 from careerhub.core.models import LLMUsage, utcnow
@@ -40,10 +41,12 @@ from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.setup import NoRoute, build_router, routes_for
 from careerhub.modules.jobs.evals import EvalError, load_cases, run_extraction_eval
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.rank_evals import load_labeled, run_ranking_eval
 from careerhub.modules.jobs.rank_pairs import load_pairs, run_pair_eval
 from careerhub.modules.rubric_effect import MEANINGFUL_LABELS, labels_path
 from careerhub.profile import evals as profile_evals
+from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
 from careerhub.profile.rubric import load_rubric
@@ -73,7 +76,7 @@ class _Plan:
     calls: int
     #: The file it reads: a changed file makes the last run's numbers mean something else.
     file: Path
-    run: Callable[[Router], EvalPart]
+    run: Callable[[Router, Session], EvalPart]
 
 
 def results_path() -> Path:
@@ -99,7 +102,7 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "no eval file"
     cases, routes = load_cases(path), routes_for(settings, "extract", built)
 
-    def run(router: Router) -> EvalPart:
+    def run(router: Router, session: Session) -> EvalPart:
         report = run_extraction_eval(router, cases, routes)
         numbers = {name: report.accuracy(name) for name in report.measured()}
         return EvalPart("extraction", report.summary() + _origin(path), numbers)
@@ -121,8 +124,18 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     constraints = preferences.hard_constraints if preferences else HardConstraints()
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
-    def run(router: Router) -> EvalPart:
-        report = run_ranking_eval(router, cases, doc, rubric, constraints, extract, score)
+    def run(router: Router, session: Session) -> EvalPart:
+        report = run_ranking_eval(
+            router,
+            cases,
+            with_confirmed(session, doc),
+            rubric,
+            constraints,
+            extract,
+            score,
+            preferences,
+            accepted_facts(session),
+        )
         numbers = {
             "great filtered out": float(len(report.great_filtered_out)),
             "no in top 10": float(len(report.no_in_top)),
@@ -149,7 +162,7 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     pairs = load_pairs(path)
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
-    def run(router: Router) -> EvalPart:
+    def run(router: Router, session: Session) -> EvalPart:
         # No hard limits: a pair tests scoring, and the user's places would filter it out.
         report = run_pair_eval(router, pairs, doc, rubric, HardConstraints(), extract, score)
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
@@ -167,7 +180,7 @@ def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "profile.md is missing, so your name could not be removed from your documents"
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
-    def run(router: Router) -> EvalPart:
+    def run(router: Router, session: Session) -> EvalPart:
         report = profile_evals.run_profile_eval(router, cases, routes, doc)
         text = f"Profile eval: {len(cases)} documents\n  " + report.summary().replace("\n", "\n  ")
         return EvalPart("profile", text + _origin(path), dict(report.accuracy))
@@ -304,7 +317,7 @@ def run_evals(
             for plan in ready:
                 print()
                 try:
-                    part = plan.run(router)
+                    part = plan.run(router, session)
                 except (ProviderError, BudgetExceeded, PrivacyViolation) as caught:
                     stopped = caught
                     why = caught.reason if isinstance(caught, ProviderError) else str(caught)

@@ -19,6 +19,7 @@ from careerhub.core.localtime import user_day
 from careerhub.core.models import (
     APPLICATION_STATUSES,
     Application,
+    Feedback,
     Interaction,
     Job,
     Person,
@@ -114,7 +115,11 @@ def track(
     if application is None:
         application = Application(job_id=job_id, status=status)
         session.add(application)
-    was = application.status
+        was = None
+    else:
+        was = application.status
+    if not forward_only and was != status:
+        _note_revival(session, job_id, status)
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
     stamped = application.applied_at
@@ -128,6 +133,19 @@ def track(
     if commit:
         session.commit()
     return application
+
+
+def _note_revival(session: Session, job_id: int, status: str) -> None:
+    """Remember that a job turned down on its card was set to `status` in the Tracker since.
+
+    Its status alone can't say so: it may go back to what it was when it was turned down (CH-318).
+    """
+    newest = session.scalars(
+        select(Feedback).where(Feedback.job_id == job_id).order_by(Feedback.id.desc()).limit(1)
+    ).first()
+    if newest is not None and newest.reaction == "not_interested" and newest.tracker_change:
+        change = {**newest.tracker_change, "revived": status in TO_APPLY_STATUSES}
+        newest.tracker_change = change
 
 
 def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> int:

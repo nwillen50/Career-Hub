@@ -34,6 +34,8 @@ from careerhub.core.paths import data_dir
 
 SNAPSHOT_FILENAME = "scored-snapshot.json"
 _NOT_WORD = re.compile(r"[^\w\s+#]")  # "+" and "#" stay: C, C++ and C# are different skills
+#: Up to this many changed words, a changed word that is only a typo fix doesn't count (CH-305).
+_FEW_WORDS = 100
 LIST_LABELS = {
     "education": "education",
     "skills": "skills",
@@ -117,14 +119,17 @@ def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) ->
     return len(unmatched), removed
 
 
-def _word_change_percent(old: Sequence[str], new: Sequence[str]) -> float:
+def _word_change_percent(old: Sequence[str], new: Sequence[str], typo_distance: int) -> float:
     """Return how many words changed, as a percent of the old text (100 if it was empty)."""
     if not old and not new:
         return 0.0
     if not old:
         return 100.0
     before, after = Counter(old), Counter(new)
-    changed = max(sum((after - before).values()), sum((before - after).values()))
+    added, removed = list((after - before).elements()), list((before - after).elements())
+    changed = max(len(added), len(removed))
+    if changed <= _FEW_WORDS:  # comparing every pair of words takes too long for a rewritten text
+        changed = max(_list_changes(removed, added, typo_distance))
     return 100.0 * changed / len(old)
 
 
@@ -142,7 +147,7 @@ def meaningful_changes(
             parts = [f"{n} {what}" for n, what in ((added, "added"), (removed, "removed")) if n]
             reasons.append(f"{label}: {' and '.join(parts)}")
     for name, label in (("about_words", "About"), ("facts_words", "accepted resume facts")):
-        percent = _word_change_percent(old.get(name, []), new.get(name, []))
+        percent = _word_change_percent(old.get(name, []), new.get(name, []), typo_distance)
         if percent >= free_percent and percent > 0:
             reasons.append(f"{label}: about {percent:.0f}% of the words changed")
     if "rubric" in old and "rubric" in new and old["rubric"] != new["rubric"]:

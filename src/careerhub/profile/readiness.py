@@ -75,7 +75,8 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
     facts = accepted_facts(session) if session is not None else None
     if doc is None:
         return [
-            "profile.md is missing: create it so Career Hub knows who you are (see docs/setup.md)"
+            "profile.md is missing: press Edit beside About you on the Profile page, so Career Hub "
+            "knows who you are"
         ]
     if doc.name.strip().upper() == STARTER_NAME:
         missing.append(
@@ -126,7 +127,7 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
         if not has_rubric:
             missing.append(
                 "Rubric: rubric.yaml is missing. It lists what makes a job a good fit, and scoring "
-                "needs it. Copy docs/examples/rubric.yaml to start"
+                "needs it. Press Use the starter criteria on the Profile page"
             )
     return missing
 

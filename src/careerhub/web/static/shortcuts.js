@@ -40,7 +40,7 @@
 
   var reactedAt = -1;  // the card just reacted to is replaced by a note; focus stays at its place
   document.addEventListener("click", function (event) {
-    var pressed = event.target.closest("form.reactions button");
+    var pressed = event.target.closest("article.job form[hx-post] button");
     if (pressed) { reactedAt = cards().indexOf(pressed.closest("article.job")); }
   });
   document.addEventListener("htmx:afterSettle", function () {

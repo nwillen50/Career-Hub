@@ -178,22 +178,23 @@ def matches_interests(target: Target, interests: list[str]) -> bool:
 
 def set_unsupported(targets: list[Target], name: str, ats: str) -> bool:
     """Record that `name` uses a job system we can't read; return True if no target matches."""
+    found = False
     for target in targets:
         if company_key(target.name) == company_key(name):
             target.unsupported_ats = " ".join(ats.split())[:50] or None
-            return False
-    return True
+            found = True
+    return not found
 
 
 def set_enabled(targets: list[Target], names: list[str], enabled: bool) -> list[str]:
     """Enable or disable the named companies; return the names that matched no target."""
-    by_key = {company_key(t.name): t for t in targets}
     unknown = []
     for name in names:
-        target = by_key.get(company_key(name))
-        if target is None:
+        # A hand-written list can hold one company twice (two boards).
+        matches = [t for t in targets if company_key(t.name) == company_key(name)]
+        if not matches:
             unknown.append(name)
-        else:
+        for target in matches:
             target.enabled = enabled
             target.matched_on = None  # the user's own choice now, not the matcher's
     return unknown
