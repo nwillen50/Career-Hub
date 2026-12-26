@@ -78,3 +78,9 @@ titles not linked, and the database refusing a duplicate (source, external id).
 
 - Reposts under a new external id at the same source are not yet detected (later stale ticket).
 - Location differences ("Boston" vs "Boston, MA") will miss duplicates; acceptable for now.
+
+## Amendment (CH-316, Dec 26): every letter counts
+
+Titles and places were compared by a-z and digits only, so "C++ Developer" and "C# Developer" were one job, and
+so were any two titles in Japanese. They are now compared by the letters of any alphabet, without accents, and
+C++, C# and F# are words. The upgrade gives every job its new key and frees the ones hidden as copies by mistake.

@@ -41,6 +41,8 @@ def compensation_line(posting: dict[str, Any]) -> str:
             continue
         interval = _text(part.get("interval")).replace("1 ", "per ").lower()
         low, high = part.get("minValue"), part.get("maxValue")
+        if any(end is not None and not isinstance(end, int | float) for end in (low, high)):
+            continue
         if line := pay_range(part.get("currencyCode"), low, high, interval):
             return line
     return ""
