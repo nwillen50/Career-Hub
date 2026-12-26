@@ -18,6 +18,8 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `readiness` | Whether the profile is complete enough to switch scoring on | CH-102 | Built |
 | `changes` | Whether a profile edit is big enough to score jobs again | CH-115 | Built |
 | `redact` | Removes your name and contact details from text before a model sees it | CH-107 | Built |
+| `addresses_abroad` | French, German and British street addresses, for `redact` | CH-313 | Built |
+| `contact_names` | Other people's names: every form one is written in, and removing them | CH-308, CH-313 | Built |
 | `evals` | `run_profile_eval`: how well made-up resumes and transcripts are read | CH-110 | Built |
 
 ## Files (in the data folder, `profile/`)
@@ -105,8 +107,12 @@ profile extraction) passes through `personal_text`: emails, links, and phone num
 `[email]`, `[link]`, `[phone]`, and the name becomes `[name]`. Names match whole words only. "O'Brien" matches with any
 apostrophe or none, "Sample, Jane" and "Nicholas (Nick) Willen" match by their parts, and a two-letter
 nickname ("TJ") only with the same capitals (CH-306). "Müller" and "Mueller" are one name. Labelled birth dates
-and SSN-shaped numbers go too. In a question, and in a page pasted as a job, only full names are
-removed: your contacts' ("[contact]") and yours (CH-308). List
+and SSN-shaped numbers go too. In a question, and in a page pasted as a job, full names are
+removed: your contacts' ("[contact]") and yours, with a middle name, a nickname, or the last name first. A pasted
+page loses emails and phone numbers too. In a question a contact's first name alone goes where the sentence is
+about a person ("ask Priya", "Priya said"); "Is Priya a good referral?" is not caught (CH-313). A username made of
+your name ("jsample99") goes. A domain with a capital ("Booking.com") is an employer and stays, unless it has your
+name in it. List
 nicknames and handles in `profile.md` front matter under `aliases:` (for example `["Nick",
 "nwillen50"]`) and they are removed too.
 

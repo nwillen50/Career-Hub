@@ -35,8 +35,14 @@ from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
 from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
 from careerhub.modules.jobs.targets import TargetsError, load_targets
+from careerhub.profile.contact_names import (
+    People,
+    is_unlike_a_word,
+    remove_people,
+    without_contacts,
+)
 from careerhub.profile.files import load_profile_doc
-from careerhub.profile.redact import remove_full_name
+from careerhub.profile.redact import redact_emails_and_phones, remove_name
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
@@ -276,19 +282,22 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
     return job
 
 
-def _without_your_name(text: str) -> str:
-    """Remove the user's full name from a pasted page.
+def _without_people(session: Session, text: str) -> str:
+    """Remove your name, your contacts' names, and any email and phone from a pasted page.
 
-    LinkedIn and Handshake print it on every page of someone signed in, and a posting may go to a
-    model that trains on what it reads.
+    LinkedIn and Handshake print them for someone signed in ("People you know"), and a posting may
+    go to a model that trains on what it reads.
     """
+    text = redact_emails_and_phones(text)
     doc = load_profile_doc()
-    if doc is None or not doc.name.strip():
-        return text
-    first, last = doc.name.split()[0], doc.name.split()[-1]
-    for name in (doc.name, *(f"{given} {last}" for given in (first, *doc.aliases))):
-        text = remove_full_name(text, name)
-    return text
+    if doc is not None and doc.name.strip():
+        given = doc.name.replace(",", " ").split()
+        others = [f"{alias} {given[-1]}" for alias in doc.aliases if alias.isalpha()]
+        whole = [a for a in doc.aliases if " " in a.strip()]
+        text = remove_people(text, People.named([doc.name, *others, *whole]), "[name]", False)
+        for handle in (n for n in (doc.name, *doc.aliases) if is_unlike_a_word(n)):
+            text = remove_name(text, handle)
+    return without_contacts(session, text, firsts=False)
 
 
 def add_job(
@@ -334,7 +343,7 @@ def add_job(
             )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
-        pasted = _without_your_name(text.strip())
+        pasted = _without_people(session, text.strip())
         item = NormalizedJob(company, digest, title, url, None, pasted, {"added": "manual"})
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [
