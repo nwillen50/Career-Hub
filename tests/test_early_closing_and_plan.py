@@ -191,3 +191,65 @@ def test_an_upgrade_links_a_job_posted_again(session: Session) -> None:
     session.expire_all()
     shown = session.scalars(only_visible_copies(select(Job)).where(Job.status != "closed")).all()
     assert [job.external_id for job in shown] == ["2"]
+
+
+@pytest.mark.parametrize("days", [range(0, 60, 9), range(0, 60, 14), (0, 6, 15, 21, 30, 36)])
+def test_an_ended_job_closes_in_the_end_with_rare_runs(session: Session, days: range) -> None:
+    source = board(session, "themuse")
+    visit(session, source, range(6), 0)
+    assert sum(visit(session, source, range(5), day) for day in days if day) == 1
+
+
+def test_a_ranked_job_never_costs_a_chosen_one_its_deadline() -> None:
+    saturday = datetime(2026, 12, 26, 15, tzinfo=UTC)
+
+    def gap(day: int, hour: float, hours: float) -> Interval:
+        start = saturday + timedelta(days=day, hours=hour)
+        return Interval(start, start + timedelta(hours=hours))
+
+    free = [gap(0, 0, 1.5), gap(2, 0, 2), gap(5, 4, 1.5), gap(6, -1, 3)]
+
+    def due(day: int) -> datetime:
+        return datetime(2026, 12, 27, 4, 59, tzinfo=UTC) + timedelta(days=day)
+
+    chosen = [PlanTask(f"chosen {n}", 90, 0, due(n), chosen=True) for n in (2, 3, 5, 30)]
+    ranked = [
+        PlanTask("message", 30, 81, due(1), "outreach"),
+        PlanTask("ranked", 90, 80, due(2)),
+        PlanTask("ranked, open", 90, 70),
+    ]
+    planned = {b.task.title for b in plan_week([*chosen, *ranked], free, 300, NY).blocks}
+    assert {"chosen 2", "chosen 3", "chosen 5"} <= planned
+
+
+def test_one_job_at_two_sources_is_still_known(session: Session) -> None:
+    first, search = board(session), board(session, "themuse")
+    store_jobs(session, first, [posting(1, "Boston, MA; New York, NY", "Engineer")])
+    store_jobs(session, search, [posting(2, "Boston, MA", "Engineer")], partial=True)
+    link = "https://www.linkedin.com/jobs/view/{}"
+    for number, text in enumerate((None, "Engineer at Acme. Boston, MA. Build things.")):
+        found = add_job(session, link.format(number), "Acme", "Engineer", text)
+        assert found.listed and found.job.external_id == "1"
+
+
+@pytest.mark.parametrize(
+    ("text", "city"),
+    [
+        ("Austin, TX. Our HQ is in Boston.", "Austin, TX"),
+        ("Denver, CO. Our HQ is in Austin.", None),
+        ("Boston Labs. Austin, TX.", "Austin, TX"),
+        ("Boston Labs. Denver, CO.", None),
+    ],
+)
+def test_the_city_named_first_decides(session: Session, text: str, city: str | None) -> None:
+    source = board(session)
+    jobs = [
+        NormalizedJob("Boston Labs", place, "Engineer", f"https://e.com/{place[:2]}", place, "T")
+        for place in ("Boston, MA", "Austin, TX")
+    ]
+    store_jobs(session, source, jobs)
+    found = add_job(session, "https://x.com/jobs/1", "Boston Labs", "Engineer", text)
+    assert found.listed is (city is not None) and found.job.location == city
+    # The job's own link always finds it.
+    own = add_job(session, "https://e.com/Au", "Boston Labs", "Engineer")
+    assert own.listed and own.job.location == "Austin, TX"

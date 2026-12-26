@@ -112,14 +112,14 @@ def plan_week(
     plan = _place(by_deadline, free, budget_minutes, zone, daily_share)
     if any(missed.task.chosen for missed in plan.unplaced):
         other = _place(chosen_first, free, budget_minutes, zone, daily_share)
-        if _chosen_minutes(other) > _chosen_minutes(plan):
+        if not _chosen(other) <= _chosen(plan):
             return other  # no ranked job may take the place of one the user chose
     return plan
 
 
-def _chosen_minutes(plan: WeekPlan) -> int:
-    """Return how many minutes of the plan are for jobs the user chose."""
-    return sum(block.task.minutes for block in plan.blocks if block.task.chosen)
+def _chosen(plan: WeekPlan) -> set[PlanTask]:
+    """Return the planned tasks for jobs the user chose."""
+    return {block.task for block in plan.blocks if block.task.chosen}
 
 
 def _place(
