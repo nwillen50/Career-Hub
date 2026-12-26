@@ -136,6 +136,21 @@ class SlowModel(FakeProvider):
         return super().complete(request)
 
 
+class HeldModel(FakeProvider):
+    """A model that answers only when the test lets it, so no clock is involved."""
+
+    def __init__(self) -> None:
+        super().__init__("m", replies=[json.dumps({"answer": "ok"})])
+        self.asked, self.may_answer = threading.Event(), threading.Event()
+        self.answered = False
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        self.asked.set()
+        self.may_answer.wait(10)
+        self.answered = True
+        return super().complete(request)
+
+
 async def signed_in(client: httpx.AsyncClient, page: str) -> str:
     """Start the session and return the page's CSRF token."""
     await client.get("/?t=t")
@@ -147,7 +162,7 @@ async def signed_in(client: httpx.AsyncClient, page: str) -> str:
 def test_other_pages_answer_while_a_question_waits(tmp_path: Path) -> None:
     engine = open_engine(tmp_path / "web.db", new_database_key(), one_connection_per_use=True)
     migrate(engine)
-    model = SlowModel("m", replies=[json.dumps({"answer": "ok"})])
+    model = HeldModel()
     app = create_app(
         "t",
         8765,
@@ -156,21 +171,20 @@ def test_other_pages_answer_while_a_question_waits(tmp_path: Path) -> None:
         open_router=lambda: (Router([model]), ["m"]),
     )
 
-    async def ask_and_look() -> float:
+    async def ask_and_look() -> None:
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url=BASE) as client:
             form = {"csrf": await signed_in(client, "/conversation"), "question": "why?"}
-            began = time.monotonic()
             asked = asyncio.create_task(
                 client.post("/conversation", data=form, headers={"origin": BASE})
             )
-            await asyncio.sleep(0.05)
+            assert await asyncio.to_thread(model.asked.wait, 10)
             assert (await client.get("/plan")).status_code == 200
-            waited = time.monotonic() - began
+            assert not model.answered  # the page came while the question still waited
+            model.may_answer.set()
             assert (await asked).status_code == 303
-            return waited
 
-    assert asyncio.run(ask_and_look()) < 1.3
+    asyncio.run(ask_and_look())
 
 
 def test_a_double_click_adds_one_job(tmp_path: Path) -> None:

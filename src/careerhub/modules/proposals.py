@@ -28,7 +28,8 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.files import write_private
+from careerhub.core.files import free_backup_name, write_private
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
@@ -355,17 +356,6 @@ def write_whole(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
-def free_backup_name(path: Path, when: datetime) -> Path:
-    """Return an unused `.before-<time>` name beside `path` (a counter breaks ties)."""
-    base = f"{path.name}.before-{when:%Y%m%d-%H%M%S-%f}"
-    candidate = path.with_name(base)
-    counter = 1
-    while candidate.exists():
-        counter += 1
-        candidate = path.with_name(f"{base}-{counter}")
-    return candidate
-
-
 def accept(session: Session, proposal_id: int, now: datetime | None = None) -> Proposal:
     """Apply a pending proposal to preferences.yaml (keeping a backup copy), mark it accepted.
 
@@ -402,7 +392,7 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            backup = free_backup_name(path, when)
+            backup = free_backup_name(path, local_time(when))
             with open(backup, "x", encoding="utf-8") as handle:
                 os.chmod(backup, 0o600)
                 handle.write(path.read_text(encoding="utf-8"))

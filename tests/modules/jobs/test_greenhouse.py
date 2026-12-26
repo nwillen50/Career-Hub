@@ -22,7 +22,7 @@ from careerhub.modules.jobs import (
     ingest_greenhouse,
     propose_source,
 )
-from careerhub.modules.jobs.greenhouse import html_to_text
+from careerhub.modules.jobs.greenhouse import html_to_text, normalize
 
 # A made-up board in the shape Greenhouse's public API returns.
 BOARD: dict[str, Any] = {
@@ -130,7 +130,10 @@ def test_a_board_name_is_required(session: Session) -> None:
 
 
 def test_html_to_text() -> None:
-    assert html_to_text("&lt;div&gt;A &amp;amp; B&lt;br&gt;C&lt;/div&gt;") == "A & B\nC"
+    assert html_to_text("<div>A &amp; B<br>C</div>") == "A & B\nC"
+    escaped = "&lt;div&gt;A &amp;amp; B&lt;br&gt;C&lt;/div&gt;"  # as Greenhouse sends it
+    job = {"id": 1, "title": "E", "absolute_url": "u", "content": escaped}
+    assert normalize(job, "Acme").raw_text == "A & B\nC"
 
 
 def test_hub_ingest_command(

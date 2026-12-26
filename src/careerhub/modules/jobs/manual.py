@@ -33,11 +33,28 @@ from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
-from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
+from careerhub.modules.jobs.places import parse_places, place_key, state_code
+from careerhub.modules.jobs.store import (
+    NormalizedJob,
+    first_place,
+    squash,
+    stopped_sources,
+    store_jobs,
+)
 from careerhub.modules.jobs.targets import TargetsError, load_targets
+from careerhub.profile.contact_names import (
+    People,
+    is_unlike_a_word,
+    remove_people,
+    without_contacts,
+)
+from careerhub.profile.files import load_profile_doc
+from careerhub.profile.redact import redact_emails_and_phones, remove_name
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
+#: How much of a pasted page is read to find its city, which is written near the top.
+MAX_PLACE_TEXT = 1500
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 #: A site name has at least one dot, like "example.com" (any alphabet).
 _HOST = re.compile(r"^[\w-]+(\.[\w-]+)+\.?$")
@@ -177,12 +194,51 @@ def _listed() -> ColumnElement[bool]:
     return and_(Job.status != "closed", Job.source_id.not_in(stopped_sources()))
 
 
+def _position_of(city: str, text: str) -> int | None:
+    """Return where `text` first names `city`, however it is spelled ("St. Louis")."""
+    key = place_key(city)
+    named = re.compile(rf"{re.escape(key)}(?!\w)")
+    for word in re.finditer(r"(?<!\w)\w", text):
+        if named.match(place_key(text[word.start() : word.start() + len(city) + 20])):
+            return word.start()
+    return None
+
+
+def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
+    """Return the job whose city a pasted page names first, or None if another city comes before.
+
+    A page names the job's city near the top and the company's other offices further down. The
+    company's own name is left out: "Boston Scientific" is not a place.
+    """
+    top = re.sub(re.escape(company.strip()), lambda m: " " * len(m[0]), text, flags=re.IGNORECASE)
+    top = top[:MAX_PLACE_TEXT]
+    found: list[tuple[int, int, Job]] = []
+    for order, job in enumerate(jobs):
+        for place in parse_places([job.location or ""]):
+            start = _position_of(place.city, top) if place.city else None
+            if start is not None:
+                found.append((start, order, job))
+    if not found:
+        return None
+    start, _, job = min(found, key=lambda one: one[:2])
+    for other in re.finditer(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b", top[:start]):
+        if state_code(other[2]):
+            return None  # "Denver, CO. Our headquarters are in Austin."
+    return job
+
+
 def find_known(
-    session: Session, company: str, title: str, aliases: Mapping[str, str] | None = None
+    session: Session,
+    company: str,
+    title: str,
+    aliases: Mapping[str, str] | None = None,
+    text: str | None = None,
 ) -> Job | None:
     """Return a stored, open job at `company` with this title (ignoring case and punctuation).
 
-    `company` may be the old name of one that was merged into another.
+    `company` may be the old name of one that was merged into another. When the title is open in
+    several cities, it is the one whose city the pasted `text` names; if that doesn't tell, None.
+    Without text to store instead, `ManualJobError` says which ones there are (CH-315).
     """
     employer = company_by_key(session, company_key(company, aliases))
     if employer is None:
@@ -190,7 +246,19 @@ def find_known(
     rows = session.scalars(
         select(Job).where(Job.company_id == employer.id, _listed()).order_by(Job.id)
     )
-    return next((job for job in rows if squash(job.title) == squash(title)), None)
+    same = [job for job in rows if squash(job.title) == squash(title)]
+    ids = {job.id for job in same}
+    same = [job for job in same if job.duplicate_of_id not in ids]  # one job at two sources
+    places = {place for job in same if (place := first_place(job.location))}
+    if len(places) < 2:
+        return same[0] if same else None
+    if text and text.strip():
+        return _named_first(same, text, company)
+    listed = "; ".join(sorted({job.location or "no place" for job in same})[:5])
+    raise ManualJobError(
+        f"{same[0].company.name} has several open jobs with that title ({listed}), and they are "
+        "already in your list. To add yours as well, paste its description."
+    )
 
 
 def find_by_link(session: Session, url: str) -> Job | None:
@@ -243,6 +311,7 @@ def _from_company_board(
     title: str,
     client: httpx.Client | None,
     aliases: Mapping[str, str] | None = None,
+    text: str | None = None,
 ) -> Job | None:
     """Refresh the company's own approved board sources, then look for the job again."""
     wanted = company_key(company, aliases)
@@ -254,7 +323,7 @@ def _from_company_board(
                 ADAPTERS[source.kind](session, source, client, aliases=aliases)
             except FetchError:
                 continue
-            found = find_known(session, company, title, aliases)
+            found = find_known(session, company, title, aliases, text)
             if found is not None:
                 return found
     return None
@@ -272,6 +341,24 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
         )
     ).one()
     return job
+
+
+def _without_people(session: Session, text: str) -> str:
+    """Remove your name, your contacts' names, and any email and phone from a pasted page.
+
+    LinkedIn and Handshake print them for someone signed in ("People you know"), and a posting may
+    go to a model that trains on what it reads.
+    """
+    text = redact_emails_and_phones(text)
+    doc = load_profile_doc()
+    if doc is not None and doc.name.strip():
+        given = doc.name.replace(",", " ").split()
+        others = [f"{alias} {given[-1]}" for alias in doc.aliases if alias.isalpha()]
+        whole = [a for a in doc.aliases if " " in a.strip()]
+        text = remove_people(text, People.named([doc.name, *others, *whole]), "[name]", False)
+        for handle in (n for n in (doc.name, *doc.aliases) if is_unlike_a_word(n)):
+            text = remove_name(text, handle)
+    return without_contacts(session, text, firsts=False)
 
 
 def add_job(
@@ -302,9 +389,12 @@ def add_job(
     linked = find_by_link(session, url)
     if linked is not None and not (company and title):
         return AddResult(linked, "already in your list", listed=True)
+    if linked is not None and company and title and squash(linked.title) == squash(title):
+        if linked.company.name_key == company_key(company, aliases):
+            return AddResult(linked, "already in your list", listed=True)
     if company and title:
-        known = find_known(session, company, title, aliases) or _from_company_board(
-            session, company, title, client, aliases
+        known = find_known(session, company, title, aliases, text) or _from_company_board(
+            session, company, title, client, aliases, text
         )
         if known is not None:
             manual = known.source_id == manual_source(session).id
@@ -317,7 +407,8 @@ def add_job(
             )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
-        item = NormalizedJob(company, digest, title, url, None, text.strip(), {"added": "manual"})
+        pasted = _without_people(session, text.strip())
+        item = NormalizedJob(company, digest, title, url, None, pasted, {"added": "manual"})
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [
         n for n, v in (("company", company), ("title", title), ("description text", text)) if not v

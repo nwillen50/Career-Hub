@@ -25,6 +25,7 @@ from careerhub.modules.jobs.todo import undecided_jobs
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.files import ProfileFileError
 from careerhub.profile.redact import personal_text
 from careerhub.profile.rubric import Rubric
@@ -122,7 +123,7 @@ def ask(
     request = LLMRequest(
         prompt=render(
             load_prompt(PROMPT_NAME, PROMPT_VERSION),
-            question=personal_text(question, name, aliases),
+            question=personal_text(without_contacts(session, question), name, aliases),
             context=context,
         ),
         tier=PrivacyTier.PERSONAL,

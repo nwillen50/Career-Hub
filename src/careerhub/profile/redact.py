@@ -16,14 +16,23 @@ import re
 import unicodedata
 from collections.abc import Sequence
 
+from careerhub.profile.addresses_abroad import redact_address_abroad
+
 #: Longer input is cut before redaction (callers cut much shorter afterwards), bounding the work.
 MAX_INPUT_CHARS = 100_000
-_INVISIBLE = re.compile("[­​-‏⁠﻿]")
+_INVISIBLE = re.compile("[\ufffe­​-‏⁠﻿]")
 _DASHES = re.compile("[‐-―−﹘﹣－]")
 
 _SCHEME = re.compile(r"\b(?:mailto|tel):", re.IGNORECASE)
 # The local part may not start in the middle of a token, which keeps the scan linear.
 _EMAIL = re.compile(r"(?<![\w.+'’-])[\w.+'’-]+@[\w-]+(?:\.[\w-]+)+")
+# "jsample7@ example.edu" and "jsample7 @example.edu", as a PDF may space them. A space before the
+# "@" needs a username with a digit, dot, or underscore: "Intern @Example.com" is a job.
+_SPACED_EMAIL = re.compile(
+    r"(?<![\w.+-])(?:[\w.+-]+@\s|(?=[\w+-]*[\d._])[\w.+-]+[ \t]@)[\w-]+(?:\.[\w-]+)+"
+    r"|(?<![\w.+-])[\w.+-]+\s*[(\[]\s*at\s*[)\]]\s*[\w-]+(?:\.[\w-]+)+",  # "jane [at] example.com"
+    re.IGNORECASE,
+)
 # "name at example dot com", "name (at) example (dot) com", "name [at] example [dot] com".
 _SPOKEN_EMAIL = re.compile(
     r"(?<![\w.+-])[\w.+-]+\s*(?:\(at\)|\[at\]|\sat\s)\s*[\w-]+"
@@ -35,24 +44,65 @@ _URL = re.compile(r"(?:h(?:tt|xx)ps?://|www\.)\S+", re.IGNORECASE)
 _TLD = (
     r"co\.uk|org\.uk|ac\.uk|com\.au|co\.nz|co\.jp|com\.br|co\.in|"
     r"com|org|net|io|dev|edu|me|ai|co|xyz|app|page|tech|us|uk|ly|info|biz|site|online|blog|cloud|"
-    r"design|work|space|link|gg|cc|tv|fm|ws|ca|de|fr|in|au|nz"
+    r"design|work|space|link|gg|cc|tv|fm|ws|ca|de|fr|in|au|nz|"
+    r"eu|ch|nl|es|se|pl|ie|studio"
 )
 _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.IGNORECASE)
 #: Tech names that look like web addresses and must stay (skills lists).
-_NOT_LINKS = frozenset({"asp.net", "vb.net", "socket.io", "node.js", "next.js", "vue.js"})
+_NOT_LINKS = frozenset(
+    {"asp.net", "vb.net", "ado.net", "ml.net", "socket.io", "deeplearning.ai"}
+    | {"node.js", "next.js", "vue.js"}
+    # Employers and courses often written in lowercase; with a capital any name is kept.
+    | {"fast.ai", "draw.io", "fly.io", "booking.com", "monday.com", "crypto.com", "character.ai"}
+    | {"scale.ai", "c3.ai", "x.ai", "together.ai"}
+)
+#: "Booking.com" and "Character.AI" are employers. A personal site is all lowercase, or has a path,
+#: or holds the user's name (CH-313).
+_EMPLOYER = re.compile(r"[A-Z][\w-]*\.[A-Za-z]{2,6}")
+_OWN_SITE = re.compile(r"\b(?:portfolio|website|web|site|blog|homepage)\W{0,4}$", re.IGNORECASE)
+#: A missing space, not a site in India: "B.S.in Computer Science".
+_DEGREE_IN = re.compile(r"(?:[A-Z][a-z]?\.)+in", re.IGNORECASE)
 # A phone number: optional country code, then 3-3-4 digits (or 3 digits in parentheses).
 # "617 - 555 - 0142" and "(617)  555-0142" count; "256 / 512 / 1024" (layer sizes) does not.
-_GAP = r"(?:[ \t]{0,2}[.-]{1,2}[ \t]{0,2}|[ \t]{2,3}|[\s./-]?)"
+# "CS 101 001 2023" is a course, its section (0 or 1 first, as no phone has), and a year.
+# But "Boston, MA 617 555 2014" and "TEL 617 555 2014" are phone numbers.
+_NO_PLACE_BEFORE = (
+    r"(?<!\b(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI"
+    r"|S[CD]|T[NX]|UT|V[AT]|W[AIVY])[ \t])(?<!TEL[ \t])(?<!ELL[ \t])(?<!ONE[ \t])(?<!ILE[ \t])"
+)
+_COURSE_ROW = (
+    r"(?!\d{3}[ \t]+[01]\d\d[ \t]+(?:19|20)\d\d(?!\d))"
+    r"(?!(?:(?<=\b[A-Z]{2}[ \t])|(?<=\b[A-Z]{3}[ \t])|(?<=\b[A-Z]{4}[ \t]))"
+    + _NO_PLACE_BEFORE
+    + r"\d{3}[ \t]+\d{3}[ \t]+20[12]\d(?!\d))"  # "MATH 221 301 2024"
+)
+_GAP = r"(?:[ \t]{0,2}[.\u2022\u00b7-]{1,2}[ \t]{0,2}|[ \t]{2,3}|[\s./-]?)"
 _PHONE = re.compile(
-    rf"(?<!\d)(?:\+\d{{1,3}}{_GAP})?(?:\(\d{{3}}\)|\d{{3}}){_GAP}\d{{3}}{_GAP}\d{{4}}(?!\d)"
+    rf"(?<!\d)(?:\+\d{{1,3}}{_GAP})?{_COURSE_ROW}(?:\([ ]?\d{{3}}[ ]?\)|\d{{3}}){_GAP}"
+    rf"\d{{3}}{_GAP}\d{{4}}(?!\d)"
 )
 # An international number written with country code and groups, like "+44 (0)20 7946 0958" or
 # "+33 1 42 68 53 00" (the area code can be one digit).
 _INTERNATIONAL = re.compile(
-    r"(?<!\w)\+\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
+    r"(?<![\w+])\+\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
 )
+# "Mobile: 98765 43210" and "(11) 98765-4321": other countries' groups need a label or brackets.
+_LABELLED_PHONE = re.compile(
+    r"(?i)\b((?:tele)?phone|mobile|tel|cell|whatsapp)\b\.?[ \t]{0,3}[:#][ \t]{0,3}"
+    r"(?!(?:19|20)\d\d[ ]?-[ ]?(?:19|20)\d\d)"  # "Mobile: 2022-2024" is work on phones
+    r"\+?[(\d][\d ().-]{6,18}\d(?!\d)"
+)
+_BRACKETED = re.compile(r"(?<!\w)\(\d{2,3}\)[ ]?\d{4,5}-\d{4}(?!\d)")
 # A UK-style national number ("07911 123456") and digits typed one by one ("6 1 7 5 5 5 0 1 4 2").
 _NATIONAL = re.compile(r"(?<!\d)0\d{3,4}\s\d{5,6}(?!\d)")
+# A national number with its leading 0 in groups: "020 7946 0958", "01 42 68 53 00" (10 or 11
+# digits, the same separator every time, so a range of dates does not count).
+_TRUNK = re.compile(
+    r"(?<![\w.,/+-])(?=\(?(?:\d\)?[ .-]?){10,11}(?![ .-]?\d))"
+    r"(?!0\d{3}[ \t]+\d\d[ \t]+(?:19|20)\d\d(?!\d))"  # "COMP 0015 01 2023": course, section, year
+    r"(?:\(0\d{1,4}\)[ ]?\d{2,8}(?:[ -]\d{2,4}){0,4}|0\d{1,4}([ .-])\d{2,8}(?:\1\d{2,4}){0,4}"
+    r"|0\d{9,10})(?![ .-]?\d)"  # to the last digit: "05-20-2024 10 weeks" is a date
+)
 # The same separator every time: "4.0 4.0 3.9 3.9 3.8" is a row of GPAs.
 _SPACED_DIGITS = re.compile(r"(?<!\d)\d([\s.-])(?:\d\1){7,}\d(?!\d)")
 _UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
@@ -61,6 +111,11 @@ _STREET = re.compile(
     r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,4}"
     r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl|"
     r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy)\b\.?" + _UNIT
+)
+# "42 Dr. Martin Luther King Jr. Blvd". So many words after a year are a line of a resume.
+_LONG_STREET = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?:[A-Z][\w.'-]*[ \t]+){5,6}"
+    r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|parkway|pkwy)\b\.?" + _UNIT
 )
 # "9 Harvard Square". Square is also an employer and a statistics word, so this one stays on a
 # single line, never starts from a year ("2024 Software Engineer, Square"), and skips
@@ -82,8 +137,33 @@ _LOWER_STREET = re.compile(
     r"\b\d{1,6}[a-z]?\s+(?!wall street)(?:[a-z]+\s+){1,2}"
     r"(?:street|avenue|ave|boulevard|blvd|parkway|pkwy)\b\.?" + _UNIT
 )
+# "123 Broadway Apt 4B" and "221 Avenue B", which have no street-type word at the end.
+_NO_TYPE_STREET = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,5}[ \t]+"
+    r"(?:(?:[NSEW]\.?[ \t]+)?Broadway\b(?=[ \t]*(?:,|\n|$|#|(?i:apt|unit|suite|ste|fl)\b))"
+    r"|Avenue[ \t]+[A-Z]\b(?!\.))" + _UNIT
+)
+_PO_BOX = re.compile(r"\bP\.?[ ]?O\.?[ ]+Box[ ]+\d+\b", re.IGNORECASE)
+# "77 Fox Run, Cambridge, MA" but not "a 10 Mile Run" or "5 Feedback Loops": the city must follow.
+_RARE_STREET = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[ \t]+(?:[A-Z][\w'-]*[ \t]+){1,3}"
+    r"(?:Trail|Trl|Loop|Run|Row|Crescent|Path|Square)\b"
+    r"(?=,?[ \t]*(?:\n[ \t]*)?[A-Z][\w. ]{1,30},?[ \t]+(?:[A-Z]{2}\b|\d{5}\b))"
+)
+# "12 main st" and "12 oak dr, boston": the short words only where the address part ends.
+_LOWER_SHORT_STREET = re.compile(
+    r"\b\d{1,6}[ \t]+(?:(?!(?:per|an?|the|my|each|of|in|for)\b)[a-z]+[ \t]+){1,2}"
+    r"(?:st|rd|dr|ln|ct)\b\.?(?=[ \t]*(?:,|\n|$))"
+)
 #: A prize, not a place to live: "2025 Regional Hackathon First Place".
 _PRIZE = re.compile(r"\b(?:first|second|third|1st|2nd|3rd|\d{1,2}th)\s+place\b", re.IGNORECASE)
+# Work that reads like a street: "2023 Supreme Court Intern", "2022 United Way Volunteer".
+_NOT_A_STREET = re.compile(
+    r"\b(?:(?:supreme|district|circuit|superior|appeals|federal|moot)\s+court|united\s+way"
+    r"|(?:google|food|blood|toy|flash|coat|book|clothing|can|donation|membership)\s+drive)$",
+    re.IGNORECASE,
+)
+_YEAR_FIRST = re.compile(r"(?:19|20)\d\d\s")
 # A state and its ZIP code. Each state's codes start with one digit, which tells "MA 02134" from a
 # course such as "CS 18000" or "MA 16100".
 _STATES = (
@@ -93,11 +173,24 @@ _STATES = (
 _STATE_ZIP = re.compile(
     r"\b(?:"
     + "|".join(
-        rf"(?:{states.replace(' ', '|')})\s+{digit}\d{{4}}"
+        rf"(?:{states.replace(' ', '|')}),?\s+{digit}\d{{4}}"
         for digit, states in enumerate(_STATES.split("|"))
     )
     + r"|TX\s+885\d\d|NY\s+(?:005|063)\d\d"  # a few codes that break the rule
     r")(?:-\d{4})?\b"
+)
+
+
+_STATE_NAMES = (
+    "Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|"
+    "Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|"
+    "Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|"
+    "New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|"
+    "Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|"
+    "West Virginia|Wisconsin|Wyoming|D\\.C\\."
+)
+_STATE_NAME_ZIP = re.compile(  # but not "University of Texas, 52000 students"
+    rf"\b(?i:{_STATE_NAMES}),?[ \t]+\d{{5}}(?:-\d{{4}})?\b(?=[ \t]*(?:,|\n|$|\||U\.?S|United))"
 )
 
 
@@ -107,16 +200,81 @@ def normalize(text: str) -> str:
     return _DASHES.sub("-", _INVISIBLE.sub("", text))
 
 
-def _link_or_keep(match: re.Match[str]) -> str:
-    return match.group(0) if match.group(0).lower() in _NOT_LINKS else "[link]"
+def _link_or_keep(match: re.Match[str], own: Sequence[str] = ()) -> str:
+    """Return the placeholder, or the words when they are a tool or an employer, not a site."""
+    found = match.group(0)
+    if found.lower().partition("/")[0] in _NOT_LINKS or _DEGREE_IN.fullmatch(found):
+        return found
+    stem = plain_word(found.partition(".")[0])
+    # "Portfolio: Thecodingowl.com", or a site beside your email, is yours.
+    line = match.string[: match.start()].rpartition("\n")[2]
+    line += match.string[match.start() :].partition("\n")[0]
+    if "[email]" in line or _OWN_SITE.search(match.string[: match.start()][-24:]):
+        return "[link]"
+    if _EMPLOYER.fullmatch(found) and not any(part in stem for part in own):
+        return found
+    return "[link]"
+
+
+def _phone_or_keep(match: re.Match[str]) -> str:
+    """Return the placeholder, or the digits when they are layer sizes ("256 512 1024") or a count.
+
+    An international number has 8 digits or more: "+100000 users" is not one.
+    """
+    found = match.group(0)
+    groups = [int(g) for g in re.findall(r"\d+", found)]
+    sizes = len(groups) >= 3 and all(g >= 16 and g & (g - 1) == 0 for g in groups[-2:])
+    if sizes or (found.startswith("+") and len(re.findall(r"\d", found)) < 8):
+        return found
+    return "[phone]"
+
+
+def _address_or_keep(match: re.Match[str]) -> str:
+    """Return the placeholder, or the words themselves when they only look like a street.
+
+    After a year, a line break or "Wall Street" means a resume entry ("Summer 2023 Intern", then
+    "St. Jude Children's Hospital" on the next line), not a house number and its street.
+    """
+    found = match.group(0)
+    if _PRIZE.search(found) or _NOT_A_STREET.search(found):
+        return found
+    before, after = match.string[: match.start()][-7:], match.string[match.end() :][:20]
+    # "MATH 221 Linear Algebra Dr. Smith" is a course; "2024 Research Assistant Dr. Lee" is work.
+    # A word must follow: "JANE SAMPLE 456 Maple Dr, Austin" is an address.
+    course = re.search(r"\b[A-Z]{2,5}[ \t]$", before) and re.match(r"\d{3}\b", found)
+    course = course and re.match(r"\s+\w", after)
+    if course and re.search(r"\s(?:dr|ct|pl|way|place)\.?$", found, re.I):
+        return found
+    if _YEAR_FIRST.match(found) and found.endswith("Dr.") and re.match(r"\s+[A-Z]", after):
+        return found
+    if re.search(r"\n\s*(?:drive|way|place|court|dr)\.?$", found, re.I):  # a new line's first word
+        return found
+    if re.search(r"\sdrive$", found, re.I) and re.match(
+        r"\s+(?:system|train|team|coach)", after, re.I
+    ):
+        return found
+    if _YEAR_FIRST.match(found) and ("\n" in found or found.endswith("Wall Street")):
+        return found
+    return "[address]"
 
 
 def redact_address(text: str) -> str:
     """Remove street addresses and state-plus-ZIP endings."""
-    for pattern in (_NUMBERED_STREET, _STREET, _SQUARE, _LOWER_STREET, _STATE_ZIP):
-        text = pattern.sub(
-            lambda found: found.group(0) if _PRIZE.search(found.group(0)) else "[address]", text
-        )
+    text = redact_address_abroad(text)
+    text = _PO_BOX.sub("[address]", text)
+    for pattern in (
+        *(
+            _LONG_STREET,
+            _NUMBERED_STREET,
+            _STREET,
+            _SQUARE,
+            _LOWER_STREET,
+            _RARE_STREET,
+            _LOWER_SHORT_STREET,
+        ),
+        *(_NO_TYPE_STREET, _STATE_ZIP, _STATE_NAME_ZIP),
+    ):
+        text = pattern.sub(_address_or_keep, text)
     return text
 
 
@@ -139,9 +297,34 @@ _DATE = (
     r"|\d{1,2}(?:st|nd|rd|th)?(?:\s+of)?[\s/.\-]*[A-Za-z]{3,9}\.?,?[\s/.\-]*(?:\d{4}|\d{2})"
     r"|[A-Za-z]{3,9}\.?[\s/.\-]*\d{1,2}(?:st|nd|rd|th)?,?[\s/.\-]*\d{4})"
 )
+# "Born", "DOB" and "birthday" are other things too ("Born-Oppenheimer", New York's DOB, a birthday
+# app), so before the date there may only be signs and format words ("MM/DD/YYYY"), a colon, or one
+# of a few words ("DOB and place of birth", "Born in Boston on", "Birthday was", "Born Monday").
 _LABELLED_DOB = re.compile(
-    rf"(?i)\b(date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\b\.?[^\d.!?]{{0,30}}?{_DATE}"
+    # Not the "[birth date]" that stands for one already: the next date is another ("Graduation").
+    r"(?i)(?<!\[)\b(?!(?:date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\s*:\s*"
+    r"\[birth date\])(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
+    r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s{0,3}[(\[][^)\]\d]{0,20}[)\]])?"
+    r"(?:(?:[^\w.!?]|\b(?:mm?|dd?|yy(?:yy)?)\b){0,30}"
+    r"|\s{0,9}:[^\d.!?]{0,30}?"
+    # "DOB/Gender:", but not "Birthday & Anniversary App: React"
+    r"|\s{0,9}(?:[/&]|and\b)[^\d.!?:]{0,20}\b(?:birth|sex|gender|age|nationality|citizenship)\b"
+    r"[^\d.!?]{0,30}?"
+    r"|(?<=born)\s{1,9}(?:at|and|abroad)\b[^\d.!?]{0,30}?"
+    r"|\s{1,9}(?:in|on|is|was|of|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"
+    rf"[^\d.!?]{{0,30}}?)){_DATE}"
 )
+#: Labels that mean only a birth date, so part of one is enough ("Birthdate: 03/14", "Born: 2004").
+_PART_OF_DOB = re.compile(
+    r"(?i)\b(date\s+of\s+birth|birth\s*date|d\.?o\.?b\.?|year\s+of\s+birth|born)\s{0,3}:\s{0,3}"
+    r"(?:\d{1,2}[/.-]\d{1,2}(?!\d)|[A-Za-z]{3,9}\.?\s\d{1,2}(?!\d)|\d{1,2}\s[A-Za-z]{3,9}\b"
+    r"|(?:19|20)\d\d\b)"
+)
+_DOB_ABROAD = re.compile(
+    r"(?i)\b(geburtsdatum|geboren\s+am|date\s+de\s+naissance|n\u00e9e?\s+le|fecha\s+de\s+nacimiento"
+    rf"|data\s+di\s+nascita|data\s+de\s+nascimento)\s{{0,3}}:?\s{{0,3}}{_DATE}"
+)
+_USERNAME = re.compile(r"(?i)\b(net\s?id|user\s?name|login(?:\s+id)?)\s{0,3}[:#]\s{0,3}\S{2,40}")
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
 _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")
@@ -150,29 +333,63 @@ _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")
 def redact_identity_numbers(text: str) -> str:
     """Remove ID numbers, birth dates, SSN-shaped numbers, and addresses (for transcripts)."""
     text = normalize(text).replace("\u00b7", ".")  # a middle dot is a date separator too
-    text = _LABELLED_ID.sub(lambda m: f"{m.group(1).strip()}: [id]", text)
-    text = _LABELLED_DOB.sub(lambda m: f"{m.group(1)}: [birth date]", text)
-    text = _BORN_YEAR.sub("born: [birth date]", text)
-    text = _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
+    text = re.sub(r"[ \t]{3,}", "   ", text)  # long runs of spaces make the ID pattern slow
+    text = _USERNAME.sub(lambda m: f"{m.group(1)}: [id]", text)
+    text = _LABELLED_ID.sub(_id_or_keep, text)
+    text = _redact_birth_and_ssn(text)
     text = _LONG_NUMBER.sub("[id]", text)
     return redact_address(text)
 
 
+def _id_or_keep(match: re.Match[str]) -> str:
+    """Return the placeholder, or the words for Idaho and course codes ("Boise, ID 2019")."""
+    label = match.group(1).strip()
+    if label == "ID" and re.fullmatch(r"ID\s+\d{1,4}", match.group(0)):
+        return match.group(0)
+    return f"{label}: [id]"
+
+
+def _redact_birth_and_ssn(text: str) -> str:
+    """Remove labelled birth dates, which many resumes abroad carry, and SSN-shaped numbers."""
+    text = _LABELLED_DOB.sub(lambda m: f"{m.group(1) or m.group(2)}: [birth date]", text)
+    text = _DOB_ABROAD.sub(lambda m: f"{m.group(1)}: [birth date]", text)
+    text = _PART_OF_DOB.sub(lambda m: f"{m.group(1)}: [birth date]", text)
+    text = _BORN_YEAR.sub("born: [birth date]", text)
+    return _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
+
+
 def transcript_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     """Prepare a transcript for a model: identity numbers and address, then contacts and name."""
-    return personal_text(redact_identity_numbers(text), name, aliases)
+    return personal_text(redact_identity_numbers(text[:MAX_INPUT_CHARS]), name, aliases)
 
 
-def redact_contacts(text: str) -> str:
-    """Remove email addresses, web addresses (with or without https://), and phone numbers."""
+def redact_contacts(text: str, own: Sequence[str] = ()) -> str:
+    """Remove email addresses, web addresses (with or without https://), and phone numbers.
+
+    `own` are parts of the user's name: a site that holds one is theirs, not an employer's.
+    """
     text = normalize(text)
-    text = _SCHEME.sub(" ", text)
-    text = _EMAIL.sub("[email]", text)
-    text = _SPOKEN_EMAIL.sub("[email]", text)
+    text = _emails(_SCHEME.sub(" ", text))
     text = _URL.sub("[link]", text)
-    text = _BARE_DOMAIN.sub(_link_or_keep, text)
-    for pattern in (_PHONE, _INTERNATIONAL, _NATIONAL, _SPACED_DIGITS):
-        text = pattern.sub("[phone]", text)
+    text = _BARE_DOMAIN.sub(lambda m: _link_or_keep(m, own), text)
+    return _phones(text)
+
+
+def redact_emails_and_phones(text: str) -> str:
+    """Remove only email addresses and phone numbers, for a page that isn't about the user."""
+    return _phones(_emails(normalize(text)))
+
+
+def _emails(text: str) -> str:
+    for pattern in (_EMAIL, _SPACED_EMAIL, _SPOKEN_EMAIL):
+        text = pattern.sub("[email]", text)
+    return text
+
+
+def _phones(text: str) -> str:
+    text = _LABELLED_PHONE.sub(lambda m: f"{m.group(1)}: [phone]", text)
+    for pattern in (_PHONE, _INTERNATIONAL, _NATIONAL, _TRUNK, _BRACKETED, _SPACED_DIGITS):
+        text = pattern.sub(_phone_or_keep, text)
     return text
 
 
@@ -187,6 +404,24 @@ def _plain(ch: str) -> str:
     return _PLAIN.get(ch) or unicodedata.normalize("NFD", ch)[:1]
 
 
+#: Letters often typed as two: "M\u00fcller" and "Mueller", "\u00c5gren" and "Aagren".
+_SPELLED = {"\u00e4": "ae", "\u00f6": "oe", "\u00fc": "ue", "\u00f8": "oe", "\u00e5": "aa"}
+
+
+def plain_word(word: str) -> str:
+    """Return a word in lowercase, without accents, for comparing names."""
+    return "".join(_plain(ch) for ch in word if ch not in _APOSTROPHES)
+
+
+def plain_words(text: str) -> set[str]:
+    """Return every word of `text` for comparing: "M\u00fcller" is "muller" and "mueller"."""
+    words = re.findall(rf"\w[\w{_APOSTROPHES}]*", normalize(text))
+    spelled = ("".join(_SPELLED.get(ch.lower(), ch) for ch in word) for word in words)
+    return {plain_word(w) for w in (*words, *spelled)} | {
+        plain_word(w) for w in re.findall(r"[^\W_]+", normalize(text))
+    }
+
+
 def _accented_forms() -> dict[str, str]:
     """Map each plain letter to the accented letters that are written for it."""
     forms: dict[str, str] = {}
@@ -199,6 +434,14 @@ def _accented_forms() -> dict[str, str]:
 _ACCENTED = _accented_forms()
 
 
+#: The apostrophe of "O'Brien" as a keyboard, a word processor, and a Hawaiian name write it.
+_APOSTROPHES = "'\u2018\u2019\u02bb\u02bc`"
+#: What stands around the parts of a name: "Sample, Jane", 'Nicholas "Nick" Willen', "@jsample".
+_AROUND = ' ,;()[]"\u201c\u201d@'
+#: From here on (Chinese, Japanese, Korean) a letter has no accents, and a name may be two letters.
+_NO_ACCENTS = "\u2e80"
+
+
 def _letter_pattern(ch: str) -> str:
     """Match one letter of a name with or without its accent, or damaged by a wrong encoding.
 
@@ -206,19 +449,50 @@ def _letter_pattern(ch: str) -> str:
     encoding turns an accented letter into one to five odd characters, the first not ASCII or (after
     `normalize`) a digit.
     """
+    if ch in _APOSTROPHES:
+        return rf"[{_APOSTROPHES}]?\s?"  # "O'Brien", "O\u2019Brien", "OBrien", "O Brien"
+    if ch >= _NO_ACCENTS:
+        return re.escape(ch)
     if ch.isascii():
         return f"[{ch}{_ACCENTED[ch.lower()]}]" if ch.lower() in _ACCENTED else re.escape(ch)
     if not ch.isalpha():
         return re.escape(ch)
     plain = _plain(ch)
+    if not "a" <= plain[:1] <= "z":  # Cyrillic, Greek, Arabic...: digits are never its letters
+        return f"[{re.escape(ch)}{re.escape(plain)}]"
     same = f"[{plain}{_ACCENTED.get(plain, '')}]" if len(plain) == 1 else re.escape(plain)
+    if ch.lower() in _SPELLED:  # "M\u00fcller" is also written "Mueller"
+        same = f"(?:{_SPELLED[ch.lower()]}|{same})"
     return rf"(?:{re.escape(ch)}|{same}|[^\x00-\x7f].{{0,4}}?|\d)"
+
+
+def _capital(ch: str) -> str:
+    """Match a letter only as a capital, with or without its accent."""
+    plain = _plain(ch)[:1]
+    if not "a" <= plain <= "z":
+        return re.escape(ch.upper())
+    return f"[{plain.upper()}{''.join(c for c in _ACCENTED.get(plain, '') if c.isupper())}]"
 
 
 def _letters_pattern(part: str) -> str:
     """Match `part` even when its letters are spread out ("W I L L E N" or "W.I.L.L.E.N")."""
-    gap = r"[\s.\-]?" if part.isalpha() and len(part) <= 20 else ""
-    return gap.join(_letter_pattern(ch) for ch in part)
+    letters = []
+    rest = part
+    while rest:  # "Mueller" also matches "M\u00fcller"
+        short = "".join(ch for ch, two in _SPELLED.items() if two == rest[:2].lower())
+        size = 2 if short else 1
+        one = r"[\s.\-]?".join(_letter_pattern(ch) for ch in rest[:size])
+        letters.append(f"(?:{one}|[{short}])" if short else one)
+        rest = rest[size:]
+    if not part.isalpha() or len(part) > 20:
+        return "".join(letters)
+    # Whole or spread out in full: "Ana" is not in "an A/B test", nor "Avery" in "a very fast".
+    forms = ["".join(letters), r"[\s.\-]".join(letters)]
+    if len(part) > 4:  # and broken at the end of a line: "Ave-\\nry"
+        forms.append(r"(?:-\s*\n\s*)?".join(letters))
+    if len(part) > 2:  # small capitals, as a PDF gives them: "W ILLEN"
+        forms.append(f"(?-i:{_capital(part[0])} {''.join(map(_capital, part[1:]))})")
+    return f"(?:{'|'.join(forms)})"
 
 
 def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
@@ -227,13 +501,17 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     Parts are split on spaces and hyphens. Matches whole words only (the name "Ann" leaves
     "Annual" alone), ignoring case, accents (left out, added, or damaged), and letter spacing.
     A part shorter than 3 letters ("Wu") is removed only next to a longer part of the name
-    ("Wu, Wei"). Aliases are nicknames and handles listed in `profile.md`.
+    ("Wu, Wei"). Aliases are nicknames and handles listed in `profile.md`; one of 2 letters ("TJ")
+    is removed only when written with the same capitals.
     """
     text = normalize(text)
     name = normalize(name)
-    pieces = [p for p in re.split(r"[\s\-]+", name) if p]
-    long_parts = {p for p in [name.strip(), *pieces] if len(p) >= 3}
-    long_parts |= {a.strip() for a in map(normalize, aliases) if len(a.strip()) >= 3}
+    pieces = [p for p in re.split(rf"[\s\-{re.escape(_AROUND)}]+", name) if p]
+    # A username may have been typed as a whole address: "github.com/jsample".
+    known = [a.rstrip("/ ").rpartition("/")[2].strip(_AROUND) for a in map(normalize, aliases)]
+    long_parts = {
+        p for p in [name.strip(), *pieces, *known] if len(p) >= (2 if p >= _NO_ACCENTS else 3)
+    }
     short_parts = {p for p in pieces if len(p) < 3 and p.isalpha()}
     for short in short_parts:  # "Wu, Wei" and "Wei Wu"
         for long in sorted({p for p in pieces if len(p) >= 3}, key=len, reverse=True):
@@ -245,17 +523,118 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
         backward = r"[,\s\-]+".join(_letters_pattern(p) for p in reversed(pieces))
         for order in (forward, backward):
             text = re.sub(rf"(?<!\w)(?:{order})(?!\w)", "[name]", text, flags=re.IGNORECASE)
+    for one, two in zip(pieces, pieces[1:], strict=False):  # "Nicholas Wil len", as a PDF spaces it
+        if len(two) >= 4 and len(one) >= 3 and (one + two).isalpha() and one < _NO_ACCENTS:
+            loose = (
+                r"[ .\-]?".join(map(_letter_pattern, part))
+                if len(part) >= 4
+                else _letters_pattern(part)
+                for part in (one, two)
+            )
+            between = r"[,\s]+(?:(?-i:[A-Z])\.?\s+)?"  # "Nicholas J. Wil len"
+            text = re.sub(
+                rf"(?<!\w){between.join(loose)}(?!\w)", "[name]", text, flags=re.IGNORECASE
+            )
     for part in sorted(long_parts, key=len, reverse=True):
-        text = re.sub(
-            rf"(?<!\w){_letters_pattern(part)}(?!\w)", "[name]", text, flags=re.IGNORECASE
-        )
+        whole = rf"(?<!\w){_letters_pattern(part)}(?!\w)"
+        if part >= _NO_ACCENTS:  # these scripts put no spaces between words
+            whole = _letters_pattern(part)
+        if part.lower() in ("april", "may", "june", "august"):  # "May 2024" is a date
+            whole += r"(?!\s+(?:\d{1,2},?\s+)?(?:19|20)\d\d)"
+        text = re.sub(whole, "[name]", text, flags=re.IGNORECASE)
+    for nickname in known:
+        if len(nickname) == 2:
+            text = re.sub(rf"(?<!\w){re.escape(nickname)}(?!\w)", "[name]", text)
+    text = _remove_handles(text, [plain_word(p) for p in pieces if len(plain_word(p)) > 1])
     return re.sub(r"\[name\](?:\s+\[name\])+", "[name]", text)  # "Nick Willen" -> one marker
+
+
+#: What stands before a username: "GitHub: jsample", "@jsample", "/jsample".
+_HANDLE_LABEL = (
+    r"((?:\b(?:github|gitlab|linkedin|twitter|instagram|kaggle|handle|user(?:name)?)\b\s{0,2}[:|]"
+    r"\s{0,2}|[@/])?)"
+)
+
+
+def _remove_handles(text: str, parts: Sequence[str]) -> str:
+    """Remove usernames made of the name: "janesample99", "jane_sample", "JSample" (CH-313).
+
+    A short one may be a word ("drivers" for D. Rivers, "Lima" for Li Ma), so it needs a digit, a
+    dot or underscore, capitals as in a name, or a label such as "GitHub:".
+    """
+    if len(parts) < 2 or not all(p.isascii() for p in (parts[0], parts[-1])):
+        return text
+    first, last = re.escape(parts[0]), re.escape(parts[-1])
+    letter = r"[^\W\d_]"
+    both = rf"{first}[._-]?{last}|{last}[._-]?{first}"
+    if len(parts[0] + parts[-1]) >= 7:
+        text = re.sub(rf"(?<!{letter})(?:{both})\d*(?!{letter})", "[name]", text, flags=re.I)
+    initial = first[0]
+    short = rf"{both}|{initial}[._]?{last}"
+    split = rf"{first}[._]{last}|{last}[._]{first}|{initial}[._]{last}"
+    capitals = rf"(?-i:{initial.upper()}{last.capitalize()})"
+    whole = rf"(?<!{letter}){_HANDLE_LABEL}(?:({short})\d*|{split}|{capitals})(?!{letter})"
+
+    def handle(found: re.Match[str]) -> str:
+        word = found[0][len(found[1]) :]
+        sure = found[1] or not word.isalpha() or re.match(rf"{capitals}\Z", word)
+        return f"{found[1]}[name]" if sure else found[0]
+
+    return re.sub(whole, handle, text, flags=re.IGNORECASE)
+
+
+#: Words between a first and a last name: "Jane Q. Sample", "Jane Quinn Sample".
+_MIDDLE = (
+    r"(?:(?:(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?|[\"\u201c(']\w{2,20}[\"\u201d)']|de|la|del|van|von|der|den|dos|da|di|bin|al)"
+    r"[ \t]+){0,3}"
+)
+
+
+def remove_in_a_row(text: str, words: Sequence[str], marker: str = "[name]") -> str:
+    """Replace a name of several words where it is written in full, in this order."""
+    parts = [part for word in words for part in word.split("-") if part]
+    whole = r"[\s-]+".join(_letters_pattern(part) for part in parts)
+    return re.sub(rf"(?<!\w){whole}(?!\w)", marker, normalize(text), flags=re.IGNORECASE)
+
+
+def remove_first_and_last(text: str, first: str, last: str, marker: str = "[name]") -> str:
+    """Replace "First Last", with middle names, and "Last, First"."""
+    one, two = (
+        r"[\s-]+".join(_letters_pattern(part) for part in name.split("-") if part)
+        for name in (first, last)
+    )
+    whole = rf"{one}[\s-]+{_MIDDLE}{two}|{two},\s{{0,3}}{one}"
+
+    def named(found: re.Match[str]) -> str:
+        # "I will work remotely" is not the contact Will Work, but "ask will young" is a person.
+        verb = first.lower() in ("will", "may") and last.lower() in _EVERYDAY
+        if not (verb and found[0].islower()):
+            return marker
+        person = _PERSON_BEFORE.search(found.string[: found.start()][-12:])
+        return marker if person or _PERSON_AFTER.match(found.string[found.end() :]) else found[0]
+
+    return re.sub(rf"(?<!\w)(?:{whole})(?!\w)", named, normalize(text), flags=re.IGNORECASE)
+
+
+_PERSON_BEFORE = re.compile(
+    r"\b(?:ask|tell|told|did|does|email|message|met|with|from)\s$", re.IGNORECASE
+)
+_PERSON_AFTER = re.compile(
+    r"['\u2019]s\b|\s(?:said|says|told|mentioned|referred|works|knows)\b", re.IGNORECASE
+)
+#: Last names that are also what someone may do: "will work", "may price".
+_EVERYDAY = frozenset(
+    "will work may mark grace hope joy rich long young king price best good short park chance page "
+    "day love wise strong small banks fields rivers woods stone".split()
+)
 
 
 def personal_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     """Prepare the user's own text for a Personal-tier prompt.
 
-    Order: normalize and cut to a safe length, then addresses and contacts, then the name.
+    Order: normalize and cut to a safe length, then birth dates and SSNs, addresses and contacts,
+    then the name.
     """
-    text = normalize(text)[:MAX_INPUT_CHARS]
-    return remove_name(redact_contacts(redact_address(text)), name, aliases)
+    text = _redact_birth_and_ssn(normalize(text)[:MAX_INPUT_CHARS])
+    own = [p for p in map(plain_word, [*name.split(), *aliases]) if len(p) > 2]
+    return remove_name(redact_contacts(redact_address(text), own), name, aliases)
