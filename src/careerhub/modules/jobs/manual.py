@@ -33,8 +33,14 @@ from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
-from careerhub.modules.jobs.places import parse_places, place_key
-from careerhub.modules.jobs.store import NormalizedJob, squash, stopped_sources, store_jobs
+from careerhub.modules.jobs.places import parse_places, state_code
+from careerhub.modules.jobs.store import (
+    NormalizedJob,
+    first_place,
+    squash,
+    stopped_sources,
+    store_jobs,
+)
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.profile.contact_names import (
     People,
@@ -188,6 +194,31 @@ def _listed() -> ColumnElement[bool]:
     return and_(Job.status != "closed", Job.source_id.not_in(stopped_sources()))
 
 
+def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
+    """Return the job whose city a pasted page names first, or None if another city comes before.
+
+    A page names the job's city near the top and the company's other offices further down. The
+    company's own name is left out: "Boston Scientific" is not a place.
+    """
+    top = re.sub(re.escape(company.strip()), lambda m: " " * len(m[0]), text, flags=re.IGNORECASE)
+    top = top[:MAX_PLACE_TEXT]
+    found: list[tuple[int, int, Job]] = []
+    for order, job in enumerate(jobs):
+        for place in parse_places([job.location or ""]):
+            city = place.city and re.search(
+                rf"(?<!\w){re.escape(place.city)}(?!\w)", top, re.IGNORECASE
+            )
+            if city:
+                found.append((city.start(), order, job))
+    if not found:
+        return None
+    start, _, job = min(found)
+    for other in re.finditer(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b", top[:start]):
+        if state_code(other[2]):
+            return None  # "Denver, CO. Our headquarters are in Austin."
+    return job
+
+
 def find_known(
     session: Session,
     company: str,
@@ -208,19 +239,14 @@ def find_known(
         select(Job).where(Job.company_id == employer.id, _listed()).order_by(Job.id)
     )
     same = [job for job in rows if squash(job.title) == squash(title)]
-    places = {job.location for job in same}
+    ids = {job.id for job in same}
+    same = [job for job in same if job.duplicate_of_id not in ids]  # one job at two sources
+    places = {place for job in same if (place := first_place(job.location))}
     if len(places) < 2:
         return same[0] if same else None
     if text and text.strip():
-        said = place_key(text[:MAX_PLACE_TEXT])
-        named = {
-            job.location: job
-            for job in reversed(same)
-            for place in parse_places([job.location or ""])
-            if place.city and re.search(rf"(?<!\w){re.escape(place_key(place.city))}(?!\w)", said)
-        }
-        return next(iter(named.values())) if len(named) == 1 else None
-    listed = "; ".join(sorted(place or "no place" for place in places)[:5])
+        return _named_first(same, text, company)
+    listed = "; ".join(sorted({job.location or "no place" for job in same})[:5])
     raise ManualJobError(
         f"{same[0].company.name} has several open jobs with that title ({listed}), and they are "
         "already in your list. To add yours as well, paste its description."
@@ -355,6 +381,9 @@ def add_job(
     linked = find_by_link(session, url)
     if linked is not None and not (company and title):
         return AddResult(linked, "already in your list", listed=True)
+    if linked is not None and company and title and squash(linked.title) == squash(title):
+        if linked.company.name_key == company_key(company, aliases):
+            return AddResult(linked, "already in your list", listed=True)
     if company and title:
         known = find_known(session, company, title, aliases, text) or _from_company_board(
             session, company, title, client, aliases, text

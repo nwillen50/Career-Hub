@@ -136,6 +136,7 @@ def split_items(text: str, known: list[str], commas: bool = True) -> list[str]:
 
 def read_date(text: str) -> date | None:
     """Read "2027-05-15", "15 May 2027", "May 2027" or "Spring 2027"; None if it isn't clear."""
+    text = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", re.sub(r"(?i)\bsept\b\.?", "Sep", text))
     for form in ("%d %B %Y", "%d %b %Y", "%B %d %Y", "%b %d %Y"):  # the day is kept
         with contextlib.suppress(ValueError):
             return datetime.strptime(text.replace(",", " ").replace("  ", " "), form).date()

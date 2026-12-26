@@ -162,6 +162,27 @@ _JOB_AGAIN = re.compile(
 )
 
 
+def _is_an_offer(found: re.Match[str]) -> bool:
+    """Say whether levels in a row are choices, not one job described ("Intern - Junior/Senior").
+
+    With commas or dashes, a list of level words stands on its own: in brackets, after a comma, or
+    at the end. "Program Lead, Intern & Entry Level" and "Associate - Senior Manager" are one job.
+    """
+    levels = found[0].lower()
+    if "intern" in levels and re.search(r"\bjunior\b", levels):
+        return False  # years of college
+    if re.search(r"\bgraduate\b", levels) and "/" not in levels:
+        others = re.sub(r"\bgraduate\b", " ", levels)
+        if not re.search(rf"(?<!\w){_EARLY}(?!\w)", others):
+            return False  # "Senior & Graduate Recruiter"
+    if not re.search(r",|\s[-\u2013]\s", levels):
+        return True
+    if re.fullmatch(r"(?:[iv]+|\d|or|and|to|through|\W)+", levels):
+        return True
+    before, after = found.string[: found.start()].rstrip(), found.string[found.end() :].lstrip()
+    return not re.search(r"[\w)]$", before) and not re.match(r"[A-Za-z]", after)
+
+
 def _without_offers(title: str, excluded: list[list[str]]) -> str:
     """Return `title` without each list of levels that offers an early one the user didn't exclude.
 
@@ -169,6 +190,8 @@ def _without_offers(title: str, excluded: list[list[str]]) -> str:
     """
 
     def keep(offer: re.Match[str]) -> str:
+        if not _is_an_offer(offer):
+            return offer[0]
         early = [_words(found) for found in re.findall(rf"(?<!\w){_EARLY}(?!\w)", offer[0], re.I)]
         if re.search(r"full[ -]?time", offer[0], re.I):
             early.append(["full", "time"])
@@ -519,21 +542,22 @@ _BACHELOR_WILL_DO = re.compile(
     rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
 )
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
-#: "No green card sponsorship" is about the employer, not about who may apply (CH-312).
+#: "No green card or visa sponsorship" is about the employer, not about who may apply (CH-312).
 _US_PERSON = re.compile(
-    r"\b(?:permanent residents?|green[ -]?card(?!\s+(?:sponsor|support|process|or\s+visa))"
-    r"|U\.?S\.? persons?|LPRs?)\b",
+    r"\b(?:permanent residents?|U\.?S\.? persons?|LPRs?"
+    r"|green[ -]?card(?![^.;\n]{0,50}\b(?:sponsor|support|process|filing|application)))\b",
     re.I,
 )
-#: "Green card holders are not eligible", "no permanent residents": citizens only after all.
-_NOT_CITIZENS = (
-    r"(?:permanent residen(?:ts?|ce|cy)(?: status)?|green[ -]?cards?(?: holders?| status)?"
-    r"(?!\s+(?:holders?|status|sponsor|support|process)))"
-)
+#: "Green card holders are not eligible", "no permanent residents": citizens only after all. The
+#: status alone ("green card", "permanent residency") counts only where it is said not to be enough.
+_HOLDERS = r"(?:permanent residents|green[ -]?card holders)"
+_STATUS = r"(?:permanent residen(?:t|ce|cy)(?: status)?|green[ -]?cards?(?: status)?)"
 _CITIZENS_ONLY = re.compile(
-    rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_NOT_CITIZENS}"
-    rf"|\b{_NOT_CITIZENS}\s+(?:(?:are|is|will|do|does|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
-    r"|not\s+(?:accepted|eligible|considered))\b",
+    rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_HOLDERS}\b"
+    rf"|\b{_HOLDERS}\s+(?:(?:are|will|do|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
+    r"|not\s+(?:accepted|eligible|considered))\b(?!\s+(?:be\s+)?sponsor)"
+    rf"|\b{_STATUS}\s+(?:(?:is|are|does|do|will)\s+)?not\s+(?:be\s+)?"
+    r"(?:accepted|eligible|sufficient|considered|enough|qualify)\b",
     re.I,
 )
 

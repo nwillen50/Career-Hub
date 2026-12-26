@@ -59,6 +59,7 @@ _NOT_LINKS = frozenset(
 #: "Booking.com" and "Character.AI" are employers. A personal site is all lowercase, or has a path,
 #: or holds the user's name (CH-313).
 _EMPLOYER = re.compile(r"[A-Z][\w-]*\.[A-Za-z]{2,6}")
+_OWN_SITE = re.compile(r"\b(?:portfolio|website|web|site|blog|homepage)\W{0,4}$", re.IGNORECASE)
 #: A missing space, not a site in India: "B.S.in Computer Science".
 _DEGREE_IN = re.compile(r"(?:[A-Z][a-z]?\.)+in", re.IGNORECASE)
 # A phone number: optional country code, then 3-3-4 digits (or 3 digits in parentheses).
@@ -81,6 +82,7 @@ _INTERNATIONAL = re.compile(
 # "Mobile: 98765 43210" and "(11) 98765-4321": other countries' groups need a label or brackets.
 _LABELLED_PHONE = re.compile(
     r"(?i)\b((?:tele)?phone|mobile|tel|cell|whatsapp)\b\.?[ \t]{0,3}[:#][ \t]{0,3}"
+    r"(?!(?:19|20)\d\d[ ]?-[ ]?(?:19|20)\d\d)"  # "Mobile: 2022-2024" is work on phones
     r"\+?[(\d][\d ().-]{6,18}\d(?!\d)"
 )
 _BRACKETED = re.compile(r"(?<!\w)\(\d{2,3}\)[ ]?\d{4,5}-\d{4}(?!\d)")
@@ -99,9 +101,14 @@ _SPACED_DIGITS = re.compile(r"(?<!\d)\d([\s.-])(?:\d\1){7,}\d(?!\d)")
 _UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
 # A home address: a number, capitalized words, then a street-type word; or a state and ZIP code.
 _STREET = re.compile(
-    r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,6}"
+    r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,4}"
     r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl|"
     r"terrace|ter|circle|cir|highway|hwy|parkway|pkwy)\b\.?" + _UNIT
+)
+# "42 Dr. Martin Luther King Jr. Blvd". So many words after a year are a line of a resume.
+_LONG_STREET = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?:[A-Z][\w.'-]*[ \t]+){5,6}"
+    r"(?i:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|parkway|pkwy)\b\.?" + _UNIT
 )
 # "9 Harvard Square". Square is also an employer and a statistics word, so this one stays on a
 # single line, never starts from a year ("2024 Software Engineer, Square"), and skips
@@ -126,24 +133,27 @@ _LOWER_STREET = re.compile(
 # "123 Broadway Apt 4B" and "221 Avenue B", which have no street-type word at the end.
 _NO_TYPE_STREET = re.compile(
     r"\b(?!(?:19|20)\d\d\b)\d{1,5}[ \t]+"
-    r"(?:(?:[NSEW]\.?[ \t]+)?Broadway\b|Avenue[ \t]+[A-Z]\b(?!\.))" + _UNIT
+    r"(?:(?:[NSEW]\.?[ \t]+)?Broadway\b(?=[ \t]*(?:,|\n|$|#|(?i:apt|unit|suite|ste|fl)\b))"
+    r"|Avenue[ \t]+[A-Z]\b(?!\.))" + _UNIT
 )
 _PO_BOX = re.compile(r"\bP\.?[ ]?O\.?[ ]+Box[ ]+\d+\b", re.IGNORECASE)
 # "77 Fox Run, Cambridge, MA" but not "a 10 Mile Run" or "5 Feedback Loops": the city must follow.
 _RARE_STREET = re.compile(
-    r"\b\d{1,6}[ \t]+(?:[A-Z][\w'-]*[ \t]+){1,3}(?:Trail|Trl|Loop|Run|Row|Crescent|Path|Square)\b"
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[ \t]+(?:[A-Z][\w'-]*[ \t]+){1,3}"
+    r"(?:Trail|Trl|Loop|Run|Row|Crescent|Path|Square)\b"
     r"(?=,?[ \t]*(?:\n[ \t]*)?[A-Z][\w. ]{1,30},?[ \t]+(?:[A-Z]{2}\b|\d{5}\b))"
 )
 # "12 main st" and "12 oak dr, boston": the short words only where the address part ends.
 _LOWER_SHORT_STREET = re.compile(
-    r"\b\d{1,6}[ \t]+(?:[a-z]+[ \t]+){1,2}(?:st|rd|dr|ln|ct)\b\.?(?=[ \t]*(?:,|\n|$))"
+    r"\b\d{1,6}[ \t]+(?:(?!(?:per|an?|the|my|each|of|in|for)\b)[a-z]+[ \t]+){1,2}"
+    r"(?:st|rd|dr|ln|ct)\b\.?(?=[ \t]*(?:,|\n|$))"
 )
 #: A prize, not a place to live: "2025 Regional Hackathon First Place".
 _PRIZE = re.compile(r"\b(?:first|second|third|1st|2nd|3rd|\d{1,2}th)\s+place\b", re.IGNORECASE)
 # Work that reads like a street: "2023 Supreme Court Intern", "2022 United Way Volunteer".
 _NOT_A_STREET = re.compile(
     r"\b(?:(?:supreme|district|circuit|superior|appeals|federal|moot)\s+court|united\s+way"
-    r"|(?:google|food|blood|toy|flash)\s+drive)$",
+    r"|(?:google|food|blood|toy|flash|coat|book|clothing|can|donation|membership)\s+drive)$",
     re.IGNORECASE,
 )
 _YEAR_FIRST = re.compile(r"(?:19|20)\d\d\s")
@@ -172,7 +182,9 @@ _STATE_NAMES = (
     "Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|"
     "West Virginia|Wisconsin|Wyoming|D\\.C\\."
 )
-_STATE_NAME_ZIP = re.compile(rf"\b(?i:{_STATE_NAMES}),?[ \t]+\d{{5}}(?:-\d{{4}})?\b")
+_STATE_NAME_ZIP = re.compile(  # but not "University of Texas, 52000 students"
+    rf"\b(?i:{_STATE_NAMES}),?[ \t]+\d{{5}}(?:-\d{{4}})?\b(?=[ \t]*(?:,|\n|$|\||U\.?S|United))"
+)
 
 
 def normalize(text: str) -> str:
@@ -187,6 +199,11 @@ def _link_or_keep(match: re.Match[str], own: Sequence[str] = ()) -> str:
     if found.lower().partition("/")[0] in _NOT_LINKS or _DEGREE_IN.fullmatch(found):
         return found
     stem = plain_word(found.partition(".")[0])
+    # "Portfolio: Thecodingowl.com", or a site beside your email, is yours.
+    line = match.string[: match.start()].rpartition("\n")[2]
+    line += match.string[match.start() :].partition("\n")[0]
+    if "[email]" in line or _OWN_SITE.search(match.string[: match.start()][-24:]):
+        return "[link]"
     if _EMPLOYER.fullmatch(found) and not any(part in stem for part in own):
         return found
     return "[link]"
@@ -237,7 +254,15 @@ def redact_address(text: str) -> str:
     text = redact_address_abroad(text)
     text = _PO_BOX.sub("[address]", text)
     for pattern in (
-        *(_NUMBERED_STREET, _STREET, _SQUARE, _LOWER_STREET, _RARE_STREET, _LOWER_SHORT_STREET),
+        *(
+            _LONG_STREET,
+            _NUMBERED_STREET,
+            _STREET,
+            _SQUARE,
+            _LOWER_STREET,
+            _RARE_STREET,
+            _LOWER_SHORT_STREET,
+        ),
         *(_NO_TYPE_STREET, _STATE_ZIP, _STATE_NAME_ZIP),
     ):
         text = pattern.sub(_address_or_keep, text)
@@ -477,6 +502,12 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
         backward = r"[,\s\-]+".join(_letters_pattern(p) for p in reversed(pieces))
         for order in (forward, backward):
             text = re.sub(rf"(?<!\w)(?:{order})(?!\w)", "[name]", text, flags=re.IGNORECASE)
+    for one, two in zip(pieces, pieces[1:], strict=False):  # "Nicholas Wil len", as a PDF spaces it
+        if min(len(one), len(two)) >= 4 and (one + two).isalpha() and one < _NO_ACCENTS:
+            loose = (r"[ .\-]?".join(map(_letter_pattern, part)) for part in (one, two))
+            text = re.sub(
+                rf"(?<!\w){r'[,\s]+'.join(loose)}(?!\w)", "[name]", text, flags=re.IGNORECASE
+            )
     for part in sorted(long_parts, key=len, reverse=True):
         whole = rf"(?<!\w){_letters_pattern(part)}(?!\w)"
         if part >= _NO_ACCENTS:  # these scripts put no spaces between words
@@ -491,25 +522,56 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     return re.sub(r"\[name\](?:\s+\[name\])+", "[name]", text)  # "Nick Willen" -> one marker
 
 
+#: What stands before a username: "GitHub: jsample", "@jsample", "/jsample".
+_HANDLE_LABEL = (
+    r"((?:\b(?:github|gitlab|linkedin|twitter|instagram|kaggle|handle|user(?:name)?)\b\s{0,2}[:|]"
+    r"\s{0,2}|[@/])?)"
+)
+
+
 def _remove_handles(text: str, parts: Sequence[str]) -> str:
-    """Remove usernames made of the name: "janesample99", "jane_sample", "JSample" (CH-313)."""
+    """Remove usernames made of the name: "janesample99", "jane_sample", "JSample" (CH-313).
+
+    A short one may be a word ("drivers" for D. Rivers, "Lima" for Li Ma), so it needs a digit, a
+    dot or underscore, capitals as in a name, or a label such as "GitHub:".
+    """
     if len(parts) < 2 or not all(p.isascii() for p in (parts[0], parts[-1])):
         return text
     first, last = re.escape(parts[0]), re.escape(parts[-1])
-    forms = [rf"{first}[._-]?{last}", rf"{last}[._-]?{first}"]
-    if len(parts[-1]) >= 5:  # a shorter one makes ordinary words: "s" and "tone"
-        forms.append(rf"{first[0]}[._]?{last}")
     letter = r"[^\W\d_]"
-    whole = rf"(?<!{letter})(?:{'|'.join(forms)})\d*(?!{letter})"
-    return re.sub(whole, "[name]", text, flags=re.IGNORECASE)
+    both = rf"{first}[._-]?{last}|{last}[._-]?{first}"
+    if len(parts[0] + parts[-1]) >= 7:
+        text = re.sub(rf"(?<!{letter})(?:{both})\d*(?!{letter})", "[name]", text, flags=re.I)
+    initial = first[0]
+    short = rf"{both}|{initial}[._]?{last}"
+    split = rf"{first}[._]{last}|{last}[._]{first}|{initial}[._]{last}"
+    capitals = rf"(?-i:{initial.upper()}{last.capitalize()})"
+    whole = rf"(?<!{letter}){_HANDLE_LABEL}(?:({short})\d*|{split}|{capitals})(?!{letter})"
+
+    def handle(found: re.Match[str]) -> str:
+        word = found[0][len(found[1]) :]
+        sure = found[1] or not word.isalpha() or re.match(rf"{capitals}\Z", word)
+        return f"{found[1]}[name]" if sure else found[0]
+
+    return re.sub(whole, handle, text, flags=re.IGNORECASE)
 
 
 #: Words between a first and a last name: "Jane Q. Sample", "Jane Quinn Sample".
-_MIDDLE = r"(?:(?-i:[A-Z])[\w'\u2019-]{0,20}\.?[ \t]+){0,2}"
+_MIDDLE = (
+    r"(?:(?:(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?|de|la|del|van|von|der|den|dos|da|di|bin|al)"
+    r"[ \t]+){0,3}"
+)
+
+
+def remove_in_a_row(text: str, words: Sequence[str], marker: str = "[name]") -> str:
+    """Replace a name of several words where it is written in full, in this order."""
+    parts = [part for word in words for part in word.split("-") if part]
+    whole = r"[\s-]+".join(_letters_pattern(part) for part in parts)
+    return re.sub(rf"(?<!\w){whole}(?!\w)", marker, normalize(text), flags=re.IGNORECASE)
 
 
 def remove_first_and_last(text: str, first: str, last: str, marker: str = "[name]") -> str:
-    """Replace "First Last", with up to two middle names, and "Last, First"."""
+    """Replace "First Last", with middle names, and "Last, First"."""
     one, two = (
         r"[\s-]+".join(_letters_pattern(part) for part in name.split("-") if part)
         for name in (first, last)
