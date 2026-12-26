@@ -15,7 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Person
-from careerhub.profile.redact import normalize, plain_word, plain_words, remove_first_and_last
+from careerhub.profile.redact import (
+    normalize,
+    plain_word,
+    plain_words,
+    remove_first_and_last,
+    remove_in_a_row,
+)
 
 #: What LinkedIn names carry before or after the name itself.
 _TITLES = frozenset(
@@ -37,6 +43,8 @@ _ACTS = (
     r"said|says|told|tells|referred|refers|mentioned|mentions|introduced|knows|works|worked"
     r"|thinks|recommended|offered|replied|emailed|messaged|called|asked"
 )
+#: What is only done to a person: "ask priya", "email Austin".
+_SPOKEN_TO = re.compile(r"(?:ask|asked|tell|told|email|message|messaged|thank)\s", re.IGNORECASE)
 _PERSON = re.compile(
     rf"(?P<before>\b(?:ask|asked|tell|told|email|message|messaged|call|met|meet|thank|contact"
     rf"|with|from|know|does|did|has|can|should)\s+)?(?<![\w@])(?P<name>[^\W\d_][\w'\u2019-]*?)"
@@ -45,11 +53,17 @@ _PERSON = re.compile(
 )
 
 
-def _is_credential(word: str, shouting: bool) -> bool:
-    """Say whether a word of a stored name is a title or a degree: "MBA", "Ph.D.", "SHRM-CP"."""
-    bare = word.replace(".", "").lower()
-    capitals = len(word) > 1 and word.replace("-", "").isalpha() and word.isupper()
-    return bare in _TITLES or (capitals and not shouting) or not re.search(r"\w", word)
+#: First names that are also cities or programming languages: "experience with Ruby".
+_PLACES_TOO = frozenset(
+    "austin charlotte madison paris phoenix jordan london dallas houston jackson lincoln savannah "
+    "florence sydney chelsea brooklyn israel india georgia virginia carolina dakota santiago "
+    "victoria milan vienna verona boston denver raleigh aurora ruby julia swift pascal ada".split()
+)
+
+
+def _is_title(word: str) -> bool:
+    """Say whether a word of a stored name is a title or a degree ("MBA", "Ph.D."), or no word."""
+    return word.replace(".", "").lower() in _TITLES or not re.search(r"\w", word)
 
 
 def _words(name: str) -> tuple[list[str], list[str]]:
@@ -60,16 +74,15 @@ def _words(name: str) -> tuple[list[str], list[str]]:
         r"\(.*?\)|(?<!\w)[\"\u201c'\u2018][^\"\u201d'\u2019]{1,30}[\"\u201d'\u2019]", " ", name
     )
     name = re.split(r"\s*\|\s*|\s+[-\u2013\u2014]\s+", name.strip())[0]
-    shouting = name.isupper()
     left, _, right = name.partition(",")
     first = right.split()[0] if right.split() else ""
-    if len(left.split()) == 1 and first and not _is_credential(first, shouting):
+    if len(left.split()) == 1 and first and not _is_title(first):
         name = f"{right} {left}"  # "Smith, John"
     else:
         name = left
     plain = [w for w in name.split() if "/" not in w and w.strip(".").lower() not in _COURTESY]
     # The first word is a name even in capitals: "J.D. Example MBA".
-    kept = [w for i, w in enumerate(plain) if i == 0 or not _is_credential(w, shouting)]
+    kept = [w for i, w in enumerate(plain) if i == 0 or not _is_title(w)]
     return kept, nicknames
 
 
@@ -85,7 +98,12 @@ def name_pairs(name: str) -> list[tuple[str, str]]:
     lasts: list[str] = []
     for word in reversed(words[1:]):  # the longest name first: "Maria Garcia Lopez"
         parts = [word, *(word.split("-") if "-" in word else [])]
-        lasts += [p for p in parts if len(p.strip(".")) > 1 and p.lower() not in _PARTICLES]
+        # "Anh Le" and "Priya K." have no other last name.
+        lasts += [
+            p.strip(".") if len(p) < 3 else p
+            for p in parts
+            if len(words) == 2 or (len(p.strip(".")) > 1 and p.lower() not in _PARTICLES)
+        ]
     firsts = [*words[:1], *nicknames]
     if words and "-" in words[0]:
         firsts.append(words[0].split("-")[0])
@@ -97,6 +115,8 @@ class People:
     """The people whose names stay here, prepared once for a text."""
 
     pairs: list[tuple[str, str]] = field(default_factory=list)
+    #: Every word of each longer name: "Ana de la Cruz".
+    whole: list[tuple[str, ...]] = field(default_factory=list)
     #: First names and nicknames, in lowercase without accents.
     firsts: set[str] = field(default_factory=set)
 
@@ -107,6 +127,8 @@ class People:
         for name in names:
             words, nicknames = _words(name)
             people.pairs += name_pairs(name)
+            if len(words) > 2:
+                people.whole.append(tuple(words))
             people.firsts |= {plain_word(w) for w in [*words[:1], *nicknames] if len(w) > 2}
         return people
 
@@ -122,6 +144,9 @@ def remove_people(
     text = normalize(text)
     # Thousands of contacts against one text: look at whole words before building a pattern.
     there = plain_words(text)
+    for words in dict.fromkeys(people.whole):
+        if all(plain_words(word) & there for word in words):
+            text = remove_in_a_row(text, words, marker)
     for first, last in dict.fromkeys(people.pairs):
         if plain_words(first) & there and plain_words(last) & there:
             text = remove_first_and_last(text, first, last, marker)
@@ -134,10 +159,14 @@ def remove_people(
         word = plain_word(name)
         if word not in people.firsts or word in kept or not (before or after):
             return found[0]
-        acts = re.fullmatch(rf"['\u2019]s|\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
-        if word in _MONTHS and not acts:
+        acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
+        spoken_to = _SPOKEN_TO.match(before) is not None
+        if word in _MONTHS and not (acts or after[1:] == "s"):
             return found[0]
-        if word in _WORDS_TOO and not name[0].isupper():
+        if word in _PLACES_TOO and not (acts or spoken_to):
+            return found[0]
+        everyday = word in _WORDS_TOO or not (acts or spoken_to)
+        if everyday and not name[0].isupper():  # "contact dean of students"
             return found[0]
         if re.match(r"\s+[A-Z]", text[found.end("name") :]):  # "with Morgan Stanley"
             return found[0]
