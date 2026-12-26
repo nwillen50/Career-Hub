@@ -14,7 +14,7 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.extract import build_request
 from careerhub.modules.jobs.manual import add_job
-from careerhub.profile.contact_names import name_pairs, without_contacts
+from careerhub.profile.contact_names import People, name_pairs, remove_people, without_contacts
 from careerhub.profile.redact import personal_text, remove_name, transcript_text
 
 
@@ -120,6 +120,55 @@ def test_a_first_name_goes_only_where_a_person_is_meant(
     assert without_contacts(session, question) == (expected or question)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Ana de la Cruz",
+        "Ludwig van Beek",
+        "Tom von Berg",
+        "Carlos dos Santos",
+        "Maria del Carmen",
+        "Omar bin Saleh",
+        "Anh Le",
+        "Thanh Van",
+        "Jean DUPONT",
+        "Rahul SHARMA",
+        "Wei LI",
+        "Priya K",
+        "Élodie Émile Roux",
+        "Jean Paul DUPONT",
+    ],
+)
+def test_a_name_with_small_words_capitals_or_an_initial_is_removed(
+    session: Session, name: str
+) -> None:
+    session.add(Person(full_name=f"{name}." if name.endswith(" K") else name))
+    question = f"Is {name} a good referral?"
+    assert without_contacts(session, question) == "Is [contact] a good referral?"
+    assert name not in remove_people(f"{name} viewed", People.named([name]), "[name]", False)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How does New York compare with Austin?",
+        "Does Charlotte have more jobs?",
+        "Do I need experience with Ruby?",
+        "Julia is fast",
+        "Should I contact dean of students?",
+        "Am I on the dean's list?",
+    ],
+)
+def test_cities_languages_and_words_are_not_first_names(session: Session, question: str) -> None:
+    names = ("Austin Doe", "Charlotte Doe", "Ruby Doe", "Julia Doe", "Dean Doe")
+    session.add_all([Person(full_name=name) for name in names])
+    assert without_contacts(session, question) == question
+    assert (
+        without_contacts(session, "Ask Austin. Ruby said so.")
+        == "Ask [contact]. [contact] said so."
+    )
+
+
 def test_name_pairs_skip_titles_and_particles() -> None:
     assert name_pairs("Dr. Ana de la Cruz, MBA") == [("Ana", "Cruz")]
     assert name_pairs("J.D. Example MBA") == [("J.D.", "Example")]
@@ -130,7 +179,7 @@ def test_name_pairs_skip_titles_and_particles() -> None:
     "text",
     ["janesample", "janesample99", "jane_sample", "sample.jane", "JaneSample_Resume", "JSample"],
 )
-def test_a_username_made_of_the_name_is_removed(text: str) -> None:
+def test_a_username_with_the_name_is_removed(text: str) -> None:
     assert "sample" not in clean(f"GitHub: {text} | Python").lower()
 
 
@@ -141,6 +190,11 @@ def test_a_username_made_of_the_name_is_removed(text: str) -> None:
         ("Ingrid Moe", "Tuned models in grid search"),
         ("Tobias Reed", "Reduced exposure to bias in data"),
         ("May Lee", "Summer intern, May 2024 to August 2024"),
+        ("Daniel Rivers", "Wrote Linux device drivers in C"),
+        ("Sarah Harper", "Built sharper images"),
+        ("Paul Roper", "ensured proper handling"),
+        ("An Le", "Lean Six Sigma"),
+        ("Li Ma", "Lima, Peru"),
     ],
 )
 def test_a_name_is_not_found_across_ordinary_words(name: str, text: str) -> None:
@@ -237,6 +291,13 @@ def test_more_phone_numbers_are_removed(phone: str) -> None:
         "2024 Avenue Labs, Software Intern",
         "Weg 3 2024",
         "Ranked 3 in the first round, top 10 st",
+        "Tech lead, Mobile: 2022-2024",
+        "2024 Volunteer Coordinator Annual Winter Coat Drive",
+        "2024 Critical Path, Austin, TX",
+        "Lighting crew for 2 Broadway shows",
+        "University of Texas, 52000 students",
+        "saw 20 patients per dr",
+        "Enseigné 4 cours de Programmation Python",
     ],
 )
 def test_work_and_courses_are_kept(text: str) -> None:
@@ -279,3 +340,26 @@ def test_hostile_text_stays_fast(session: Session) -> None:
         transcript_text(text, "Jane Quinn Sample")
         without_contacts(session, text)
         assert time.perf_counter() - start < 3, text[:20]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Nicholas Wil len", "Nic holas Willen", "NICHOLAS WIL LEN", "Nicholas W illen", "WILLEN"],
+)
+def test_a_name_with_one_stray_space_is_removed(text: str) -> None:
+    assert remove_name(text, "Nicholas Willen") == "[name]"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Portfolio: Thecodingowl.com", "jane@example.edu | Quantcoder.io", "Website - Nickw.dev"],
+)
+def test_a_site_of_yours_is_removed_whatever_its_name(line: str) -> None:
+    assert clean(line).endswith("[link]")
+
+
+@pytest.mark.parametrize(
+    "text", ["GitHub: drivers", "drivers99", "d.rivers", "DRivers", "@drivers"]
+)
+def test_a_short_username_needs_a_sign_that_it_is_one(text: str) -> None:
+    assert "rivers" not in clean(text, "Daniel Rivers").lower()

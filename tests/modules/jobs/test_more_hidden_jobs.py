@@ -67,6 +67,12 @@ def test_levels_offered_side_by_side_are_noted_not_hidden(title: str) -> None:
         "Senior Software Engineer (I/II)",
         "Software Engineer II, III",
         "Senior, Lead Engineer",
+        "Software Engineering Intern - Junior/Senior",
+        "Intern, Junior or Senior",
+        "Software Engineer, Intern, Junior Year",
+        "Senior & Graduate Recruiter",
+        "Associate - Senior Manager",
+        "Program Lead, Intern & Entry Level",
     ],
 )
 def test_a_title_that_offers_only_what_you_excluded_stays_hidden(title: str) -> None:
@@ -147,6 +153,11 @@ def test_a_us_office_needs_no_visa(listed: str, read: list[str]) -> None:
             date(2026, 12, 31),
         ),
         ("Apply by December 31, 2025.", date(2025, 12, 31), date(2025, 12, 31)),
+        (
+            "Apply by December 31, 2025. Reminder: apply by December 31!",
+            date(2025, 12, 31),
+            date(2025, 12, 31),
+        ),
         ("Apply by December 31.", date(2025, 12, 31), date(2026, 12, 31)),
     ],
 )
@@ -167,6 +178,14 @@ def test_last_years_date_elsewhere_does_not_pass_the_deadline(
         ("You graduate by June 2025.", True),
         ("Graduation date:\nMay to June 2025", True),
         ("Open to the class of 2025", True),
+        ("Graduation window\nDecember 2024 to June 2025", True),
+        ("You must be graduating between:\nDecember 2024\nJune 2025", True),
+        ("Expected graduation date\nMay 2025", True),
+        ("A graduation date between December 2024\nand June 2025", True),
+        ("We want recent graduates. The window is December 2024 to June 2025.", True),
+        ("BSc in Computer Science, June 2025", True),
+        ("Class year: 2025", True),
+        ("New graduates welcome\nFounded in 2025.", False),
     ],
 )
 def test_only_a_year_about_graduating_hides(text: str, hidden: bool) -> None:
@@ -182,6 +201,10 @@ def test_only_a_year_about_graduating_hides(text: str, hidden: bool) -> None:
         ("Must be a US citizen; permanent resident status does not qualify.", True),
         ("U.S. citizenship required (green card not accepted).", True),
         ("US Citizen or LPR", False),
+        ("Must be a US citizen or permanent resident. No green card or visa sponsorship.", False),
+        ("U.S. persons only. No green card or H-1B sponsorship available.", False),
+        ("Lawful permanent resident is fine. No permanent residency sponsorship.", False),
+        ("US citizens only. No green card or visa sponsorship.", True),
         ("Must be a US citizen or green card holder.", False),
     ],
 )

@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from urllib.parse import urlencode
 
 import pytest
 import test_profile_tab
+import test_rules_form
+from a11y import check_page
 from sqlalchemy.orm import Session
 from test_profile_form import boxes, copies, opened, profile_path, scored_already, send
 from test_profile_tab import web
+from test_reactions import post
 
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.profile.edit import edited_preferences
@@ -49,6 +53,16 @@ def test_several_on_one_line_are_a_mistake_not_one_item(field: str, typed: str) 
         ("locations", "Singapore, Singapore"),
         ("excluded_companies", "Acme, Inc."),
         ("excluded_companies", "Globex, L.L.C."),
+        ("excluded_companies", "University of California, Berkeley"),
+        ("excluded_companies", "Anthropic, PBC"),
+        ("excluded_companies", "Acme, B.V."),
+        ("excluded_companies", "Acme, S.r.l."),
+        ("excluded_companies", "Acme, Pte. Ltd."),
+        ("excluded_companies", "Cravath, Swaine and Moore"),
+        ("locations", "Boston, MA, Remote"),
+        ("locations", "New York, NY, 10001"),
+        ("locations", "Palo Alto, San Francisco Bay Area"),
+        ("locations", "Accra, Greater Accra, Ghana"),
         ("excluded_companies", "Skadden, Arps, Slate, Meagher & Flom LLP"),
     ],
 )
@@ -91,6 +105,8 @@ def test_comments_inside_a_list_that_did_not_change_stay() -> None:
         ("15 May 2027", date(2027, 5, 15)),
         ("May 15, 2027", date(2027, 5, 15)),
         ("Sep 3 2027", date(2027, 9, 3)),
+        ("15 Sept 2027", date(2027, 9, 15)),
+        ("15th May 2027", date(2027, 5, 15)),
         ("2027-05-15", date(2027, 5, 15)),
         ("May 2027", date(2027, 5, 1)),
         ("Spring 2027", date(2027, 5, 1)),
@@ -116,3 +132,32 @@ def test_the_cost_warning_is_announced_and_the_copy_has_local_time(
     assert 'role="alert" tabindex="-1" autofocus' in page
     assert send(client, boxes(page))[0] == 303
     assert [copy.name[:31] for copy in copies(path)] == ["profile.md.before-20261225-2030"]
+
+
+def test_a_line_that_looks_like_several_saves_the_second_time(session: Session) -> None:
+    path = test_rules_form.rules_path(session)
+    client = web(session)
+    fields = test_rules_form.boxes(client.get("/profile/rules").text)
+    fields["excluded_companies"] = "Acme, Globex"
+    first = post(client, "/profile/rules", urlencode(fields))
+    assert "press Save again if it is one" in first.text and check_page(first.text) == []
+    assert "Globex" not in path.read_text()
+    changed = test_rules_form.boxes(first.text) | {"excluded_companies": "Acme, Initech"}
+    assert "looks like several" in post(client, "/profile/rules", urlencode(changed)).text
+    again = test_rules_form.boxes(first.text)
+    assert post(client, "/profile/rules", urlencode(again)).status_code == 303
+    assert "Acme, Globex" in path.read_text()
+
+
+def test_a_commented_out_option_stays_in_its_section() -> None:
+    original = "hard_constraints:\n  locations:\n    - Boston\n    # - Chicago\n\n# the week\n"
+    kept, rest = original.split("\n\n")
+    text = edited_preferences(original, {"weekly_time_budget_hours": 5})
+    assert text == f"{kept}\nweekly_time_budget_hours: 5\n\n{rest}"
+    text = edited_preferences(original, {PAY: 90000})
+    assert "    # - Chicago\n  min_salary_usd: 90000\n" in text and "# the week" in text
+
+
+def test_an_anchor_inside_a_list_with_comments_keeps_the_other_comments() -> None:
+    original = "# top\na: &x one\nplaces: [\n  *x, # q\n  two\n]\nb: 1\n"
+    assert "# top" in edit_yaml_text(original, {"a": "one", "places": ["one", "two"], "b": 2})

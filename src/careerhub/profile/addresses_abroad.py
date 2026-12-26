@@ -13,7 +13,7 @@ import re
 _FRENCH_TOWN = r"(?:,?[ \t]*(?:\n[ \t]*)?\d{5}[ \t]+[A-Z\u00c0-\u00de][\w'\u2019-]+)?"
 _FRENCH = re.compile(
     r"\b(?!(?:19|20)\d\d\b)\d{1,4}(?:[ \t]?(?:bis|ter))?,?[ \t]+"
-    r"(?i:rue|avenue|boulevard|bd|quai|chemin|impasse|all\u00e9e|cours)[ \t]+"
+    r"(?i:rue|avenue|boulevard|bd|quai|chemin|impasse|all\u00e9e)[ \t]+"
     r"(?:(?:de[ \t]+la|de[ \t]+l['\u2019]|du|des|de|la|le|les|d['\u2019]|l['\u2019])[ \t]*){0,2}"
     r"[A-Z\u00c0-\u00de][\w'\u2019-]+(?:[ \t]+[A-Z\u00c0-\u00de][\w'\u2019-]+){0,3}" + _FRENCH_TOWN
 )
