@@ -53,12 +53,18 @@ _IN_FILE = {
 _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
 
 
-#: What may follow the comma in one company's name: "Acme, Inc."
+#: What may follow the comma in one company's name: "Acme, Inc.", "Acme, B.V."
 _LEGAL = re.compile(
-    r"(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|lp|llp|pllc|plc|pc|gmbh|ag|sa"
-    r"|s\.?a\.?|n\.?a|the|l\.?l\.?c|l\.?p)\.?",
+    r"(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|lp|llp|pllc|plc|pc|pbc|gmbh"
+    r"|ag|sa|se|nv|bv|ab|as|srl|spa|na|the|(?:pte|pvt|pty)\s*(?:ltd|limited)?)",
     re.IGNORECASE,
 )
+#: Names with commas of their own: "Skadden, Arps, ... and Flom", "University of X, Berkeley".
+_ONE_NAME = re.compile(r"&|\band\b|\buniversity\b", re.IGNORECASE)
+#: Said beside a place, and no place itself.
+_BESIDE = re.compile(r"(?:remote|hybrid|on-?\s?site|\d{5}(?:-\d{4})?|.*\bbay area)", re.IGNORECASE)
+#: Names of the form's boxes that say what was asked about before (see `read_changes`).
+ASKED = {name: f"asked_{name}" for name in ("locations", "excluded_companies")}
 
 
 def _looks_like_several(name: str, item: str) -> bool:
@@ -68,17 +74,17 @@ def _looks_like_several(name: str, item: str) -> bool:
     "Rochester, New York" and "Acme, Inc." are one item each.
     """
     first, *rest = [part.strip() for part in item.split(",") if part.strip()] or [""]
-    if name == "excluded_companies":  # "Skadden, Arps, Slate, Meagher & Flom" is one firm
-        return "&" not in item and any(not _LEGAL.fullmatch(part) for part in rest)
-    if name != "locations" or not rest:
+    if name == "excluded_companies":
+        plain = (re.sub(r"[./]", "", part) for part in rest)
+        return not _ONE_NAME.search(item) and any(not _LEGAL.fullmatch(part) for part in plain)
+    if name != "locations":
         return False
-    if len(rest) >= 2 and state_code(rest[-1]) is None and parse_place(rest[-1]).country is None:
-        return True
     metro = {"new york", "new york city", "nyc", "brooklyn", "manhattan", "queens", "bronx"}
     one = place_key(first)
     for part in rest:
         two = place_key(part)
-        if city_country(part) is None or one == two or {one, two} <= metro:
+        same = one == two or {one, two} <= metro
+        if city_country(part) is None or _BESIDE.fullmatch(part) or same:
             continue
         a_region = state_code(part) is not None or parse_place(part).country is not None
         if city_country(first) or not a_region:  # but "Rochester, New York" is one place
@@ -124,7 +130,8 @@ def read_changes(
     """Compare what was `typed` with the file; return the changes to make, and the mistakes."""
     preferences = parse_preferences(original)
     shown = shown_values(preferences)
-    typed = {k: many_lines(v) if k in LISTS else one_line(v) for k, v in typed.items()}
+    many = (*LISTS, *ASKED.values())
+    typed = {k: many_lines(v) if k in many else one_line(v) for k, v in typed.items()}
     now = shown | typed
     changes: dict[str, Any] = {}
     errors: dict[str, str] = {}
@@ -138,9 +145,13 @@ def read_changes(
             # "Boston, MA" and "Acme, Inc." are one item each.
             value = split_items(text, known, commas=name == "excluded_title_words")
             new = [item for item in value if item not in known]
-            if several := next((item for item in new if _looks_like_several(name, item)), None):
+            # Asked once: a name may really have such commas, so the same text saves the next time.
+            asked = many_lines(typed.get(ASKED.get(name, ""), "")) == text
+            several = next((item for item in new if _looks_like_several(name, item)), None)
+            if several and not asked:
                 errors[name] = (
-                    f"Put each on its own line: \u201c{several}\u201d looks like several."
+                    f"\u201c{several}\u201d looks like several. Put each on its own line, or press "
+                    "Save again if it is one."
                 )
             too_long = any(len(item) > MAX_LINE and item not in known for item in value)
             if too_long or len(value) > max(MAX_ITEMS, len(known)):
@@ -192,7 +203,7 @@ def read_typed(body: bytes) -> dict[str, str]:
     A browser leaves out boxes that aren't ticked; "modes" says that the form had them.
     """
     form = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
-    typed = {name: form[name][0] for name in ORDER if name in form}
+    typed = {name: form[name][0] for name in (*ORDER, *ASKED.values()) if name in form}
     if "modes" in form:
         typed |= {name: typed.get(name, "") for name in MODES}
     return typed

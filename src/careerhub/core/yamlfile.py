@@ -127,6 +127,17 @@ def _give_tail(node: Any, key: Any, tail: str) -> None:
         tokens[slot].value = f"{line}\n{rest}{tail}"
 
 
+def _split_tail(tail: str, column: int) -> tuple[str, str]:
+    """Split comment lines into those of the value above them and those of what comes next.
+
+    A line indented deeper than the keys is part of the value: "    # - Chicago" under a list.
+    """
+    lines = tail.splitlines(keepends=True)
+    deeper = [i for i, line in enumerate(lines) if len(line) - len(line.lstrip(" ")) > column]
+    cut = max((i + 1 for i in deeper if lines[i].strip()), default=0)
+    return "".join(lines[:cut]), "".join(lines[cut:])
+
+
 def _sync(old: Any, new: Any) -> None:
     """Change `old` (a ruamel mapping or list) in place until it holds the same data as `new`."""
     if isinstance(old, MutableMapping) and isinstance(new, Mapping):
@@ -153,6 +164,9 @@ def _sync(old: Any, new: Any) -> None:
             elif key not in old:  # what is written below the last key stays below the new one
                 last = list(old)[-1] if isinstance(old, CommentedMap) and old else None
                 tail = _take_tail(old, last) if last is not None else ""
+                own, tail = _split_tail(tail, old.lc.col if isinstance(old, CommentedMap) else 0)
+                if own:
+                    _give_tail(old, last, own)
                 old[key] = value
                 if tail:
                     _give_tail(old, key, tail)
@@ -240,7 +254,11 @@ def _keep_flow_comments(original: str, text: str) -> str:
         if new is None or "\n" not in before or "#" not in before:
             continue
         after = text[new.start_mark.index : new.end_mark.index]
-        if load_yaml(before) == load_yaml(after):
+        try:
+            same = load_yaml(before) == load_yaml(after)
+        except yaml.YAMLError:  # it names an "&anchor" from elsewhere in the file
+            continue
+        if same:
             text = text[: new.start_mark.index] + before + text[new.end_mark.index :]
             now = _flow_lists(yaml.compose(text, Loader=_Loader))
     return text
