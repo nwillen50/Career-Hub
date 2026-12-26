@@ -261,3 +261,6 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   saved yet" and what changed, and nothing was saved until you press Save again.
 - [ ] CH-313: paste a job page from LinkedIn while signed in (Browse, "Add a job by link"), then open the job.
   Success: your name and the people it lists show as "[name]" and "[contact]", and the description is whole.
+- [ ] CH-318: after the first `uv run hub nightly`, look at the summary. Success: about as many jobs are scored as
+  passed your filters, only a few "could not be understood or scored", and `careerhub.log` doesn't repeat "reply had
+  no usable text". Open three scored jobs: the reasons should fit the posting (Claude is asked for low effort).

@@ -10,6 +10,7 @@ import pytest
 import test_pipeline
 from pydantic import BaseModel
 
+from careerhub import pipeline
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.llm import LLMRequest, LLMResponse, PrivacyTier, Router
@@ -130,11 +131,11 @@ def test_claude_is_asked_for_little_thought_with_room_for_it(
     client = httpx.Client(transport=httpx.MockTransport(reply))
     request = LLMRequest("x", PrivacyTier.PUBLIC, max_tokens=900)
     AnthropicProvider("a", model, "K", client=client).complete(request)
-    assert sent[0]["max_tokens"] == 900 + THINKING_ROOM
+    assert sent[0]["max_tokens"] == 900 + (THINKING_ROOM if effort else 0)
     assert sent[0].get("output_config") == ({"effort": effort} if effort else None)
 
 
-def test_only_cloud_models_get_room_to_think() -> None:
+def test_only_models_that_think_get_room_for_it() -> None:
     sent: list[dict[str, Any]] = []
 
     def reply(request: httpx.Request) -> httpx.Response:
@@ -147,11 +148,12 @@ def test_only_cloud_models_get_room_to_think() -> None:
         GoogleProvider("g", "gemini", "K", client=client),
         OpenAIProvider("o", "gpt", "K", client=client),
         LocalProvider("l", "llama", client=client),
+        OpenAIProvider("c", "own", "K", client=client, base_url="https://llm.example.org/v1"),
     ):
         with pytest.raises(ProviderError):
             provider.complete(request)
     assert sent[0]["generationConfig"]["maxOutputTokens"] == 900 + THINKING_ROOM
-    assert [body["max_completion_tokens"] for body in sent[1:]] == [900 + THINKING_ROOM, 900]
+    assert [body["max_completion_tokens"] for body in sent[1:]] == [900 + THINKING_ROOM, 900, 900]
 
 
 def test_jobs_wait_to_be_scored_until_a_model_has_read_them(env: Any) -> None:
@@ -191,3 +193,35 @@ def test_the_ranking_eval_uses_your_rules_as_the_night_does() -> None:
 
     assert report(Preferences(work_authorization="needs_sponsorship")).great_filtered_out == ["1"]
     assert report(Preferences(work_authorization="us_citizen")).great_filtered_out == []
+
+
+def test_an_empty_account_is_not_waited_for() -> None:
+    clock = Clock()
+
+    def broke(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": {"code": "insufficient_quota"}})
+
+    client = httpx.Client(transport=httpx.MockTransport(broke))
+    provider = OpenAIProvider("o", "gpt", "K", client=client)
+    router = Router([provider], sleep=clock.sleep, clock=lambda: clock.now)
+    assert read_all(router, ["o"], 20) == 0 and clock.waits == []
+    assert "o: HTTP 429 (no credit)" in router.skipped
+
+
+def test_a_midday_refresh_does_not_wait(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    engine, _ = env
+    seen: list[bool] = []
+    real = pipeline.build_router
+
+    def build(*args: Any) -> Any:
+        setup = real(*args)
+        seen.append(setup.router.patient)
+        routers.append(setup.router)
+        return setup
+
+    routers: list[Router] = []
+    monkeypatch.setattr(pipeline, "build_router", build)
+    client = test_pipeline.handler()
+    for run in (pipeline.run_refresh, run_nightly):
+        run(engine, InMemoryKeyStore(), test_pipeline.SETTINGS, client, test_pipeline.NOW)
+    assert [router.patient for router in routers] == [False, True] and seen == [False, False]

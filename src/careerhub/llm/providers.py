@@ -36,8 +36,11 @@ class ProviderError(Exception):
 
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
     provider's name; it defaults to the message. `status` is the HTTP status code when the
-    provider replied at all (the router waits and retries once on 429).
+    provider replied at all (the router waits and retries once on 429). `out_of_credit` marks a
+    429 that no waiting will help.
     """
+
+    out_of_credit = False
 
     def __init__(self, message: str, reason: str | None = None, status: int | None = None) -> None:
         """Keep the message, the short `reason` (the message itself if none) and the `status`."""
@@ -105,6 +108,15 @@ def load_api_key(store: KeyStore, provider_name: str) -> str:
     return key
 
 
+def _says_no_credit(reply: httpx.Response) -> bool:
+    """Say whether a 429 means an empty account, as OpenAI's does (only its code is read)."""
+    try:
+        error = reply.json()["error"]
+        return "insufficient_quota" in (error.get("code"), error.get("type"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class _HttpProvider:
     """Shared plumbing: one JSON POST, with a safe error."""
 
@@ -138,8 +150,11 @@ class _HttpProvider:
             reason = f"request failed ({type(error).__name__})"
             raise ProviderError(f"{self.name}: {reason}", reason) from None
         if reply.status_code != 200:
-            reason = describe_status(reply.status_code)
-            raise ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            no_credit = reply.status_code == 429 and _says_no_credit(reply)
+            reason = "HTTP 429 (no credit)" if no_credit else describe_status(reply.status_code)
+            problem = ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            problem.out_of_credit = no_credit
+            raise problem
         try:
             data: dict[str, Any] = reply.json()
         except ValueError:
@@ -169,11 +184,12 @@ class AnthropicProvider(_HttpProvider):
         """Send the request and return the model's text."""
         body: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": request.max_tokens + THINKING_ROOM,
+            "max_tokens": request.max_tokens,
             "messages": [{"role": "user", "content": request.prompt}],
         }
         generation = _CLAUDE.match(self.model)
         if generation and int(generation[1]) >= 5:
+            body["max_tokens"] += THINKING_ROOM
             # Judging one posting needs little thought; older models refuse the setting (ADR-0007).
             body["output_config"] = {"effort": "low"}
         if request.system:
@@ -193,12 +209,13 @@ class AnthropicProvider(_HttpProvider):
 class OpenAIProvider(_HttpProvider):
     """OpenAI models, or any server speaking the same chat API (set `base_url`)."""
 
-    _thinking_room = THINKING_ROOM
-
     def __init__(self, name: str, model: str, api_key: str | None, **kwargs: Any) -> None:
         """Create the adapter; `base_url` defaults to OpenAI's API."""
         kwargs.setdefault("base_url", "https://api.openai.com/v1")
         super().__init__(name, model, api_key, **kwargs)
+        # Another server may have a small context, which counts the limit too, and refuse the call.
+        at_openai = httpx.URL(self._base_url).host == "api.openai.com"
+        self._thinking_room = THINKING_ROOM if at_openai else 0
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         """Send the request and return the model's text."""
@@ -233,7 +250,6 @@ class LocalProvider(OpenAIProvider):
     """
 
     destination = Destination.LOCAL
-    _thinking_room = 0  # a small model that rambles would only take longer
     _trust_env = False  # a proxy variable must never carry a Personal prompt off this machine
 
     def __init__(

@@ -207,7 +207,9 @@ class Router:
                 response = self._send(provider, request)
             except ProviderError as error:
                 busy = error.status == 429
-                if not busy and (error.status is None or error.status < 500):
+                if error.out_of_credit or (
+                    not busy and (error.status is None or error.status < 500)
+                ):
                     raise
                 self._sleep(RATE_LIMIT_WAIT_SECONDS if busy else SERVER_WAIT_SECONDS)
                 self._pace(name)  # the retry is a real request: count it against the limits
@@ -225,7 +227,7 @@ class Router:
             self._failures[name] = self._failures.get(name, 0) + 1
             if self._failures[name] == BENCH_AFTER:
                 passing = error.status is None or error.status == 429 or error.status >= 500
-                self._bench(name, BENCH_AFTER, passing)
+                self._bench(name, BENCH_AFTER, passing and not error.out_of_credit)
             raise
         self._failures[name] = self._refusals[name] = 0
         return response

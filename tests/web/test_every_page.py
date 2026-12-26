@@ -51,6 +51,9 @@ def test_a_job_revived_in_the_tracker_is_planned_again(session: Session) -> None
     assert job.id not in settled_job_ids(session)
     react(session, job.id, "not_interested", "pay")
     assert job.id in settled_job_ids(session)  # the latest choice counts
+    track(session, job.id, "withdrawn")
+    track(session, job.id, revived)  # as it was when it was turned down
+    assert job.id not in settled_job_ids(session)
 
 
 def test_a_jobs_page_says_where_you_stand(session: Session) -> None:

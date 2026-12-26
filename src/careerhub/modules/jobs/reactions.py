@@ -151,9 +151,8 @@ def settled_job_ids(session: Session) -> set[int]:
             select(Feedback).where(Feedback.id.in_(newest), Feedback.reaction == "not_interested")
         )
         if not (
-            row.tracker_change is not None
-            and status.get(row.job_id) in TO_APPLY_STATUSES
-            and status[row.job_id] != (row.tracker_change.get("after") or {}).get("status")
+            status.get(row.job_id) in TO_APPLY_STATUSES
+            and (row.tracker_change or {}).get("revived")
         )
     }
     over = select(Application.job_id).where(Application.status.not_in(TO_APPLY_STATUSES))
