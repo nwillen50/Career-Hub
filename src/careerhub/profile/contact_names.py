@@ -98,11 +98,11 @@ def name_pairs(name: str) -> list[tuple[str, str]]:
     lasts: list[str] = []
     for word in reversed(words[1:]):  # the longest name first: "Maria Garcia Lopez"
         parts = [word, *(word.split("-") if "-" in word else [])]
-        # "Anh Le" and "Priya K." have no other last name.
+        # The last word is the last name, also when it is short: "Anh Tran Le", "Priya K."
         lasts += [
             p.strip(".") if len(p) < 3 else p
             for p in parts
-            if len(words) == 2 or (len(p.strip(".")) > 1 and p.lower() not in _PARTICLES)
+            if word is words[-1] or (len(p.strip(".")) > 1 and p.lower() not in _PARTICLES)
         ]
     firsts = [*words[:1], *nicknames]
     if words and "-" in words[0]:

@@ -363,3 +363,66 @@ def test_a_site_of_yours_is_removed_whatever_its_name(line: str) -> None:
 )
 def test_a_short_username_needs_a_sign_that_it_is_one(text: str) -> None:
     assert "rivers" not in clean(text, "Daniel Rivers").lower()
+
+
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    [
+        ("Nicholas Willen", "N ICHOLAS W ILLEN"),
+        ("Nicholas Willen", "N ICHOLAS J. W ILLEN"),
+        ("Nicholas James Willen", "N ICHOLAS W ILLEN"),
+        ("Nicholas Willen", "Nicholas J. Wil len"),
+        ("Priya Raman", "P RIYA V. R AMAN"),
+        ("Maria Garcia Lopez", "M ARIA L OPEZ"),
+        ("Mar\u00eda L\u00f3pez", "M AR\u00cdA L \u00d3PEZ"),
+        ("Kevin Lee", "K EVIN L EE"),
+        ("Ana Willen", "A NA W ILLEN"),
+        ("Ana Willen", "Ana Wil len"),
+    ],
+)
+def test_a_name_in_small_capitals_is_removed(name: str, heading: str) -> None:
+    assert remove_name(heading, name).replace(" J.", "").replace(" V.", "") in (
+        "[name]",
+        "[name] [name]",
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "JANE SAMPLE 456 Maple Dr, Austin, TX 78701",
+        "JANE SAMPLE 1234 Oak Way, Austin, TX 78701",
+        "ADDRESS 456 Maple Ct, Austin",
+    ],
+)
+def test_an_address_after_capitals_is_removed(line: str) -> None:
+    cleaned = clean(line)
+    assert "[address]" in cleaned and "Maple" not in cleaned and "Oak" not in cleaned
+
+
+@pytest.mark.parametrize("before", ["Boston, MA", "Austin TX", "TEL", "CELL", "PHONE"])
+def test_a_phone_number_after_capitals_is_removed(before: str) -> None:
+    assert clean(f"{before} 617 555 2014") == f"{before} [phone]"
+
+
+@pytest.mark.parametrize(
+    ("contact", "question", "expected"),
+    [
+        ("Grace Park", "Did grace park mention it?", "Did [contact] mention it?"),
+        ("Mark Young", "is mark young's referral worth it?", "is [contact]'s referral worth it?"),
+        ("Will Young", "should i ask will young?", "should i ask [contact]?"),
+        ("Will Work", "will work for a visa be hard?", "will work for a visa be hard?"),
+        ("Sai Kiran M", "Is Sai M at Acme?", "Is [contact] at Acme?"),
+        ("Anh Tran Le", "Is Anh Le at Acme?", "Is [contact] at Acme?"),
+        (
+            'Dr. Robert "Bob" Smith-Jones, MBA',
+            'Is Robert "Bob" Smith-Jones at Acme?',
+            "Is [contact] at Acme?",
+        ),
+    ],
+)
+def test_contacts_with_everyday_names(
+    session: Session, contact: str, question: str, expected: str
+) -> None:
+    session.add(Person(full_name=contact))
+    assert without_contacts(session, question) == expected

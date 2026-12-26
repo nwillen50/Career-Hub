@@ -544,8 +544,9 @@ _BACHELOR_WILL_DO = re.compile(
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
 #: "No green card or visa sponsorship" is about the employer, not about who may apply (CH-312).
 _US_PERSON = re.compile(
-    r"\b(?:permanent residents?|U\.?S\.? persons?|LPRs?"
-    r"|green[ -]?card(?![^.;\n]{0,50}\b(?:sponsor|support|process|filing|application)))\b",
+    r"\b(?:(?:permanent residents?|U\.?S\.? persons?|LPRs?)\b"
+    r"|green[ -]?card(?!s?(?:\s*(?:/|,|\bor\b|\band\b)\s*(?:(?:work|employment|other)\s+)?"
+    r"(?:visas?|H-?1B)(?:\s+or\s+\w+)?)?\s+(?:sponsor|support|process|filing|application))(?:s|\b))",
     re.I,
 )
 #: "Green card holders are not eligible", "no permanent residents": citizens only after all. The

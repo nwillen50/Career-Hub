@@ -41,7 +41,8 @@ def believable_window(earliest: date | None, latest: date | None) -> bool:
 #: Words that make a year near them a graduation year, and not a copyright or funding news.
 _GRADUATING = re.compile(
     r"\b(?:(?:under|post)?grad\w*|class(?:es)?\s+(?:of|year)|cohort|degrees?|students?|diploma"
-    r"|(?:final|senior) year|bachelor\w*|master\w*|ph\.?\s?d|b\.?sc?|b\.?a|b\.?eng|b\.?tech|m\.?sc?"
+    r"|(?:final|senior|penultimate)[- ]year|rising (?:junior|senior)s?|finish\w*|conferr\w*"
+    r"|conferral|commencement|bachelor\w*|master\w*|ph\.?\s?d|b\.?sc?|b\.?a|b\.?eng|b\.?tech|m\.?sc?"
     r"|mba|complet\w+|enrolled|campus|alum\w*|early career|universit\w+|college|school|studies)\b",
     re.I,
 )

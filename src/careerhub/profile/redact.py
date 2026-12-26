@@ -65,9 +65,16 @@ _DEGREE_IN = re.compile(r"(?:[A-Z][a-z]?\.)+in", re.IGNORECASE)
 # A phone number: optional country code, then 3-3-4 digits (or 3 digits in parentheses).
 # "617 - 555 - 0142" and "(617)  555-0142" count; "256 / 512 / 1024" (layer sizes) does not.
 # "CS 101 001 2023" is a course, its section (0 or 1 first, as no phone has), and a year.
+# But "Boston, MA 617 555 2014" and "TEL 617 555 2014" are phone numbers.
+_NO_PLACE_BEFORE = (
+    r"(?<!\b(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI"
+    r"|S[CD]|T[NX]|UT|V[AT]|W[AIVY])[ \t])(?<!TEL[ \t])(?<!ELL[ \t])(?<!ONE[ \t])(?<!ILE[ \t])"
+)
 _COURSE_ROW = (
     r"(?!\d{3}[ \t]+[01]\d\d[ \t]+(?:19|20)\d\d(?!\d))"
-    r"(?!(?<=[A-Z]{2}[ \t])\d{3}[ \t]+\d{3}[ \t]+(?:19|20)\d\d(?!\d))"  # "MATH 221 301 2024"
+    r"(?!(?<=[A-Z]{2}[ \t])"
+    + _NO_PLACE_BEFORE
+    + r"\d{3}[ \t]+\d{3}[ \t]+(?:19|20)\d\d(?!\d))"  # "MATH 221 301 2024"
 )
 _GAP = r"(?:[ \t]{0,2}[.\u2022\u00b7-]{1,2}[ \t]{0,2}|[ \t]{2,3}|[\s./-]?)"
 _PHONE = re.compile(
@@ -231,9 +238,11 @@ def _address_or_keep(match: re.Match[str]) -> str:
     found = match.group(0)
     if _PRIZE.search(found) or _NOT_A_STREET.search(found):
         return found
-    before, after = match.string[: match.start()][-6:], match.string[match.end() :][:20]
+    before, after = match.string[: match.start()][-7:], match.string[match.end() :][:20]
     # "MATH 221 Linear Algebra Dr. Smith" is a course; "2024 Research Assistant Dr. Lee" is work.
-    course = re.search(r"\b[A-Z]{2,5}[ \t]$", before) and re.match(r"\d{3}", found)
+    # A word must follow: "JANE SAMPLE 456 Maple Dr, Austin" is an address.
+    course = re.search(r"\b[A-Z]{2,5}[ \t]$", before) and re.match(r"\d{3}\b", found)
+    course = course and re.match(r"\s+\w", after)
     if course and re.search(r"\s(?:dr|ct|pl|way|place)\.?$", found, re.I):
         return found
     if _YEAR_FIRST.match(found) and found.endswith("Dr.") and re.match(r"\s+[A-Z]", after):
@@ -455,6 +464,14 @@ def _letter_pattern(ch: str) -> str:
     return rf"(?:{re.escape(ch)}|{same}|[^\x00-\x7f].{{0,4}}?|\d)"
 
 
+def _capital(ch: str) -> str:
+    """Match a letter only as a capital, with or without its accent."""
+    plain = _plain(ch)[:1]
+    if not "a" <= plain <= "z":
+        return re.escape(ch.upper())
+    return f"[{plain.upper()}{''.join(c for c in _ACCENTED.get(plain, '') if c.isupper())}]"
+
+
 def _letters_pattern(part: str) -> str:
     """Match `part` even when its letters are spread out ("W I L L E N" or "W.I.L.L.E.N")."""
     letters = []
@@ -471,6 +488,8 @@ def _letters_pattern(part: str) -> str:
     forms = ["".join(letters), r"[\s.\-]".join(letters)]
     if len(part) > 4:  # and broken at the end of a line: "Ave-\\nry"
         forms.append(r"(?:-\s*\n\s*)?".join(letters))
+    if len(part) > 2:  # small capitals, as a PDF gives them: "W ILLEN"
+        forms.append(f"(?-i:{_capital(part[0])} {''.join(map(_capital, part[1:]))})")
     return f"(?:{'|'.join(forms)})"
 
 
@@ -503,10 +522,16 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
         for order in (forward, backward):
             text = re.sub(rf"(?<!\w)(?:{order})(?!\w)", "[name]", text, flags=re.IGNORECASE)
     for one, two in zip(pieces, pieces[1:], strict=False):  # "Nicholas Wil len", as a PDF spaces it
-        if min(len(one), len(two)) >= 4 and (one + two).isalpha() and one < _NO_ACCENTS:
-            loose = (r"[ .\-]?".join(map(_letter_pattern, part)) for part in (one, two))
+        if len(two) >= 4 and len(one) >= 3 and (one + two).isalpha() and one < _NO_ACCENTS:
+            loose = (
+                r"[ .\-]?".join(map(_letter_pattern, part))
+                if len(part) >= 4
+                else _letters_pattern(part)
+                for part in (one, two)
+            )
+            between = r"[,\s]+(?:(?-i:[A-Z])\.?\s+)?"  # "Nicholas J. Wil len"
             text = re.sub(
-                rf"(?<!\w){r'[,\s]+'.join(loose)}(?!\w)", "[name]", text, flags=re.IGNORECASE
+                rf"(?<!\w){between.join(loose)}(?!\w)", "[name]", text, flags=re.IGNORECASE
             )
     for part in sorted(long_parts, key=len, reverse=True):
         whole = rf"(?<!\w){_letters_pattern(part)}(?!\w)"
@@ -558,7 +583,7 @@ def _remove_handles(text: str, parts: Sequence[str]) -> str:
 
 #: Words between a first and a last name: "Jane Q. Sample", "Jane Quinn Sample".
 _MIDDLE = (
-    r"(?:(?:(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?|de|la|del|van|von|der|den|dos|da|di|bin|al)"
+    r"(?:(?:(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?|[\"\u201c(']\w{2,20}[\"\u201d)']|de|la|del|van|von|der|den|dos|da|di|bin|al)"
     r"[ \t]+){0,3}"
 )
 
@@ -579,14 +604,23 @@ def remove_first_and_last(text: str, first: str, last: str, marker: str = "[name
     whole = rf"{one}[\s-]+{_MIDDLE}{two}|{two},\s{{0,3}}{one}"
 
     def named(found: re.Match[str]) -> str:
-        # "I will work remotely" is not the contact Will Work.
-        both_words = first.lower() in _EVERYDAY and last.lower() in _EVERYDAY
-        return found[0] if both_words and found[0].islower() else marker
+        # "I will work remotely" is not the contact Will Work, but "ask will young" is a person.
+        verb = first.lower() in ("will", "may") and last.lower() in _EVERYDAY
+        if not (verb and found[0].islower()):
+            return marker
+        person = _PERSON_BEFORE.search(found.string[: found.start()][-12:])
+        return marker if person or _PERSON_AFTER.match(found.string[found.end() :]) else found[0]
 
     return re.sub(rf"(?<!\w)(?:{whole})(?!\w)", named, normalize(text), flags=re.IGNORECASE)
 
 
-#: Names that are also everyday words.
+_PERSON_BEFORE = re.compile(
+    r"\b(?:ask|tell|told|did|does|email|message|met|with|from)\s$", re.IGNORECASE
+)
+_PERSON_AFTER = re.compile(
+    r"['\u2019]s\b|\s(?:said|says|told|mentioned|referred|works|knows)\b", re.IGNORECASE
+)
+#: Last names that are also what someone may do: "will work", "may price".
 _EVERYDAY = frozenset(
     "will work may mark grace hope joy rich long young king price best good short park chance page "
     "day love wise strong small banks fields rivers woods stone".split()
