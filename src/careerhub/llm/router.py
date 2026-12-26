@@ -139,6 +139,9 @@ class Router:
         self._benched_at: dict[str, float] = {}
         self._bench_passes: dict[str, bool] = {}
         self._bench_waits = 0
+        #: Only the nightly run may wait minutes for a model; a person at a page or a terminal is
+        #: told at once (CH-318).
+        self.patient = False
         self._seeded: set[str] = set()
         self._quota_day: dict[str, datetime] = {}
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
@@ -235,7 +238,7 @@ class Router:
         `MAX_BENCH_WAITS` times, so a provider that stays down can't hold it.
         """
         waits = [error.seconds for error in benched if error.passing]
-        if not waits or self._bench_waits >= MAX_BENCH_WAITS:
+        if not self.patient or not waits or self._bench_waits >= MAX_BENCH_WAITS:
             return False
         self._bench_waits += 1
         logging.getLogger("careerhub.llm").warning(

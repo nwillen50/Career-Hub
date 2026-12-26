@@ -242,6 +242,7 @@ def _run(
     if not light:
         report.cache_pruned = ResponseCache(sessions, settings.cache_ttl_days).prune()
     setup = build_router(settings, store, sessions, client, run_id)
+    setup.router.patient = True  # nobody is waiting at night
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}

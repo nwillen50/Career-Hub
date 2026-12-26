@@ -63,11 +63,12 @@ class Outage(FakeProvider):
         return super().complete(request)
 
 
-def read_all(router: Router, routes: list[str], count: int, essential: bool = True) -> int:
+def read_all(router: Router, routes: list[str], count: int, patient: bool = True) -> int:
     """Ask `count` questions, as the nightly run reads postings; return how many were answered."""
+    router.patient = patient
     answered = 0
     for number in range(count):
-        request = LLMRequest(f"posting {number}", PrivacyTier.PUBLIC, essential=essential)
+        request = LLMRequest(f"posting {number}", PrivacyTier.PUBLIC, essential=True)
         try:
             complete_validated(router, request, Answer, routes)
         except ProviderError:
@@ -96,7 +97,7 @@ def test_a_rejected_key_a_question_and_a_second_model_never_wait() -> None:
     router = Router([Outage(clock, 1e9, 401)], sleep=clock.sleep, clock=lambda: clock.now)
     assert read_all(router, ["m"], 20) == 0 and clock.waits == []
     router = Router([Outage(clock, 1e9, None)], sleep=clock.sleep, clock=lambda: clock.now)
-    assert read_all(router, ["m"], 20, essential=False) == 0 and clock.waits == []
+    assert read_all(router, ["m"], 20, patient=False) == 0 and clock.waits == []
     other = FakeProvider("other", replies=['{"n": 2}'])
     router = Router([Outage(clock, 1e9, None), other], sleep=clock.sleep, clock=lambda: clock.now)
     assert read_all(router, ["m", "other"], 20) == 20 and clock.waits == []

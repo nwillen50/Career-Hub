@@ -29,9 +29,9 @@ See [ADR-0003](../../../docs/decisions/0003-router-contract.md).
 - Every `LLMRequest` must state its tier; there is no default.
 - `Router.complete(request, provider_name)` checks the tier *before* the provider sees the
   request, and a refusal never falls back to another provider.
-- When every model for an essential task is benched for an outage, the run waits for the first bench to end, at
-  most 3 times a run (CH-318). A rejected key or missing credit is never waited for, and nor is a question in the
-  Conversation panel.
+- When every model for an essential task is benched for an outage, the nightly run waits for the first bench to end, at
+  most 3 times a run (CH-318). A rejected key or missing credit is never waited for. Pages and `hub eval` never wait:
+  only the pipeline makes its router `patient`.
 - A rate-limited call (HTTP 429) waits 20 seconds and is retried once; one that failed on the provider's side (HTTP 500
   and up) waits 10. A provider that fails 3
   calls in a row is benched for 10 minutes (logged once), then gets one test call, so a big night does not wait
