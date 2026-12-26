@@ -72,9 +72,9 @@ _NO_PLACE_BEFORE = (
 )
 _COURSE_ROW = (
     r"(?!\d{3}[ \t]+[01]\d\d[ \t]+(?:19|20)\d\d(?!\d))"
-    r"(?!(?<=[A-Z]{2}[ \t])"
+    r"(?!(?:(?<=\b[A-Z]{2}[ \t])|(?<=\b[A-Z]{3}[ \t])|(?<=\b[A-Z]{4}[ \t]))"
     + _NO_PLACE_BEFORE
-    + r"\d{3}[ \t]+\d{3}[ \t]+(?:19|20)\d\d(?!\d))"  # "MATH 221 301 2024"
+    + r"\d{3}[ \t]+\d{3}[ \t]+20[12]\d(?!\d))"  # "MATH 221 301 2024"
 )
 _GAP = r"(?:[ \t]{0,2}[.\u2022\u00b7-]{1,2}[ \t]{0,2}|[ \t]{2,3}|[\s./-]?)"
 _PHONE = re.compile(
@@ -301,7 +301,9 @@ _DATE = (
 # app), so before the date there may only be signs and format words ("MM/DD/YYYY"), a colon, or one
 # of a few words ("DOB and place of birth", "Born in Boston on", "Birthday was", "Born Monday").
 _LABELLED_DOB = re.compile(
-    r"(?i)\b(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
+    # Not the "[birth date]" that stands for one already: the next date is another ("Graduation").
+    r"(?i)(?<!\[)\b(?!(?:date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\s*:\s*"
+    r"\[birth date\])(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
     r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s{0,3}[(\[][^)\]\d]{0,20}[)\]])?"
     r"(?:(?:[^\w.!?]|\b(?:mm?|dd?|yy(?:yy)?)\b){0,30}"
     r"|\s{0,9}:[^\d.!?]{0,30}?"

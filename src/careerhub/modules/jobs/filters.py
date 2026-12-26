@@ -502,6 +502,10 @@ def _location_ok(
     if any(may_be_in(place, country) for place in read_places for country in countries):
         # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
+    for wanted in constraints.locations:
+        mine = parse_place(wanted)
+        if mine.city and any(_mentions(place, mine) for place in read_places):
+            return None, f"{where} seems to include {mine.city}"  # not sure enough to pass it
     if any(
         _could_include(place, parse_place(wanted))
         for place in read_places
@@ -547,6 +551,12 @@ _US_PERSON = re.compile(
     r"\b(?:(?:permanent residents?|U\.?S\.? persons?|LPRs?)\b"
     r"|green[ -]?card(?!s?(?:\s*(?:/|,|\bor\b|\band\b)\s*(?:(?:work|employment|other)\s+)?"
     r"(?:visas?|H-?1B)(?:\s+or\s+\w+)?)?\s+(?:sponsor|support|process|filing|application))(?:s|\b))",
+    re.I,
+)
+#: "No green cards" and "we do not sponsor work visas or green cards" offer nothing either.
+_NOT_AN_OFFER = re.compile(
+    r"\bno\s+green[ -]?cards\b|\bsponsor(?:ship)?\s+(?:of\s+|for\s+)?"
+    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?green[ -]?cards?\b",
     re.I,
 )
 #: "Green card holders are not eligible", "no permanent residents": citizens only after all. The
@@ -616,7 +626,7 @@ def _eligibility(
             uncertain.append("requires US citizenship; set work_authorization in preferences.yaml")
         elif (
             me.work_authorization == "work_authorized"
-            and _US_PERSON.search(posting)
+            and _US_PERSON.search(_NOT_AN_OFFER.sub(" ", posting))
             and not _CITIZENS_ONLY.search(posting)
         ):
             uncertain.append("open to US citizens and permanent residents only")

@@ -126,6 +126,14 @@ def test_a_place_elsewhere_stays_hidden(place: str, wanted: str) -> None:
     assert not placed(place, wanted)
 
 
+def test_the_note_says_what_is_uncertain() -> None:
+    rules = HardConstraints(locations=["New York, NY"])
+    both = apply_filters(posting(place="London, UK and New York, USA"), None, rules)
+    assert both.uncertain == ["London, UK and New York, USA seems to include New York"]
+    state = apply_filters(posting(place="NY"), None, rules)
+    assert state.uncertain == ["NY doesn't say which city"]
+
+
 def test_a_city_the_text_names_alone_still_needs_a_visa() -> None:
     for city, listed in (("Berlin", "Berlin, Germany"), ("Dublin office", "Dublin, Ireland")):
         flag = visa_flag(JobFields(locations=[city], visa_sponsorship="no"), listed, ["US"])
@@ -203,6 +211,10 @@ def test_only_a_year_about_graduating_hides(text: str, hidden: bool) -> None:
         ("US citizenship required; no visa or green card sponsorship available.", True),
         ("Must be a US citizen; permanent resident status does not qualify.", True),
         ("U.S. citizenship required (green card not accepted).", True),
+        ("Must be a U.S. citizen. We do not sponsor work visas or green cards.", True),
+        ("US citizenship required. No green cards.", True),
+        ("Only US citizens or green cards accepted", False),
+        ("We cannot sponsor visas or green cards. US citizens or permanent residents only", False),
         ("US Citizen or LPR", False),
         ("Must be a US citizen or green card holder (no visa sponsorship).", False),
         ("US citizens and green card holders only, no visa sponsorship", False),

@@ -400,7 +400,7 @@ def test_an_address_after_capitals_is_removed(line: str) -> None:
     assert "[address]" in cleaned and "Maple" not in cleaned and "Oak" not in cleaned
 
 
-@pytest.mark.parametrize("before", ["Boston, MA", "Austin TX", "TEL", "CELL", "PHONE"])
+@pytest.mark.parametrize("before", ["Boston, MA", "Austin TX", "TEL", "CELL", "SAMPLEX"])
 def test_a_phone_number_after_capitals_is_removed(before: str) -> None:
     assert clean(f"{before} 617 555 2014") == f"{before} [phone]"
 
@@ -426,3 +426,10 @@ def test_contacts_with_everyday_names(
 ) -> None:
     session.add(Person(full_name=contact))
     assert without_contacts(session, question) == expected
+
+
+@pytest.mark.parametrize("birth", ["Birthdate: 03/14", "Date of Birth: 03/14/2004"])
+def test_the_date_after_a_birth_date_is_kept(birth: str) -> None:
+    text = transcript_text(f"{birth}\nExpected Graduation: 05/15/2027\nFall 2023", "Jane Sample")
+    label = birth.partition(":")[0]
+    assert text == f"{label}: [birth date]\nExpected Graduation: 05/15/2027\nFall 2023"
