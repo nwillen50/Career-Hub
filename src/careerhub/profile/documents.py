@@ -147,6 +147,17 @@ def _scanned_message(numbers: list[int]) -> str:
     return f"{_page_list(numbers).capitalize()} {verb} skipped (no text layer)."
 
 
+def _join_hyphens(text: str) -> str:
+    """Join words that a PDF splits over two lines, which PDFium marks with U+FFFE (CH-316).
+
+    "pipe-/lines" is one word. Beside a capital or a digit the hyphen is real: "Smith-/Jones",
+    "B2B-/focused", "GPT-/4".
+    """
+    mark = "[\ufffe\x02]"
+    text = re.sub(rf"(?<=[A-Z0-9]){mark}\s*|{mark}\s*(?=[A-Z0-9])", "-", text)
+    return re.sub(rf"{mark}\s*", "", text)
+
+
 def _read_pdf(path: Path) -> DocumentText:
     """Extract the text layer of a PDF, page by page.
 
@@ -167,11 +178,7 @@ def _read_pdf(path: Path) -> DocumentText:
             page.close()
     finally:
         pdf.close()
-    # PDFium marks a hyphen at the end of a line with U+FFFE and joins the lines. "pipe-/lines" is
-    # one word; before a capital the hyphen is real ("Smith-/Jones") (CH-316).
-    parts = [
-        re.sub("[\ufffe\x02]\\s*", "", re.sub("[\ufffe\x02]\\s*(?=[A-Z])", "-", p)) for p in parts
-    ]
+    parts = [_join_hyphens(part) for part in parts]
     cleaned = ["\n".join(" ".join(line.split()) for line in part.splitlines()) for part in parts]
     scanned = [
         number

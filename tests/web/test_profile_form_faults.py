@@ -161,3 +161,23 @@ def test_a_commented_out_option_stays_in_its_section() -> None:
 def test_an_anchor_inside_a_list_with_comments_keeps_the_other_comments() -> None:
     original = "# top\na: &x one\nplaces: [\n  *x, # q\n  two\n]\nb: 1\n"
     assert "# top" in edit_yaml_text(original, {"a": "one", "places": ["one", "two"], "b": 2})
+
+
+def test_the_second_question_does_not_bring_back_the_first(session: Session) -> None:
+    """A line that looks like several, a mistake elsewhere and the cost warning: each asked once."""
+    path = test_rules_form.rules_path(session)
+    scored_already()
+    client = web(session)
+    fields = test_rules_form.boxes(client.get("/profile/rules").text)
+    fields |= {"locations": "Boston, Austin", "min_salary_usd": "12"}
+    first = post(client, "/profile/rules", urlencode(fields)).text
+    assert "looks like several" in first and "whole year" in first
+    second = post(client, "/profile/rules", urlencode(test_rules_form.boxes(first))).text
+    assert "looks like several" not in second and "whole year" in second
+    fixed = test_rules_form.boxes(second) | {"min_salary_usd": "90000"}
+    third = post(client, "/profile/rules", urlencode(fixed)).text
+    assert "Not saved yet" in third and "looks like several" not in third
+    assert (
+        post(client, "/profile/rules", urlencode(test_rules_form.boxes(third))).status_code == 303
+    )
+    assert "Boston, Austin" in path.read_text()

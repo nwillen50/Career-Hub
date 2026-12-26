@@ -64,6 +64,7 @@ def listed(session: Session, kind: str, titles: list[str], day: int = 0) -> list
         ("Caf\u00e9 Manager", "Cafe Manager", True),
         ("C++ / Python Engineer", "C++/Python Engineer", True),
         ("R&D Engineer", "R & D Engineer", True),
+        ("Engineer, Copilot\u2122", "Engineer, Copilot", True),
     ],
 )
 def test_titles_are_compared_by_every_letter(one: str, other: str, same: bool) -> None:
@@ -104,6 +105,23 @@ def test_the_upgrade_frees_jobs_that_were_hidden_as_copies(session: Session) -> 
         sharp,
         cafe,
     ]
+
+
+def test_the_upgrade_links_freed_copies_to_the_right_job(session: Session) -> None:
+    """A search site lists the C# job twice; the board has both openings."""
+    board = listed(session, "greenhouse", ["C++ Developer", "C# Developer"])
+    copies = listed(session, "themuse", ["C# Developer", "C# Developer "], 1)
+    for job in copies:
+        job.duplicate_of_id = board[0].id
+    session.commit()
+    engine = session.get_bind()
+    config = _config()
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "c306a0de0001")
+    migrate(engine)  # type: ignore[arg-type]
+    session.expire_all()
+    assert [job.duplicate_of_id for job in copies] == [board[1].id] * 2
 
 
 def test_text_after_a_less_than_sign_is_kept() -> None:
@@ -155,7 +173,9 @@ def test_an_answer_with_small_flaws_is_read(text: str, expected: str) -> None:
     assert _parse(text, Answer).answer == expected
 
 
-@pytest.mark.parametrize("text", ["[" * 12_000, '{"answer":' * 12_000, "<think>", ""])
+@pytest.mark.parametrize(
+    "text", ["[" * 12_000, '{"answer":' * 12_000, "<think>", "", '<think>so {"answer":"draft"}']
+)
 def test_a_broken_answer_is_a_value_error(text: str) -> None:
     with pytest.raises(ValueError):
         _parse(text, Answer)

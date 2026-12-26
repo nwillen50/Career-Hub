@@ -45,6 +45,8 @@ def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
     reason to ask, and pay, again (CH-283).
     """
     text = _THINKING.sub("", text)
+    if re.match(r"\s*<think(?:ing)?>", text, re.IGNORECASE):
+        raise ValueError("cut off while thinking")  # any JSON in it is only a draft
     fenced = _FENCE.match(text)
     plain = fenced.group(1) if fenced else text
     try:

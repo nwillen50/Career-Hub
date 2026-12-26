@@ -253,3 +253,26 @@ def test_the_city_named_first_decides(session: Session, text: str, city: str | N
     # The job's own link always finds it.
     own = add_job(session, "https://e.com/Au", "Boston Labs", "Engineer")
     assert own.listed and own.job.location == "Austin, TX"
+
+
+@pytest.mark.parametrize("days", [(20, *range(21, 30), 47), (20, 41)])
+def test_a_second_long_break_closes_nothing_either(session: Session, days: tuple[int]) -> None:
+    source = board(session, "themuse")
+    visit(session, source, range(6), 0)
+    assert sum(visit(session, source, range(5), day) for day in days) == 0
+
+
+@pytest.mark.parametrize(
+    ("listed", "pasted"),
+    [
+        ("Saint Louis, MO", "St. Louis, MO"),
+        ("Montreal, QC", "Montr\u00e9al, QC"),
+        ("Winston-Salem, NC", "Winston Salem, NC"),
+        ("San Francisco, CA", "San\u00a0Francisco, CA"),
+    ],
+)
+def test_a_city_spelled_another_way_is_the_same(session: Session, listed: str, pasted: str) -> None:
+    source = board(session)
+    store_jobs(session, source, [posting(1, "Boston, MA", "E"), posting(2, listed, "E")])
+    found = add_job(session, "https://x.com/jobs/1", "Acme", "E", f"{pasted}. Build things.")
+    assert found.listed and found.job.location == listed

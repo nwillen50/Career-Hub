@@ -33,7 +33,7 @@ from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
-from careerhub.modules.jobs.places import parse_places, state_code
+from careerhub.modules.jobs.places import parse_places, place_key, state_code
 from careerhub.modules.jobs.store import (
     NormalizedJob,
     first_place,
@@ -194,6 +194,16 @@ def _listed() -> ColumnElement[bool]:
     return and_(Job.status != "closed", Job.source_id.not_in(stopped_sources()))
 
 
+def _position_of(city: str, text: str) -> int | None:
+    """Return where `text` first names `city`, however it is spelled ("St. Louis")."""
+    key = place_key(city)
+    named = re.compile(rf"{re.escape(key)}(?!\w)")
+    for word in re.finditer(r"(?<!\w)\w", text):
+        if named.match(place_key(text[word.start() : word.start() + len(city) + 20])):
+            return word.start()
+    return None
+
+
 def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
     """Return the job whose city a pasted page names first, or None if another city comes before.
 
@@ -205,14 +215,12 @@ def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
     found: list[tuple[int, int, Job]] = []
     for order, job in enumerate(jobs):
         for place in parse_places([job.location or ""]):
-            city = place.city and re.search(
-                rf"(?<!\w){re.escape(place.city)}(?!\w)", top, re.IGNORECASE
-            )
-            if city:
-                found.append((city.start(), order, job))
+            start = _position_of(place.city, top) if place.city else None
+            if start is not None:
+                found.append((start, order, job))
     if not found:
         return None
-    start, _, job = min(found)
+    start, _, job = min(found, key=lambda one: one[:2])
     for other in re.finditer(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b", top[:start]):
         if state_code(other[2]):
             return None  # "Denver, CO. Our headquarters are in Austin."

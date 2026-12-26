@@ -59,13 +59,15 @@ class IngestReport:
     note: str | None = None
 
 
+#: Signs that NFKC would turn into letters or digits: "Copilot\u2122" is "Copilot", not "copilottm".
+_SIGNS = re.compile("[\u2122\u2120\u00ae\u00a9\u00b2\u00b3\u00b9\u00aa\u00ba]")
 #: A word in any alphabet. "C++", "C#" and "F#" are words, or their jobs would be one job (CH-316).
 _WORD = re.compile(r"(?<![^\W_])(?:c\+\+|[cf]#)|[^\W_]+")
 
 
 def squash(text: str | None) -> str:
     """Return the words in lowercase, without accents, so trivial differences don't matter."""
-    plain = drop_accents(unicodedata.normalize("NFKC", text or ""))
+    plain = drop_accents(unicodedata.normalize("NFKC", _SIGNS.sub(" ", text or "")))
     return " ".join(_WORD.findall(plain))
 
 
@@ -133,7 +135,13 @@ def _looking_since(source: Source, now: datetime) -> datetime | None:
     since = datetime.fromisoformat(saved) if saved else None
     # While those days are being counted, another gap doesn't start them over: with a run every
     # 10 days, an ended job would stay for ever.
-    counting = last is not None and since is not None and last - since < _CLOSE_AFTER
+    # A gap as long as the count itself is a new break.
+    counting = (
+        last is not None
+        and since is not None
+        and last - since < _CLOSE_AFTER
+        and now - last <= _CLOSE_AFTER
+    )
     if last is not None and now - last > timedelta(days=BREAK_DAYS) and not counting:
         source.config = {**(source.config or {}), LOOKING_SINCE_KEY: now.isoformat()}
         return now

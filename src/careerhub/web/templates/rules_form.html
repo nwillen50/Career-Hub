@@ -7,7 +7,7 @@
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <input type="hidden" name="version" value="{{ form.version }}">
   {% if form.rescore %}<input type="hidden" name="confirmed" value="1">{% endif %}
-  {% for name in ("locations", "excluded_companies") if form.errors.get(name) %}<input type="hidden" name="asked_{{ name }}" value="{{ form.values.get(name, "") }}">{% endfor %}
+  {% for name in ("locations", "excluded_companies") %}{% set asked = form.values.get(name if form.errors.get(name) else "asked_" ~ name) %}{% if asked %}<input type="hidden" name="asked_{{ name }}" value="{{ asked }}">{% endif %}{% endfor %}
   <p class="muted">A job that breaks one of these rules is filtered out before it is scored. Browse can show those jobs.</p>
   {{ box(form, "locations", "Places", "One per line, such as Boston, MA. Leave it empty for anywhere. Boston covers Cambridge, Somerville and Brookline, and New York its boroughs; list other towns yourself.", 4) }}
   {% set error = form.errors.get("remote_ok") %}

@@ -278,9 +278,14 @@ def test_docx_prompts_are_left_out_and_merged_cells_repeat_their_label(tmp_path:
 
 def test_a_word_hyphenated_over_two_lines_of_a_pdf_is_whole(tmp_path: Path) -> None:
     """PDFium puts an odd mark where a line ends in a hyphen (CH-316)."""
-    lines = ("Built distributed data pipe-", "lines in Python with Ana Smith-", "Jones and Bo")
+    lines = (
+        "Built distributed data pipe-",
+        "lines in Python with Ana Smith-",
+        "Jones on B2B-",
+        "focused tools",
+    )
     page = ") Tj 0 -14 Td (".join(lines)
     text = read_document(make_pdf(tmp_path / "t.pdf", [page])).text
     assert " ".join(text.split()) == (
-        "Built distributed data pipelines in Python with Ana Smith-Jones and Bo"
+        "Built distributed data pipelines in Python with Ana Smith-Jones on B2B-focused tools"
     )
