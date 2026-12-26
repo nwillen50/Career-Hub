@@ -174,6 +174,17 @@ def _states_day(text: str, day: date) -> bool:
     return re.search(rf"\b(?:{'|'.join(forms)})(?:\b|(?=T\d))", text, re.I) is not None
 
 
+def _day_alone(text: str, day: date) -> bool:
+    """Say whether `text` also has this day with no year at all ("Apply by December 31").
+
+    Then the same day with a past year is something else: "As of December 31, 2025, we manage..."
+    (CH-312).
+    """
+    month, number = rf"{day:%b}\w*\.?", rf"0?{day.day}(?:st|nd|rd|th)?"
+    alone = rf"\b(?:{month} {number}|{number} (?:of )?{month})\b(?!,?.{{0,20}}\b(?:19|20)\d\d\b)"
+    return re.search(alone, text, re.I) is not None
+
+
 def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None) -> date | None:
     """Return the deadline in the right year when the posting gives none (CH-296).
 
@@ -183,13 +194,15 @@ def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None)
     state is believed, and so is a later one: a job shown too long costs less than one lost.
     """
     text = " ".join((job.raw_text or "").split())
-    if deadline is None or _states_day(text, deadline):
-        return deadline
+    if deadline is None:
+        return None
     if job.posted_on:
         # A deadline read back then isn't moved by a later edit of the posting date.
         earliest = min(job.posted_on, read_on or job.posted_on) - _JUST_PASSED
     else:
         earliest = job.first_seen_at.date() - _LONG_PAST
+    if _states_day(text, deadline) and (deadline >= earliest or not _day_alone(text, deadline)):
+        return deadline
     if deadline.year < earliest.year - _GUESS_YEARS:
         return None
     try:

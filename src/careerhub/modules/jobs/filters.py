@@ -139,12 +139,25 @@ _TECHNICAL_STAFF = ["technical", "staff"]
 #: Levels a title may offer side by side: "Intern/New Grad", "Engineer I/II", "Junior to Senior".
 _EARLY = (
     r"(?:(?:new|recent|university|college)[ -](?:college[ -])?grad(?:uate)?s?|entry[ -]level"
-    r"|early[ -]career|associate|junior|jr\.?|intern(?:ship)?s?|i|1)"
+    r"|early[ -]career|associate|junior|jr\.?|intern(?:ship)?s?|graduate|entry|i|1)"
 )
 _LEVEL = rf"(?:{_EARLY}|mid(?:[ -]level)?|senior|sr\.?|staff|principal|lead|i{{2,3}}|iv|[2-4])"
+#: A comma or a spaced dash joins levels too, but "Intern, Associate Programs" and "Intern, 1 year"
+#: say what the internship is. Numbers are joined only to numbers ("Engineer 1, 2, 3").
+_JOINED = (
+    r"(?:\s*[/&+|]\s*|,?\s+(?:or|and|to|through|&)\s+|(?<=i)[-\u2013](?=i)|(?<=\d),\s*(?=\d)"
+    r"|(?:\s*,\s*|\s+[-\u2013]\s+)(?!associate|graduate|\d))"
+)
 _LEVELS_OFFERED = re.compile(
-    rf"(?<!\w){_LEVEL}(?:\s*(?:[/&+|]|(?<=\s)(?:or|and|to)(?=\s)|(?<=i)[-\u2013](?=i))\s*{_LEVEL})+"
-    r"(?!\w)",
+    rf"(?<!\w)(?:{_LEVEL}(?:{_JOINED}{_LEVEL})+"
+    # "Intern / Full-Time" is two jobs; "Intern - Full-Time" is one full-time internship.
+    r"|intern(?:ship)?s?(?:\s*/\s*|\s+or\s+)full[ -]?time"
+    r"|full[ -]?time(?:\s*/\s*|\s+or\s+)intern(?:ship)?s?)(?!\w)",
+    re.I,
+)
+#: "Software Engineer I/Software Engineer II": the same job named again for each level.
+_JOB_AGAIN = re.compile(
+    rf"(?<!\w)(\w+(?: \w+){{0,3}}) ({_LEVEL})(\s*[/,&]\s*|\s+(?:or|and)\s+)\1 (?={_LEVEL}(?!\w))",
     re.I,
 )
 
@@ -157,10 +170,12 @@ def _without_offers(title: str, excluded: list[list[str]]) -> str:
 
     def keep(offer: re.Match[str]) -> str:
         early = [_words(found) for found in re.findall(rf"(?<!\w){_EARLY}(?!\w)", offer[0], re.I)]
+        if re.search(r"full[ -]?time", offer[0], re.I):
+            early.append(["full", "time"])
         wanted = [e for e in early if not any(_contains(e, [{w} for w in x]) for x in excluded)]
         return " | " if wanted else offer[0]
 
-    return _LEVELS_OFFERED.sub(keep, title)
+    return _LEVELS_OFFERED.sub(keep, _JOB_AGAIN.sub(r"\1 \2\3", title))
 
 
 def _loose_forms(word: str) -> set[str]:
@@ -360,9 +375,50 @@ def _country_wanted(wanted: str) -> str | None:
     return place.country if place.city is None and place.region is None else None
 
 
+def _mentions(place: Place, wanted: Place) -> bool:
+    """Say whether a place's text names the wanted city in a way `_is_in` doesn't read (CH-312).
+
+    "United States - New York", "HQ - New York" and "New York/Boston, MA" may well be the city, so a
+    model reads the posting first. After another place and a comma, "New York" and "Washington" are
+    states ("Rochester, New York"), and a state or country after the city must be its own.
+    """
+    city, home = place_key(wanted.city or ""), wanted.country or city_country(wanted.city)
+    names = {name for name in {city, *_metro_names(city)} if name}
+    pieces = re.split(r"(\s+[-\u2013\u2014]\s+|[,/&+()]|\s+and\s+)", place.text)
+    parts = [place_key(piece) for piece in pieces[::2]]
+    while len(parts) > 1 and (_NO_CITY.fullmatch(parts[0]) or parts[0] == "office"):
+        parts, pieces = parts[1:], pieces[2:]
+    for i, part in enumerate(parts):
+        if part not in names:
+            continue
+        before = parts[i - 1] if i else ""
+        a_region = _country_code(before) or state_code(before.upper()) or before == "us"
+        if i and state_code(part.upper()) and not a_region:
+            if before in _UPSTATE or pieces[2 * i - 1].strip() == ",":
+                continue
+        # What follows with commas says where that city is: "London, Ontario, Canada".
+        elsewhere = False
+        for j in range(i + 1, len(parts)):
+            if pieces[2 * j - 1].strip() != ",":
+                break
+            state = state_code(parts[j].upper()) if not city_country(parts[j]) else None
+            country = _country_code(parts[j]) or (state and ("US" if state in US_STATES else "CA"))
+            elsewhere |= bool(country and home and country != home)
+            elsewhere |= bool(state and state_code(wanted.region) not in (None, state))
+        if elsewhere:
+            continue
+        return True
+    return False
+
+
 def _could_include(place: Place, wanted: Place) -> bool:
     """Say whether a place that names no city ("United States") could mean the `wanted` one."""
     home = wanted.country or city_country(wanted.city)
+    if wanted.city and _mentions(place, wanted):
+        return True
+    bare = state_code(place.city) if len(place.city or "") == 2 else None
+    if bare in US_STATES and place.region is None and place.country is None:  # "NY" alone
+        place = Place(place.text, region=bare, country="US")
     if _VAGUE.search(place.text):  # "Multiple locations", but not "Multiple locations, India"
         return home is None or may_be_in(place, home)
     if place.city and place.region is None and _NO_CITY.fullmatch(place_key(place.city)):
@@ -449,10 +505,13 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
     return True, ""
 
 
-_BACHELOR = r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?)(?!\w)"
+_BACHELOR = (
+    r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|(?i:undergraduate)|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?"
+    r"|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
+)
 _HIGHER = (
     r"(?<!\w)(?:(?i:master|doctorate|ph\.?\s?d)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?"
-    r"|MBA|M\.?Eng)(?!\w)"
+    r"|MBA|M\.?Eng\.?|M\.?Tech\.?|(?i:(?:advanced|graduate)\s+degree|higher|above))(?!\w)"
 )
 _OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
 #: "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years".
@@ -460,12 +519,20 @@ _BACHELOR_WILL_DO = re.compile(
     rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
 )
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
-_US_PERSON = re.compile(r"\b(?:permanent residents?|green[ -]?card|U\.?S\.? persons?)\b", re.I)
+#: "No green card sponsorship" is about the employer, not about who may apply (CH-312).
+_US_PERSON = re.compile(
+    r"\b(?:permanent residents?|green[ -]?card(?!\s+(?:sponsor|support|process|or\s+visa))"
+    r"|U\.?S\.? persons?|LPRs?)\b",
+    re.I,
+)
 #: "Green card holders are not eligible", "no permanent residents": citizens only after all.
-_NOT_CITIZENS = r"(?:permanent residents|green[ -]?card holders)"
+_NOT_CITIZENS = (
+    r"(?:permanent residen(?:ts?|ce|cy)(?: status)?|green[ -]?cards?(?: holders?| status)?"
+    r"(?!\s+(?:holders?|status|sponsor|support|process)))"
+)
 _CITIZENS_ONLY = re.compile(
     rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_NOT_CITIZENS}"
-    rf"|\b{_NOT_CITIZENS}\s+(?:(?:are|will|do|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
+    rf"|\b{_NOT_CITIZENS}\s+(?:(?:are|is|will|do|does|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
     r"|not\s+(?:accepted|eligible|considered))\b",
     re.I,
 )
@@ -561,7 +628,16 @@ def apply_filters(
     mode = fields.remote if fields else "unknown"
     switched_off = _mode_switched_off(constraints, mode)
     if switched_off:
-        reasons.append(switched_off)  # one clear reason; the location rule would only repeat it
+        # The model has one word for "New York, NY; Remote", so the office may be a choice (CH-312).
+        listed = parse_places([*places, job.location or ""])
+        offices = [place.text for place in listed if not place.remote and place.city]
+        choice = mode == "remote" and any(place.remote for place in listed) and offices
+        if choice and constraints.locations and _location_ok(constraints, offices, None)[0]:
+            uncertain.append(
+                f"{switched_off}, but it also lists {', '.join(dict.fromkeys(offices))}"
+            )
+        else:
+            reasons.append(switched_off)  # one clear reason; the location rule would repeat it
     else:
         ok, why = _location_ok(constraints, places, fields, job.location)
         if ok is False:

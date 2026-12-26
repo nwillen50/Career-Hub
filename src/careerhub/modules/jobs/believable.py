@@ -38,8 +38,20 @@ def believable_window(earliest: date | None, latest: date | None) -> bool:
     return earliest is None or latest is None or earliest < latest
 
 
+#: Words that make a year beside them a graduation year, and not a copyright or funding news.
+_GRADUATING = re.compile(
+    r"\b(?:(?:under|post)?grad\w*|class(?:es)?\s+of|cohort|degrees?|students?|(?:final|senior) year"
+    r"|bachelor\w*|master\w*|ph\.?\s?d|b\.?s|m\.?s|complet\w+|enrolled|campus|alum\w*)\b",
+    re.I,
+)
+_NOT_THEIR_YEAR = re.compile(r"(?:\u00a9|\(c\)|\bcopyright)[^\n\d]{0,20}\d{4}", re.I)
+
+
 def states_year(text: str | None, day: date | None) -> bool:
-    """Say whether a posting's `text` has the year of `day` ("2027", "'27", "2026/27").
+    """Say whether a posting's `text` has the graduation year of `day` ("2027", "'27", "2026/27").
+
+    The year must be in the same sentence as a word about graduating, or under a heading with one:
+    "(c) 2025 Acme" and "We raised $40M in 2025" don't say who the job is for (CH-312).
 
     "Within 12 months of graduating" leaves the year to the model, which doesn't know today's date
     (as with deadlines, CH-296). With no text or no date there is nothing to doubt.
@@ -47,7 +59,15 @@ def states_year(text: str | None, day: date | None) -> bool:
     if day is None or not (text or "").strip():
         return True
     short = rf"['\u2018\u2019/\u2013-]\s?{day:%y}"
-    return re.search(rf"(?:(?<!\d){day.year}|{short})(?!\d)", text or "") is not None
+    year = re.compile(rf"(?:(?<!\d){day.year}|{short})(?!\d)")
+    heading = ""
+    for part in re.split(r"\n+|(?<=[a-z\d)][.!?;])\s+(?=[A-Z])", text or ""):
+        found = _NOT_THEIR_YEAR.sub(" ", part)
+        if year.search(found) and _GRADUATING.search(f"{heading} {found}"):
+            return True
+        if part.strip():
+            heading = part if len(part) < 80 and part.rstrip().endswith(":") else ""
+    return False
 
 
 def _day(value: object) -> date | None:

@@ -108,6 +108,9 @@ FOREIGN_CITIES = {
     "copenhagen": "DK", "oslo": "NO", "helsinki": "FI", "warsaw": "PL", "tel aviv": "IL",
     "toronto": "CA", "vancouver": "CA", "montreal": "CA", "bangalore": "IN", "bengaluru": "IN",
     "mumbai": "IN", "hyderabad": "IN", "tokyo": "JP", "singapore": "SG", "sydney": "AU",
+    "pune": "IN", "chennai": "IN", "gurgaon": "IN", "gurugram": "IN", "noida": "IN",
+    "kolkata": "IN", "new delhi": "IN", "herzliya": "IL", "haifa": "IL", "jerusalem": "IL",
+    "stuttgart": "DE", "bogota": "CO", "medellin": "CO",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
 #: Large US cities whose name alone says the country (none shares it with a big city elsewhere).

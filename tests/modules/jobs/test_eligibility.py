@@ -258,7 +258,9 @@ def test_someone_who_can_work_in_the_us_keeps_jobs_there(authorization: str) -> 
     me = eligibility_from(ProfileDoc(name="J"), prefs)
     assert apply_filters(job(), refuses, hide, me).passed
     abroad = JobFields(locations=["Berlin, Germany"], visa_sponsorship="no")
-    assert not apply_filters(job(), abroad, hide, me).passed
+    in_berlin = job()
+    in_berlin.location = "Berlin, Germany"  # not the fixture's US office, which would count too
+    assert not apply_filters(in_berlin, abroad, hide, me).passed
 
 
 def test_not_saying_where_you_can_work_hides_nothing() -> None:

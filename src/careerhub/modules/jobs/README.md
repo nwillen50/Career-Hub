@@ -273,3 +273,8 @@ doubt: a graduation window whose year isn't in the text, a bachelor's named as a
 "U.S. person" or "permanent resident" for someone authorized to work, and a title that offers an early level
 beside an excluded one ("Intern/New Grad", "Engineer I/II"). Criterion names in a score count without the weight
 or punctuation a model copied along. Lever's own pay fields are read, as Ashby's are.
+
+Since CH-312 also: levels joined by commas or dashes ("I, II, III", "Junior - Senior"), a place that names your
+city after a country, an office or another city ("United States - New York"), a graduation year only when the
+sentence is about graduating, and an office listed beside "Remote" when you turned remote off. The visa note
+uses the listed place when the text names only a city.
