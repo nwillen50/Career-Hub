@@ -17,6 +17,7 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal
 from careerhub.core.paths import data_dir
 from careerhub.llm import Router
@@ -70,9 +71,11 @@ def rubric_before(proposal: Proposal) -> Rubric | None:
     """
     if proposal.decided_at is None:
         return None
-    stamp = f"{proposal.decided_at:%Y%m%d-%H%M%S-%f}"
     path = rubric_path()
-    for backup in sorted(path.parent.glob(f"{path.name}.before-{stamp}*")):
+    # In local time; copies from before CH-316 have UTC in their name.
+    moments = (local_time(proposal.decided_at), proposal.decided_at)
+    names = [f"{path.name}.before-{moment:%Y%m%d-%H%M%S-%f}*" for moment in moments]
+    for backup in (found for name in names for found in sorted(path.parent.glob(name))):
         try:
             return validate_model(
                 Rubric, parse_yaml(backup.read_text(encoding="utf-8"), backup.name), backup.name

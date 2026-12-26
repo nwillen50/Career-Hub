@@ -20,7 +20,7 @@ from careerhub.profile.addresses_abroad import redact_address_abroad
 
 #: Longer input is cut before redaction (callers cut much shorter afterwards), bounding the work.
 MAX_INPUT_CHARS = 100_000
-_INVISIBLE = re.compile("[­​-‏⁠﻿]")
+_INVISIBLE = re.compile("[\ufffe­​-‏⁠﻿]")
 _DASHES = re.compile("[‐-―−﹘﹣－]")
 
 _SCHEME = re.compile(r"\b(?:mailto|tel):", re.IGNORECASE)

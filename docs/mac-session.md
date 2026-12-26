@@ -257,3 +257,7 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   mistake. Nothing was saved.
 - [ ] Press **Edit** beside your rules, add a place and save. Success: the place is in `preferences.yaml`, your
   comments and the settings the form doesn't show are still there.
+- [ ] CH-314: with VoiceOver on and jobs scored before, add an interest and press Save. Success: it reads "Not
+  saved yet" and what changed, and nothing was saved until you press Save again.
+- [ ] CH-313: paste a job page from LinkedIn while signed in (Browse, "Add a job by link"), then open the job.
+  Success: your name and the people it lists show as "[name]" and "[contact]", and the description is whole.

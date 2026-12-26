@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from careerhub.core.models import Application, Company, Job, Source, utcnow
 from careerhub.core.names import company_key
 from careerhub.core.settings import SettingsError, load_settings
 from careerhub.modules.jobs.age import stated_date
+from careerhub.modules.jobs.places import drop_accents
 
 
 @dataclass(frozen=True)
@@ -57,9 +59,14 @@ class IngestReport:
     note: str | None = None
 
 
+#: A word in any alphabet. "C++", "C#" and "F#" are words, or their jobs would be one job (CH-316).
+_WORD = re.compile(r"(?<![^\W_])(?:c\+\+|[cf]#)|[^\W_]+")
+
+
 def squash(text: str | None) -> str:
-    """Lowercase and collapse spacing and punctuation so trivial differences don't matter."""
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+    """Return the words in lowercase, without accents, so trivial differences don't matter."""
+    plain = drop_accents(unicodedata.normalize("NFKC", text or ""))
+    return " ".join(_WORD.findall(plain))
 
 
 def first_place(location: str | None) -> str:

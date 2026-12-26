@@ -30,6 +30,10 @@ from careerhub.llm.types import LLMRequest, LLMResponse
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
 
 
+#: Some local models write their reasoning first, which may hold an example of the answer.
+_THINKING = re.compile(r"\A\s*<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | re.IGNORECASE)
+
+
 class ValidationFailed(Exception):
     """No provider in the route produced an answer that matches the schema."""
 
@@ -40,10 +44,13 @@ def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
     Some models put a sentence before or after the JSON ("Here is the score:"). That alone is no
     reason to ask, and pay, again (CH-283).
     """
+    text = _THINKING.sub("", text)
     fenced = _FENCE.match(text)
     plain = fenced.group(1) if fenced else text
     try:
         json.loads(plain)
+    except RecursionError:
+        raise ValueError("nested too deeply") from None
     except ValueError:
         plain = _embedded(text) or plain
     return schema.model_validate_json(plain)
@@ -51,6 +58,8 @@ def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
 
 def _embedded(text: str) -> str | None:
     """Return the JSON object inside `text`, or None if there isn't a whole one.
+
+    A real line break inside a string, which JSON doesn't allow, is accepted (CH-316).
 
     Only the first object is tried. In an answer that was cut off, the next "{" is a part of it,
     which must not be taken for the answer.
@@ -61,10 +70,10 @@ def _embedded(text: str) -> str | None:
     if start < 0:
         return None
     try:
-        _, end = json.JSONDecoder().raw_decode(text, start)
+        found, _ = json.JSONDecoder(strict=False).raw_decode(text, start)
+        return json.dumps(found)
     except (ValueError, RecursionError):
         return None
-    return text[start:end]
 
 
 def _is_valid[T: BaseModel](

@@ -47,21 +47,29 @@ def description(posting: dict[str, Any]) -> str:
     return "\n".join(part.strip() for part in parts if part.strip())
 
 
+def pay_range(currency: object, low: object, high: object, interval: str) -> str:
+    """Write a pay range in full, also with one end: "Compensation: from USD 90000 per year"."""
+    ends = [
+        f"{end:.10g}"
+        if isinstance(end, int | float) and not isinstance(end, bool) and 0 < end < 1e10
+        else ""
+        for end in (low, high)
+    ]
+    if not any(ends):
+        return ""
+    money = _text(currency) or "USD"
+    amount = f"{money} {ends[0]} to {ends[1]}" if all(ends) else ""
+    amount = amount or (f"from {money} {ends[0]}" if ends[0] else f"up to {money} {ends[1]}")
+    return f"Compensation: {amount} {interval}".strip()
+
+
 def pay_text(posting: dict[str, Any]) -> str:
     """Describe the pay, which Lever gives outside the description (`salaryRange`)."""
     lines = [_text(posting.get("salaryDescriptionPlain")).strip()]
     pay = posting.get("salaryRange")
     if isinstance(pay, dict):
-        low, high = (
-            f"{end:.10g}" if isinstance(end, int | float) and end > 0 else ""
-            for end in (pay.get("min"), pay.get("max"))
-        )
-        if low or high:
-            currency = _text(pay.get("currency")) or "USD"
-            interval = _text(pay.get("interval")).replace("-", " ")
-            amount = f"{currency} {low} to {high}" if low and high else ""
-            amount = amount or (f"from {currency} {low}" if low else f"up to {currency} {high}")
-            lines.append(f"Compensation: {amount} {interval}".strip())
+        interval = _text(pay.get("interval")).replace("-", " ")
+        lines.append(pay_range(pay.get("currency"), pay.get("min"), pay.get("max"), interval))
     return "\n".join(line for line in lines if line)
 
 

@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,9 @@ from careerhub.core.textfile import decode_text
 
 #: Files bigger than this are refused, so a huge file can't use all memory.
 MAX_FILE_BYTES = 20 * 1024 * 1024
+#: A Word file is a zip: the most it may unpack to in all, and for its text.
+MAX_UNPACKED = 100 * 1024 * 1024
+MAX_DOCX_TEXT = 20 * 1024 * 1024
 #: Fewer characters per page than this means the PDF has no real text layer (a scan).
 SCANNED_CHARS_PER_PAGE = 20
 TEXTUTIL_FORMATS = {".doc", ".rtf", ".odt"}
@@ -163,6 +167,11 @@ def _read_pdf(path: Path) -> DocumentText:
             page.close()
     finally:
         pdf.close()
+    # PDFium marks a hyphen at the end of a line with U+FFFE and joins the lines. "pipe-/lines" is
+    # one word; before a capital the hyphen is real ("Smith-/Jones") (CH-316).
+    parts = [
+        re.sub("[\ufffe\x02]\\s*", "", re.sub("[\ufffe\x02]\\s*(?=[A-Z])", "-", p)) for p in parts
+    ]
     cleaned = ["\n".join(" ".join(line.split()) for line in part.splitlines()) for part in parts]
     scanned = [
         number
@@ -282,6 +291,12 @@ def _read_docx(path: Path) -> DocumentText:
     """Extract paragraphs, table cells (nested tables too), and text boxes from a Word file."""
     import docx
 
+    with zipfile.ZipFile(path) as packed:  # a small file can unpack to gigabytes
+        sizes = {item.filename: item.file_size for item in packed.infolist()}
+    if sum(sizes.values()) > MAX_UNPACKED or sizes.get("word/document.xml", 0) > MAX_DOCX_TEXT:
+        return DocumentText(
+            "", "docx", None, ("The file is too large once opened. Save it as PDF and use that.",)
+        )
     body = docx.Document(str(path)).element.body
     lines = [
         _paragraph_text(p)
