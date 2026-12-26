@@ -10,6 +10,7 @@ API keys live in the Keychain under `api_key_name(provider_name)`; use `load_api
 
 from __future__ import annotations
 
+import re
 from contextlib import suppress
 from typing import Any
 
@@ -22,6 +23,12 @@ from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: Seconds to wait for a model before giving up.
 TIMEOUT_SECONDS = 120.0
+#: Cloud models think before they write, and that counts toward the same limit as the answer. This
+#: much is added to every limit, or a long think leaves no room for the answer (CH-318). Only what
+#: is used is billed.
+THINKING_ROOM = 4000
+#: "claude-haiku-5-5" is generation 5. From there on, a Claude model takes an `effort`.
+_CLAUDE = re.compile(r"claude-[a-z]+-(\d+)")
 
 
 class ProviderError(Exception):
@@ -162,9 +169,13 @@ class AnthropicProvider(_HttpProvider):
         """Send the request and return the model's text."""
         body: dict[str, Any] = {
             "model": self.model,
-            "max_tokens": request.max_tokens,
+            "max_tokens": request.max_tokens + THINKING_ROOM,
             "messages": [{"role": "user", "content": request.prompt}],
         }
+        generation = _CLAUDE.match(self.model)
+        if generation and int(generation[1]) >= 5:
+            # Judging one posting needs little thought; older models refuse the setting (ADR-0007).
+            body["output_config"] = {"effort": "low"}
         if request.system:
             body["system"] = request.system
         data = self._post(
@@ -182,6 +193,8 @@ class AnthropicProvider(_HttpProvider):
 class OpenAIProvider(_HttpProvider):
     """OpenAI models, or any server speaking the same chat API (set `base_url`)."""
 
+    _thinking_room = THINKING_ROOM
+
     def __init__(self, name: str, model: str, api_key: str | None, **kwargs: Any) -> None:
         """Create the adapter; `base_url` defaults to OpenAI's API."""
         kwargs.setdefault("base_url", "https://api.openai.com/v1")
@@ -198,7 +211,7 @@ class OpenAIProvider(_HttpProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                "max_completion_tokens": request.max_tokens,
+                "max_completion_tokens": request.max_tokens + self._thinking_room,
             },
             headers,
         )
@@ -220,6 +233,7 @@ class LocalProvider(OpenAIProvider):
     """
 
     destination = Destination.LOCAL
+    _thinking_room = 0  # a small model that rambles would only take longer
     _trust_env = False  # a proxy variable must never carry a Personal prompt off this machine
 
     def __init__(
@@ -249,7 +263,7 @@ class GoogleProvider(_HttpProvider):
         """Send the request and return the model's text."""
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": request.prompt}]}],
-            "generationConfig": {"maxOutputTokens": request.max_tokens},
+            "generationConfig": {"maxOutputTokens": request.max_tokens + THINKING_ROOM},
         }
         if request.system:
             body["systemInstruction"] = {"parts": [{"text": request.system}]}

@@ -299,12 +299,17 @@ def score_job(
     routes: Sequence[str],
     preferences: Preferences | None = None,
     profile_epoch: int | None = None,
+    facts: ProfileFacts | None = None,
 ) -> Assessment | None:
-    """Score `job` and save it. Returns None if it failed a filter or is already scored."""
+    """Score `job` and save it. Returns None if it failed a filter or is already scored.
+
+    `facts` are the accepted resume facts; without them they are read from `session` (an eval has
+    a database of its own).
+    """
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None or not assessment.filter_passed:
         return None  # run the filters first; filtered jobs are not scored
-    facts = accepted_facts(session)
+    facts = facts if facts is not None else accepted_facts(session)
     digest = input_hash(job, doc, facts, preferences, profile_epoch)
     if (
         assessment.fit_score is not None

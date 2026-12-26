@@ -23,7 +23,7 @@ from pydantic import BaseModel, ValidationError
 
 from careerhub.llm.cost import BudgetExceeded
 from careerhub.llm.providers import ProviderError
-from careerhub.llm.router import Router
+from careerhub.llm.router import Benched, Router
 from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: A model sometimes wraps JSON in a ```json fence; accept that.
@@ -138,6 +138,7 @@ def complete_validated_detailed[T: BaseModel](
         raise ValueError("routes must name at least one provider")
     problems: list[str] = []
     unavailable: ProviderError | BudgetExceeded | None = None
+    benched: list[Benched] = []
     for name in routes:
         current = request
         for _ in range(retries + 1):
@@ -152,6 +153,8 @@ def complete_validated_detailed[T: BaseModel](
                     logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
                 router.skipped.append(note)
                 unavailable = error
+                if isinstance(error, Benched):
+                    benched.append(error)
                 break  # try the next provider
             try:
                 parsed = _parse(response.text, schema)
@@ -169,5 +172,8 @@ def complete_validated_detailed[T: BaseModel](
                     ),
                 )
     if unavailable is not None and not problems:
+        # Essential work waits for a short outage to pass; a person at the page is not kept waiting.
+        if request.essential and benched and router.wait_for_bench(benched):
+            return complete_validated_detailed(router, request, schema, routes, retries, check)
         raise unavailable
     raise ValidationFailed("No valid answer. " + " | ".join(problems))

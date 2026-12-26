@@ -60,6 +60,7 @@ from careerhub.modules.jobs.applications import (
 from careerhub.modules.jobs.applications import track as change_status
 from careerhub.modules.jobs.careers_page import new_client, track_company
 from careerhub.modules.jobs.evals import EvalError
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.labeling import LabelError, next_to_label, save_label
 from careerhub.modules.jobs.labeling import counts as label_counts
 from careerhub.modules.jobs.reactions import (
@@ -98,7 +99,7 @@ from careerhub.modules.rubric_effect import (
     load_labels,
     rubric_before,
 )
-from careerhub.profile.facts import UnknownExtraction, decide
+from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
 from careerhub.profile.rubric import load_rubric, write_starter_rubric
@@ -1215,9 +1216,9 @@ def create_app(
             try:
                 router, extract_routes, score_routes = open_eval()
                 report = check_effect(
-                    router, labels, doc, old, new,
+                    router, labels, with_confirmed(session, doc), old, new,
                     preferences.hard_constraints if preferences else HardConstraints(),
-                    extract_routes, score_routes,
+                    extract_routes, score_routes, preferences, accepted_facts(session),
                 )  # fmt: skip
             except (NoRoute, EvalError) as error:
                 return effect_page(request, session, proposal_id, problem=str(error))

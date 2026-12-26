@@ -9,6 +9,7 @@ import pytest
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.llm import Destination, LLMRequest, PrivacyTier, Router
 from careerhub.llm.providers import (
+    THINKING_ROOM,
     AnthropicProvider,
     GoogleProvider,
     LocalProvider,
@@ -47,7 +48,7 @@ def test_anthropic_request_and_reply() -> None:
     sent = seen[0]
     body = json.loads(sent.content)
     assert sent.url.path == "/v1/messages" and sent.headers["x-api-key"] == "KEY"
-    assert body["system"] == "Be brief" and body["max_tokens"] == 50
+    assert body["system"] == "Be brief" and body["max_tokens"] == 50 + THINKING_ROOM
     assert provider.destination is Destination.CLOUD
 
 

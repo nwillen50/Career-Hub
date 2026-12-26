@@ -25,8 +25,9 @@ from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.rank_evals import LabeledPosting, RankingReport, load_labeled
 from careerhub.modules.jobs.rank_evals import run_ranking_eval as _run
 from careerhub.modules.proposals import RUBRIC_KIND
+from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.files import ProfileFileError, parse_yaml, validate_model
-from careerhub.profile.models import HardConstraints, ProfileDoc
+from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Rubric, rubric_path
 
 #: The postings the user labeled great, okay, or no. About 30 make the numbers mean something.
@@ -143,10 +144,24 @@ def check_effect(
     constraints: HardConstraints,
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
+    preferences: Preferences | None = None,
+    facts: ProfileFacts | None = None,
 ) -> EffectReport:
     """Run the ranking eval with both rubrics on `labels` (spends model calls)."""
     if not labels:
         raise EvalError("There are no labeled postings to check against.")
-    before = _run(router, labels, doc, old, constraints, extract_routes, score_routes)
-    after = _run(router, labels, doc, new, constraints, extract_routes, score_routes)
+    before, after = (
+        _run(
+            router,
+            labels,
+            doc,
+            rubric,
+            constraints,
+            extract_routes,
+            score_routes,
+            preferences,
+            facts,
+        )
+        for rubric in (old, new)
+    )
     return EffectReport(len(labels), before, after)

@@ -71,7 +71,7 @@ from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
-from careerhub.profile.facts import accepted_facts
+from careerhub.profile.facts import accepted_facts, education_in
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
@@ -409,7 +409,8 @@ def _understand_and_rank(
             if not assessment.filter_passed:
                 report.filtered_out += 1
                 continue
-            if "reading" in paused and not job.structured_fields.get("fields"):
+            no_reading = "reading" in paused or not extract_routes
+            if no_reading and not job.structured_fields.get("fields"):
                 continue  # it is scored once it has been read
             step = "scoring"
             if (
@@ -518,8 +519,7 @@ def profile_epoch(
 
 def _accepted_education(session: Session) -> list[EducationFact]:
     """Return the education entries from the user's accepted resume and transcript facts."""
-    facts = accepted_facts(session)
-    return [e for e in facts.education if e.degree or e.level] if facts else []
+    return education_in(accepted_facts(session))
 
 
 def _tailor_top_jobs(
