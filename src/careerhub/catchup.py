@@ -26,8 +26,6 @@ from careerhub.schedule import parse_clock
 
 SKIP_STEP = "nightly_skip"
 NIGHTLY_STEP = "nightly"
-#: A run still marked "running" after this long is taken to be dead, not in progress.
-STALE_RUNNING = timedelta(hours=12)
 
 
 @dataclass(frozen=True)
@@ -89,12 +87,9 @@ def decide(session: Session, now: datetime, power: str, settings: Settings) -> C
         past = f"it is past the cutoff ({settings.catchup_until})"
         return CatchUpDecision(False, past if now.astimezone().date() == closes.date() else
                                "tonight's run was not skipped for battery")  # fmt: skip
-    # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded
-    # (`close_interrupted_runs` would otherwise mark it failed).
-    live = session.scalars(
-        select(RunLog).where(RunLog.step == NIGHTLY_STEP, RunLog.status == "running")
-    ).all()
-    if run_is_alive() or any(now - run.started_at < STALE_RUNNING for run in live):
+    # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded.
+    # One that was cut off keeps the status "running", so only the run lock can tell.
+    if run_is_alive():
         return CatchUpDecision(False, "a run is in progress")
     last = _latest(session, NIGHTLY_STEP)
     if last is not None and last.started_at >= skip.started_at:

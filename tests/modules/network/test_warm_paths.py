@@ -139,3 +139,20 @@ def test_a_logged_contact_counts_as_the_last_contact(session: Session, acme: Com
         ["last contact 3 days ago"],
     )
     assert (second.name, second.strength) == ("Ada Sample", 0)
+
+
+def test_a_contact_from_yesterday_is_not_called_today(session: Session) -> None:
+    from careerhub.core.models import Company, Person
+    from careerhub.modules.network.interactions import log_interaction
+
+    company = Company(name="Acme", name_key="acme")
+    session.add(company)
+    session.flush()
+    person = Person(full_name="Ada Sample", company_id=company.id)
+    session.add(person)
+    session.commit()
+    sunday = datetime(2026, 12, 27, 20, tzinfo=UTC)  # 3 pm in New York
+    log_interaction(session, person.id, "email", occurred_at=sunday)
+    monday = datetime(2026, 12, 28, 13, tzinfo=UTC)  # 8 am
+    (path,) = warm_paths(session, company.id, now=monday, schools=[])
+    assert path.reasons == ["last contact 1 day ago"]

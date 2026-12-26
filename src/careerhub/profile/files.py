@@ -53,20 +53,29 @@ def read_profile_text(path: Path) -> str:
         raise ProfileFileError(f"{path.name} is not valid UTF-8 text.") from None
 
 
+def split_profile(text: str, filename: str = PROFILE_DOC_FILENAME) -> tuple[str, str]:
+    """Split the text of `profile.md` into its YAML fields and the free text below them."""
+    match = _FRONT_MATTER.match(text)
+    if match is None:
+        raise ProfileFileError(
+            f"{filename} must start with a line of three dashes, YAML fields, "
+            "then another line of three dashes."
+        )
+    return match.group(1), match.group(2)
+
+
+def parse_profile_doc(text: str, filename: str = PROFILE_DOC_FILENAME) -> ProfileDoc:
+    """Read the text of `profile.md`."""
+    front, body = split_profile(text, filename)
+    fields = parse_yaml(front, filename)
+    fields["about"] = body.strip()
+    return validate_model(ProfileDoc, fields, filename)
+
+
 def load_profile_doc(path: Path | None = None) -> ProfileDoc | None:
     """Read `profile.md`. Returns None if the file doesn't exist."""
     path = path or profile_doc_path()
-    if not path.exists():
-        return None
-    match = _FRONT_MATTER.match(read_profile_text(path))
-    if match is None:
-        raise ProfileFileError(
-            f"{path.name} must start with a line of three dashes, YAML fields, "
-            "then another line of three dashes."
-        )
-    fields = parse_yaml(match.group(1), path.name)
-    fields["about"] = match.group(2).strip()
-    return validate_model(ProfileDoc, fields, path.name)
+    return parse_profile_doc(read_profile_text(path), path.name) if path.exists() else None
 
 
 def load_preferences(path: Path | None = None) -> Preferences | None:

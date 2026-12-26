@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 
@@ -26,3 +27,14 @@ def write_private(path: Path, text: str) -> None:
         with contextlib.suppress(OSError):
             os.unlink(name)
         raise
+
+
+def free_backup_name(path: Path, when: datetime) -> Path:
+    """Return an unused `.before-<time>` name beside `path` (a counter breaks ties)."""
+    base = f"{path.name}.before-{when:%Y%m%d-%H%M%S-%f}"
+    candidate = path.with_name(base)
+    counter = 1
+    while candidate.exists():
+        counter += 1
+        candidate = path.with_name(f"{base}-{counter}")
+    return candidate
