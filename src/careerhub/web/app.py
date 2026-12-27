@@ -41,6 +41,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from careerhub.catchup import missed_night
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Job, Proposal, utcnow
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
@@ -442,6 +443,7 @@ def create_app(
         chosen = clean_section(section or request.cookies.get(SECTION_COOKIE))
         with open_session() as session:
             data = gather_today(session)
+            missed = missed_night(session, utcnow(), load_settings())
         shortlist = data.shortlist
         cards = job_cards(data.jobs)
         by_place = group == "place"
@@ -457,6 +459,7 @@ def create_app(
                 "built": f"{data.local_now or data.now:%a %b %d, %H:%M}",
                 "last_run": local_stamp(shortlist.last_success, ZoneInfo(load_settings().timezone)),
                 "last_error": shortlist.last_error,
+                "missed": missed,
                 "waiting_for": shortlist.waiting_for,
                 "reasons": REASON_LABELS,
                 "sections": SECTION_LABELS,
@@ -884,7 +887,7 @@ def create_app(
         with open_session() as session:
             text = csv_for(session, query, utcnow())
         return Response(
-            text,
+            "\ufeff" + text,  # Excel reads accents and dashes right only with this mark (CH-323)
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="applications.csv"'},
         )

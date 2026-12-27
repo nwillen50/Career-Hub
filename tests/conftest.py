@@ -17,6 +17,8 @@ def no_real_waiting_between_retries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "careerhub.modules.jobs.ingest.time", types.SimpleNamespace(sleep=lambda seconds: None)
     )
+    # A night waits for the first job board to answer (CH-323).
+    monkeypatch.setattr("careerhub.pipeline.OFFLINE_WAIT", 0.0)
     # The router waits after a server error (CH-318). Its default is fixed when it is defined.
     defaults = tuple(
         (lambda seconds: None) if value is time.sleep else value

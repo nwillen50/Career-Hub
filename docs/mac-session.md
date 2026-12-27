@@ -224,6 +224,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Set the wake time from step 7 of [`setup.md`](setup.md), leave the Mac plugged in with the lid open,
   and let it sleep. Success: in the morning, System status shows a run that started at 02:00 and
   finished. Try one night with the lid closed too, and note on CH-277 whether it ran.
+- [ ] CH-323: open the Mac on battery after 08:00, without having plugged it in. Success: the notification, the icon's
+  tooltip and Today all say that last night's run was skipped on battery. Run `uv run hub nightly`: the line on Today is gone.
 - [ ] Shut the lid on battery before 02:00 and open it, plugged in, after 08:15. Success: one
   notification, about last night's run, once that run has finished.
 - [ ] Change `nightly_run_time`, run `uv run hub schedule install`, and paste the two commands it prints for

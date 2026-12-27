@@ -28,6 +28,8 @@ SKIP_STEP = "nightly_skip"
 NIGHTLY_STEP = "nightly"
 #: A catch-up that was cut off is tried again, but not for ever.
 MAX_CUT_OFF = 2
+#: A skip older than this is no longer told: the schedule was probably stopped.
+REMEMBER_SKIP = timedelta(days=3)
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,23 @@ def decide(session: Session, now: datetime, power: str, settings: Settings) -> C
         return CatchUpDecision(False, "the Mac is not plugged in" if power == "battery" else
                                "the power source could not be read")  # fmt: skip
     return CatchUpDecision(True, "plugged in after a skipped night")
+
+
+def missed_night(session: Session, now: datetime, settings: Settings) -> str | None:
+    """Say that the last night was skipped on battery and nothing has run since, or None (CH-323).
+
+    The icon, Today and the morning notification use this: a week of such mornings looked fine.
+    """
+    skip = _latest(session, SKIP_STEP)
+    if skip is None or now - skip.started_at > REMEMBER_SKIP:
+        return None
+    ran = select(RunLog.id).where(RunLog.step == NIGHTLY_STEP, RunLog.started_at >= skip.started_at)
+    if session.scalar(ran.limit(1)) is not None or run_is_alive():
+        return None
+    line = "Last night's run was skipped because the Mac was on battery."
+    if now < _closes(skip, settings):
+        return f"{line} It still runs if you plug the Mac in before {settings.catchup_until}."
+    return f"{line} Run hub nightly now, or leave the Mac plugged in tonight."
 
 
 def catchup_note(

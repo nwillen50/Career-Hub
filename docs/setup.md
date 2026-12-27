@@ -110,6 +110,10 @@ uv run hub schedule install
 It writes the scheduled jobs and prints the commands that start them. Career Hub never starts them
 for you.
 
+The jobs run from this folder. If you move or rename it, run `uv run hub schedule install` again and paste
+the commands it prints. Don't keep it in Documents, Desktop or Downloads: macOS may stop a background job
+from reading those.
+
 At night the Mac must be **plugged in, with the lid open**. It may be asleep if you let it wake
 itself just before the run (once; it asks for your Mac password, and Career Hub never changes this
 for you):
@@ -122,6 +126,7 @@ To undo it: `sudo pmset repeat cancel`.
 
 That is two minutes before the default run time; use yours if you changed `nightly_run_time`. It
 replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
-missed run starts when you next open the Mac. While a run works, Career Hub keeps the Mac from going
+missed run starts when you next open the Mac (not if the Mac was shut down: then run `uv run hub nightly`).
+On battery the run is skipped, and Today says so; it is made up for if you plug the Mac in before 08:00. While a run works, Career Hub keeps the Mac from going
 to sleep on its own. [`settings.md`](settings.md) lists the times and every other
 setting.

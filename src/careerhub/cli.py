@@ -115,7 +115,13 @@ from careerhub.modules.network.mappings import (
 )
 from careerhub.modules.network.schools import my_schools
 from careerhub.modules.network.schools_table import ambiguous_choices
-from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_run
+from careerhub.modules.notify import (
+    BROKEN_FILE,
+    CANT_OPEN,
+    MacNotifier,
+    notify_once_a_day,
+    wait_for_run,
+)
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
 from careerhub.modules.plan.kept import minutes_done_this_week
@@ -665,7 +671,10 @@ def _nightly(
         print(_IN_PROGRESS)
         return 0
     if if_plugged_in and power() == "battery":
-        print("Skipped: the Mac is on battery power. The next scheduled run will try again.")
+        print(
+            "Skipped: the Mac is on battery power. The catch-up job runs it if you plug the Mac in "
+            "soon (before catchup_until, a setting)."
+        )
         logging.getLogger("careerhub.nightly").info("skipped: on battery")
         try:  # remember the skip so the catch-up job can find it; a skip never fails
             engine = open_database(store)
@@ -730,6 +739,7 @@ def _notify(
     file with a mistake in it makes the run fail, so that is announced too (CH-274).
     """
     state: AttentionState | None = None
+    otherwise = BROKEN_FILE
     try:
         if wait:
             load_settings()  # with a broken file no run can start, so there is none to wait for
@@ -748,8 +758,11 @@ def _notify(
     except (SettingsError, ProfileFileError) as error:
         print(f"Problem with a settings or profile file: {error}")
         state, today = None, datetime.now().date()  # the timezone setting may be what's broken
+    except (StorageError, SecretsError) as error:  # tonight's run could not start either (CH-323)
+        print(f"Can't open the database ({type(error).__name__}).")
+        state, today, otherwise = None, user_day(utcnow()), CANT_OPEN
     try:
-        shown = notify_once_a_day(state, today, MacNotifier())
+        shown = notify_once_a_day(state, today, MacNotifier(), otherwise)
     except (RuntimeError, OSError) as error:
         print(f"Could not show the notification: {error}")
         return 1

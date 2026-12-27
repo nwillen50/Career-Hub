@@ -1,9 +1,9 @@
 """The one morning notification (CH-147, PRD "Getting the user's attention").
 
-After the nightly run: one notification saying how many new top jobs and follow-ups are waiting,
-or that the run failed. At most one a day, and never a company, title, or person in its text.
-Clicking it opens Today. The notification is a local macOS banner on the user's own Mac; nothing is
-sent to anyone. (The email-to-self escalation stays off and is not built.)
+After the nightly run: one notification saying how many top jobs and follow-ups are waiting,
+or that the run failed or was skipped. At most one a day, and never a company, title, or person in
+its text. Clicking it opens Today. The notification is a local macOS banner on the user's own Mac;
+nothing is sent to anyone. (The email-to-self escalation stays off and is not built.)
 
 `Notifier` is the seam: tests use `FakeNotifier`; the Mac uses `MacNotifier`, which asks macOS to
 show a banner through `osascript`. Whether a banner can carry a click-through without a signed app
@@ -86,11 +86,17 @@ def message_for(state: AttentionState) -> Notification | None:
         return Notification(
             "Career Hub", "The nightly run failed. Open Today to see what happened."
         )
+    if state.skipped:
+        return Notification(
+            "Career Hub",
+            "Last night's run was skipped: the Mac was on battery. Open Today to see what to do.",
+        )
     if state.count == 0:
         return None
     parts = []
-    if state.new_top_jobs:
-        parts.append(f"{state.new_top_jobs} new top job{'s' if state.new_top_jobs != 1 else ''}")
+    if state.new_top_jobs:  # not "new": they stay until you react to them (CH-323)
+        many = "s" if state.new_top_jobs != 1 else ""
+        parts.append(f"{state.new_top_jobs} top job{many} to look at")
     if state.follow_ups_due:
         parts.append(
             f"{state.follow_ups_due} follow-up{'s' if state.follow_ups_due != 1 else ''} due"
@@ -101,6 +107,11 @@ def message_for(state: AttentionState) -> Notification | None:
 #: What to show when a file the user edited can't be read, so not even the counts are known.
 BROKEN_FILE = Notification(
     "Career Hub", "A file you edited has a mistake, so Career Hub can't run. Open Today to see it."
+)
+#: What to show when the database can't be opened: the run that needs it failed the same way.
+CANT_OPEN = Notification(
+    "Career Hub",
+    "Career Hub can't open its data, so nothing ran last night. Run hub attention in the terminal.",
 )
 #: How long to wait for tonight's run to appear, then for it to finish (in pauses, not on the clock,
 #: because the Mac may sleep in between).
@@ -143,16 +154,19 @@ def last_notified() -> date | None:
 
 
 def notify_once_a_day(
-    state: AttentionState | None, today: date, notifier: Notifier
+    state: AttentionState | None,
+    today: date,
+    notifier: Notifier,
+    otherwise: Notification = BROKEN_FILE,
 ) -> Notification | None:
     """Show the morning notification if there is something to say and none was shown today.
 
-    With no `state` (a file the user edited can't be read) it says that instead. Returns what was
-    shown, or None. A failed send is not recorded, so the next try can show it.
+    With no `state` (a file the user edited can't be read) it shows `otherwise` instead. Returns
+    what was shown, or None. A failed send is not recorded, so the next try can show it.
     """
     if last_notified() == today:
         return None
-    notification = message_for(state) if state is not None else BROKEN_FILE
+    notification = message_for(state) if state is not None else otherwise
     if notification is None:
         return None
     notifier.send(notification)

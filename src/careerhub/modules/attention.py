@@ -13,8 +13,10 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session
 
+from careerhub.catchup import missed_night
 from careerhub.core.models import utcnow
 from careerhub.core.runlog import ended_runs, why_it_failed
+from careerhub.core.settings import load_settings
 from careerhub.web.today import gather_today
 
 #: The only menu item (runs are scheduled; opening Today is the daily action).
@@ -29,6 +31,8 @@ class AttentionState:
     new_top_jobs: int
     #: True when the latest nightly run failed (the icon shows a red dot).
     error: bool
+    #: True when the last night was skipped on battery and nothing has run since (CH-323).
+    skipped: bool = False
 
     @property
     def count(self) -> int:
@@ -46,12 +50,14 @@ class AttentionState:
         parts = [f"{self.follow_ups_due} follow-ups due", f"{self.new_top_jobs} new top jobs"]
         if self.error:
             parts.append("the last nightly run failed")
+        elif self.skipped:
+            parts.append("last night's run was skipped on battery")
         return ", ".join(parts)
 
     def as_json(self) -> dict[str, object]:
         """Return the state for the helper: counts, flag, label, tooltip, and menu."""
         return {
-            **asdict(self),
+            **{name: value for name, value in asdict(self).items() if name != "skipped"},
             "count": self.count,
             "label": self.label,
             "description": self.description,
@@ -68,4 +74,5 @@ def attention_state(session: Session, now: datetime | None = None) -> AttentionS
         follow_ups_due=len(today.follow_ups) + today.more_overdue,
         new_top_jobs=len(today.jobs),
         error=bool(ended) and why_it_failed(ended[0]) is not None,
+        skipped=missed_night(session, now, load_settings()) is not None,
     )

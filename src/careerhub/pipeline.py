@@ -21,8 +21,9 @@ sends or submits anything.
 from __future__ import annotations
 
 import logging
+import time
 import traceback
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -89,6 +90,8 @@ from careerhub.profile.rubric import load_rubric
 from careerhub.web.shortlist import MAX_JOBS, write_shortlist
 
 _LOG = logging.getLogger("careerhub.nightly")
+#: How often, and for how many seconds, a night waits for the first job board to answer.
+OFFLINE_PAUSES, OFFLINE_WAIT = 10, 30.0
 
 
 @dataclass
@@ -256,9 +259,10 @@ def _run(
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
-    for source in approved_sources(session):
-        if source.kind not in ADAPTERS:
-            continue
+    waiting = deque(s for s in approved_sources(session) if s.kind in ADAPTERS)
+    pauses = 0
+    while waiting:
+        source = waiting.popleft()
         try:
             result = ADAPTERS[source.kind](session, source, client, aliases)
             report.sources_ok += 1
@@ -266,6 +270,13 @@ def _run(
             if result.note:
                 report.notes.append(result.note)
         except (FetchError, SourceNotApproved) as caught:
+            passing = isinstance(caught, FetchError) and caught.retryable
+            if passing and not light and not report.sources_ok and pauses < OFFLINE_PAUSES:
+                # Nothing has answered yet: the Mac just woke, and may not be online (CH-323).
+                pauses += 1
+                time.sleep(OFFLINE_WAIT)
+                waiting.append(source)
+                continue
             report.sources_failed += 1
             report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
         except Exception as caught:  # a surprise in one source must not cost the others (CH-229)

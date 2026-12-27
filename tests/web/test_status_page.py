@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import get_or_create_company, suggest_merges
 from careerhub.core.migrate import migrate
 from careerhub.core.models import LLMUsage, Source, utcnow
+from careerhub.core.runlock import only_run
 from careerhub.core.runlog import (
     MAX_LINE,
     MAX_LINES,
@@ -176,7 +177,8 @@ def test_the_last_runs_problems_and_notes_show_even_when_it_succeeded(session: S
     finish_run(session, run)
     start_run(session, "nightly")  # one still running says nothing yet
     finish_run(session, start_run(session, "eval"))  # not a nightly or midday run
-    html = web(session).get("/status").text
+    with only_run():
+        html = web(session).get("/status").text
     assert "Problems from the last run" in html and "scoring skipped" in html
     assert "source &lt;b&gt;Acme&lt;/b&gt; failed" in html and "all 7 jobs closed" in html
     assert "an older problem" not in html

@@ -63,3 +63,13 @@ ceiling; and the command. `tests/llm/test_cost.py` covers the ceiling.
 
 - Scheduling (CH-71) only has to run `hub nightly`.
 - Lever and Ashby sources are not run yet (no adapters).
+
+**Changed Dec 27, 2026 (CH-323).** Three changes, so that a lost night is told or saved:
+
+- A Mac that just woke may not be online. Until the first job board answers, the nightly run waits 30 seconds
+  and tries the next one, at most 10 times. The midday refresh doesn't wait.
+- A run that needs the lock and doesn't hold it is over at once. For an hour it was taken for a working one,
+  and the morning's only notification was about the night before.
+- A night skipped on battery shows on Today, on the icon's tooltip and in the notification until a run. When the
+  data can't be opened (no key), the notification says that. A Mac opened on battery after the cutoff still isn't
+  caught up later that day (CH-275): it is now said, with what to do.
