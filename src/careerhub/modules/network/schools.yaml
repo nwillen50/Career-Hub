@@ -6,6 +6,7 @@
 # Each school:
 #   name:      the official name
 #   aliases:   other ways it is written (case, punctuation, "the", and hyphens do not matter)
+#   city:      where a school with one campus is, so "..., Boston, MA" after its name is understood
 #   branch_of: the university this is a branch campus of (a weaker tie to that university)
 #   system:    a system of separate universities this belongs to (a weaker tie still)
 # `systems` lists the system names themselves: a bare "University of California" matches no campus.
@@ -186,16 +187,25 @@ schools:
     system: University of Massachusetts
   - name: Massachusetts Institute of Technology
     aliases: [MIT]
+    city: Cambridge
   - name: Boston University
     aliases: [BU]
+    city: Boston
   - name: Boston College
     aliases: [BC]
+    city: Chestnut Hill
   - name: Tufts University
     aliases: [Tufts]
+    city: Medford
   - name: Northeastern University
     aliases: [Northeastern, NEU]
+    city: Boston
   - name: Harvard University
-    aliases: [Harvard]
+    aliases: [Harvard, Harvard College]
+    city: Cambridge
+  - name: Simmons University
+    aliases: [Simmons College]
+    city: Boston
   # Illinois, Wisconsin, Minnesota
   - name: University of Illinois Urbana-Champaign
     aliases: [UIUC, Illinois, University of Illinois at Urbana-Champaign]

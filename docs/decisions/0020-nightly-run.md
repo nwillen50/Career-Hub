@@ -37,6 +37,14 @@ A database row can't do this job: after a crash it stays "running", and after th
 run looks dead. The system ends a file lock with its process, so neither can happen. The morning
 notification waits for the lock, because launchd starts missed jobs together when the Mac wakes.
 
+**Changed Dec 27, 2026 (CH-319): a job that keeps failing is not paid for every night.** When every
+model's answer about a job is unusable, nothing is saved, so each night asked and paid again. After
+three nights, scoring and tailoring notes for that job wait about a week between tries. The tries
+are kept with the job's extracted facts, so there is no migration. A changed posting, profile,
+rubric or list of models is asked at once. An outage, a quota or the budget never counts. Reading
+is left as it was: a job that was never read can't be ranked at all, and reading usually costs
+nothing. It is never given up for good, because a model that has a bad week may recover.
+
 ## Evidence
 
 `tests/test_pipeline.py`: the whole pipeline against a mock Greenhouse board and a mock local model

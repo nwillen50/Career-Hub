@@ -16,6 +16,7 @@ mean so the user can pick one with a school alias in preferences.yaml.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -45,12 +46,14 @@ class Entry:
     system: str | None
     #: The everyday name shown in labels: the first alias ("Penn State"), else the official name.
     short: str
+    #: Where it is, for a school with one campus: "Northeastern University, Boston, MA".
+    city: str | None = None
 
 
 def norm(text: str) -> str:
-    """Lowercase, make '&' 'and', turn punctuation and hyphens into spaces, and drop 'the'."""
+    """Lowercase, make '&' 'and', "Univ." a university, only words and spaces, and drop 'the'."""
     words = re.findall(r"[a-z0-9]+", text.lower().replace("&", " and "))
-    return " ".join(w for w in words if w != "the")
+    return " ".join("university" if w == "univ" else w for w in words if w != "the")
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,7 @@ def load_table() -> Table:
             item.get("branch_of"),
             item.get("system"),
             aliases[0] if aliases else item["name"],
+            item.get("city"),
         )
         for name in (item["name"], *aliases):
             by_name.setdefault(norm(name), entry)
@@ -93,7 +97,53 @@ def ambiguous_choices(name: str) -> list[str]:
 
 def lookup(name: str) -> Entry | None:
     """Return the table entry for `name`, or None (unknown, a bare system, or ambiguous)."""
-    return load_table().by_name.get(norm(name))
+    by_name = load_table().by_name
+    return next((by_name[key] for key in _ways_to_read(name) if key in by_name), None)
+
+
+#: What follows a university's name when a part of it is meant: "School of Law", "Questrom School of
+#: Business", "Law School". Not "Illinois University College of Business", which names another one.
+_PART = re.compile(
+    r"(?:(?!univ|state\b|college\b|institute\b)[a-z]+ ){0,2}"
+    r"(?:(?:school|college|faculty) of [a-z ]+"
+    r"|(?:business|law|medical|graduate|extension|divinity) school)"
+)
+#: Short names that no other school starts with. After a place it could be another one: "Albany Law
+#: School" and "Southern California College of Optometry" stand alone.
+_SURE = frozenset("mit bu bc nyu harvard tufts cornell purdue rutgers ucla cmu upenn".split())
+#: "Boston, MA" after a name.
+_CITY_AND_STATE = re.compile(r"\s*([A-Za-z .'-]+),\s*[A-Z]{2}\.?\s*")
+
+
+def _ways_to_read(name: str) -> Iterator[str]:
+    """Yield the names `name` may stand for, the most exact first (CH-322).
+
+    Resumes and alumni lists write "Boston University (BU)", "Boston University, College of
+    Engineering" and "University of Massachusetts at Amherst". What could be another campus or
+    school stays unread: "Indiana University (Kokomo)", "Texas A&M University, Kingsville, TX".
+    """
+    by_name = load_table().by_name
+    yield norm(name)
+    if short := re.fullmatch(r"(.+?)\s*\(([^)]*)\)\s*", name):
+        entry = by_name.get(norm(short[1]))
+        if entry is not None and by_name.get(norm(short[2])) is entry:
+            yield norm(short[1])
+        return
+    yield norm(re.sub(r"\bat\b", " ", name))
+    first, _, rest = name.partition(",")
+    if place := _CITY_AND_STATE.fullmatch(rest):
+        yield norm(f"{first} {place[1]}")  # a campus: "University of Michigan, Flint, MI"
+        entry = by_name.get(norm(first))
+        if entry is not None and entry.city and norm(entry.city) == norm(place[1]):
+            yield norm(first)
+        return
+    words = norm(name).split()
+    for end in range(len(words) - 1, 0, -1):  # the longest first: a campus
+        whole = " ".join(words[:end])
+        entry = by_name.get(whole)
+        sure = entry is not None and (whole == norm(entry.name) or whole in _SURE)
+        if sure and _PART.fullmatch(" ".join(words[end:])):
+            yield whole
 
 
 def _root(entry: Entry) -> str:

@@ -209,3 +209,16 @@ def test_saved_messages_are_bounded(session: Session) -> None:
     save_messages(session, run, ["x" * 5000] * 200, [])
     assert run.problems is not None
     assert len(run.problems) == MAX_LINES and len(run.problems[0]) == MAX_LINE
+
+
+def test_a_midday_run_does_not_hide_the_nights_problems(session: Session) -> None:
+    """CH-320: after a refresh the page said "No problems", whatever the night had said."""
+    night = start_run(session, "nightly")
+    save_messages(session, night, ["the resume could not be read into facts"], [])
+    finish_run(session, night)
+    midday = start_run(session, "refresh")
+    save_messages(session, midday, [], [])
+    finish_run(session, midday)
+    html = web(session).get("/status").text
+    assert "Refresh run," in html and "No problems." not in html
+    assert "the resume could not be read into facts" in html and "Nightly run, " in html

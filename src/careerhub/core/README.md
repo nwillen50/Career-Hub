@@ -19,7 +19,7 @@ The bottom layer. Every other package depends on it; it depends on nothing else 
 | `companies` | Finds, creates, merges, and splits companies; every importer uses it | CH-86 | Built |
 | `names` | `company_key`: spellings of one company name compare equal | CH-86 | Built |
 | `people` | `PeopleIndex`: find someone already saved by profile link, email or name, for both importers | CH-271 | Built |
-| `files` | `write_private`: writes files only you can read | CH-78 | Built |
+| `files` | `write_private`: writes files only you can read; `free_backup_name`: a name for the old copy | CH-78 | Built |
 | `textfile` | `decode_text`: reads text saved in any common encoding | CH-230 | Built |
 | `yamlfile` | Edits your YAML files without losing comments or layout (ADR-0047) | CH-180 | Built |
 

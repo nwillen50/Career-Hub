@@ -43,7 +43,13 @@ from careerhub.core.secrets import (
     SecretsError,
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
-from careerhub.core.storage import StorageError, WrongKeyError, open_database, session_factory
+from careerhub.core.storage import (
+    DataMissingError,
+    StorageError,
+    WrongKeyError,
+    open_database,
+    session_factory,
+)
 from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.commands import (
@@ -230,8 +236,12 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         if args[:2] == ["people", "tag"] and len(args) >= 4 and args[2].isdigit():
             rest = args[3:]
             school = None
-            if rest[0] == "--school" and len(rest) >= 2:
-                school, rest = rest[1], rest[2:]
+            if "--school" in rest:  # before or after the words
+                at = rest.index("--school")
+                if at + 1 >= len(rest):
+                    print(USAGE)
+                    return 2
+                school, rest = rest[at + 1], rest[:at] + rest[at + 2 :]
             return _with_session(
                 store, lambda s: _people_tag(s, int(args[2]), " ".join(rest), school)
             )
@@ -304,12 +314,18 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
     except (ProfileFileError, SettingsError) as error:
         print(f"Problem with a settings or profile file: {error}")
         return 1
+    except DataMissingError as error:
+        print(error)  # says what is missing and what to do; it holds no secret
+        return 1
     except (StorageError, SecretsError) as error:
         print(f"Can't open the database ({type(error).__name__}).")
         return 1
     except EOFError:  # Ctrl-D at a question, or no terminal to answer from
         print("\nNo answer, so nothing was changed.")
         return 1
+    except KeyboardInterrupt:  # Ctrl-C at a question or in a long search: no traceback
+        print("\nStopped.")
+        return 130  # what a shell expects after Ctrl-C
     print(USAGE)
     return 2
 
@@ -527,6 +543,8 @@ def _people_import(session: Session, path: Path, options: list[str] | None = Non
     missing = f" (missing {' or '.join(report.skipped_for)})" if report.skipped_for else ""
     if report.truncated:
         print("The file has more rows than Career Hub reads (50,000); the rest were ignored.")
+    if report.moved:
+        print(f"{report.moved} of them moved to the employer the list gives now.")
     print(
         f"{report.created} added, {report.tagged} tagged as alumni, {report.unchanged} unchanged, "
         f"{report.skipped} rows skipped{missing}."
@@ -598,9 +616,14 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
     # the restored one refuse to open, so all three move together (CH-273).
     live, aside = database_path(), database_path().parent / f"replaced-{utcnow():%Y%m%dT%H%M%SZ}"
     print("Nothing was changed in your live data. To switch over, quit Career Hub, then run:")
-    print(f"  mkdir {shlex.quote(str(aside))}")
-    print(f"  mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
-    print(f"  cp {shlex.quote(str(report.path))} {shlex.quote(str(live))}")
+    # One command, which copies first: if the copy fails, the live file is still in its place.
+    ready = live.with_name("restored.db")
+    steps = [f"cp {shlex.quote(str(report.path))} {shlex.quote(str(ready))}"]
+    if any(live.parent.glob(f"{live.name}*")):
+        steps.append(f"mkdir {shlex.quote(str(aside))}")
+        steps.append(f"mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
+    steps.append(f"mv {shlex.quote(str(ready))} {shlex.quote(str(live))}")
+    print("  " + " && \\\n  ".join(steps))
     return 0
 
 
@@ -1359,6 +1382,9 @@ def _sources_list(session: Session) -> int:
 def _sources_add(
     session: Session, kind: str, name: str, url: str, options: list[str] | None = None
 ) -> int:
+    if kind not in ADAPTERS:  # nothing would ever read it, and no run would say so
+        print(f"Career Hub can't read {kind!r} sources. Choose one of: {', '.join(ADAPTERS)}.")
+        return 2
     # A board's name is the last part of its address (jobs.lever.co/acme, jobs.ashbyhq.com/acme).
     config = {"board": urlparse(url).path.strip("/").split("/")[-1]} if kind in BOARD_KINDS else {}
     pairs = options or []
@@ -1368,6 +1394,13 @@ def _sources_add(
             return 2
         config[flag[2:]] = value
     source = propose_source(session, kind, name, url, config)
+    if pairs and source.config != config:
+        print(
+            f"Nothing saved: source {source.id} ({source.name}) already uses that address with "
+            "other options. For a second search, end the address with a name for it, like "
+            "https://www.themuse.com/#data."
+        )
+        return 1
     print(
         f"Source {source.id} is {source.status}. Approve it with: hub sources approve {source.id}"
     )
