@@ -27,7 +27,7 @@ from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
 from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.files import ProfileFileError
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import has_marker, personal_text
 from careerhub.profile.rubric import Rubric
 from careerhub.prompts import load_prompt, render
 
@@ -94,7 +94,8 @@ def build_context(
     if rubric is not None:
         # the whole context goes through personal_text below, which also covers the rubric
         blocks.append("How jobs are scored (the rubric):\n" + rubric_text(rubric))
-    return personal_text("\n\n".join(blocks) or "No ranked jobs are waiting.", name, aliases)
+    context = "\n\n".join(blocks) or "No ranked jobs are waiting."
+    return personal_text(without_contacts(session, context, firsts=False), name, aliases)
 
 
 def recent_messages(session: Session, job_id: int | None = None) -> list[ConversationMessage]:
@@ -143,6 +144,12 @@ def ask(
     reply = parsed.answer.strip()[:MAX_ANSWER_CHARS]
     proposal_id: int | None = None
     try:
+        for change in (parsed.change, parsed.source, parsed.rubric):
+            if change is not None and has_marker(change.model_dump_json()):
+                raise ProposalError(
+                    "part of it was hidden from the model, because it looks like a name or a "
+                    "contact detail. Change it yourself on the Profile page or Sources."
+                )
         if parsed.change is not None:
             proposal_id = propose(session, parsed.change).id
         elif parsed.source is not None:

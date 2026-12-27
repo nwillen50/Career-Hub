@@ -43,9 +43,15 @@ from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
-from careerhub.llm.catalog import ollama_is_running, with_catalog
+from careerhub.llm.catalog import PERSONAL_TASKS, ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
-from careerhub.llm.setup import NoRoute, RouterSetup, build_router, routes_for
+from careerhub.llm.setup import (
+    NoRoute,
+    RouterSetup,
+    build_router,
+    refused_routes,
+    routes_for,
+)
 from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs import (
     FetchError,
@@ -58,6 +64,7 @@ from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.manual import clean_pasted_again
 from careerhub.modules.jobs.scoring import (
     ScoringError,
     profile_snapshot,
@@ -248,6 +255,7 @@ def _run(
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
+    clean_pasted_again(session)
     for source in approved_sources(session):
         if source.kind not in ADAPTERS:
             continue
@@ -349,6 +357,10 @@ def _understand_and_rank(
     eligibility = (
         eligibility_from(doc, preferences, _accepted_education(session)) if doc else Eligibility()
     )
+    if doc is not None and not doc.has_real_name:
+        # The name is removed from everything a model reads. With none to look for, the resume
+        # would be sent with it, so nothing about the user is sent (CH-319).
+        doc, no_scoring = None, "put your own name in profile.md, so no model sees it"
     if not light and (doc is None or rubric is None) and current_readiness(session).on:
         report.problems.append(f"scoring skipped: {no_scoring}")
     try:
@@ -365,6 +377,13 @@ def _understand_and_rank(
     except NoRoute:
         score_routes = []
         report.problems.append("scoring skipped: no usable model for 'score'")
+    refused = {name for task in PERSONAL_TASKS for name in refused_routes(settings, task)}
+    if refused and not light:
+        report.notes.append(
+            "not used for personal tasks, as it may train on your data: "
+            f"{', '.join(sorted(refused))} (if it does not, set trains_on_data to false for it "
+            "in settings.json)"
+        )
     readiness = current_readiness(session, settings.profile_min_skills)
     if not readiness.on and not light:
         # Ingesting, understanding and filtering are cheap, so they run; scoring and tailoring wait.

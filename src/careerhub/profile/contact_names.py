@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Person
+from careerhub.llm.types import LLMRequest
 from careerhub.profile.redact import (
     normalize,
     plain_word,
@@ -187,3 +188,11 @@ def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
     # A company called by one word ("Chase") is not the contact with that first name.
     companies = [name.split()[-1] for name in session.scalars(select(Company.name)) if name.split()]
     return remove_people(text, people, firsts=firsts, keep=" ".join(companies))
+
+
+def request_without_contacts(session: Session, request: LLMRequest) -> LLMRequest:
+    """Return `request` with contacts' full names removed from the whole prompt (CH-319).
+
+    They may stand in what the user wrote (About, a rubric line) or in the resume's references.
+    """
+    return replace(request, prompt=without_contacts(session, request.prompt, firsts=False))

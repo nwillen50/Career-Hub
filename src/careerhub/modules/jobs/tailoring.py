@@ -26,6 +26,7 @@ from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.scoring import profile_text
 from careerhub.modules.jobs.tries import limited_tries
+from careerhub.profile.contact_names import request_without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.models import ProfileDoc
@@ -109,7 +110,10 @@ def tailor_job(
         return None
     with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, list(routes)):
         notes, response = complete_validated_detailed(
-            router, build_request(job, doc, resume, facts), TailoringNotes, routes
+            router,
+            request_without_contacts(session, build_request(job, doc, resume, facts)),
+            TailoringNotes,
+            routes,
         )
     assessment.tailoring = {
         "notes": notes.model_dump(),

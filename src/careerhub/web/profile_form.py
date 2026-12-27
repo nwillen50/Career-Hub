@@ -42,8 +42,7 @@ from careerhub.profile.files import (
     profile_doc_path,
     split_profile,
 )
-from careerhub.profile.models import Preferences, ProfileDoc
-from careerhub.profile.readiness import STARTER_NAME
+from careerhub.profile.models import STARTER_NAME, Preferences, ProfileDoc
 from careerhub.profile.rubric import load_rubric
 
 LISTS = ("aliases", "skills", "interests")

@@ -324,7 +324,9 @@ _DOB_ABROAD = re.compile(
     r"(?i)\b(geburtsdatum|geboren\s+am|date\s+de\s+naissance|n\u00e9e?\s+le|fecha\s+de\s+nacimiento"
     rf"|data\s+di\s+nascita|data\s+de\s+nascimento)\s{{0,3}}:?\s{{0,3}}{_DATE}"
 )
-_USERNAME = re.compile(r"(?i)\b(net\s?id|user\s?name|login(?:\s+id)?)\s{0,3}[:#]\s{0,3}\S{2,40}")
+_USERNAME = re.compile(
+    r"(?i)\b(net\s?id|uniqname|user\s?name|login(?:\s+id)?)\s{0,3}[:#]\s{0,3}\S{2,40}"
+)
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
 _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")
@@ -637,4 +639,28 @@ def personal_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     """
     text = _redact_birth_and_ssn(normalize(text)[:MAX_INPUT_CHARS])
     own = [p for p in map(plain_word, [*name.split(), *aliases]) if len(p) > 2]
-    return remove_name(redact_contacts(redact_address(text), own), name, aliases)
+    text = redact_contacts(redact_address(text), own)
+    return remove_name(_remove_with_middle_name(text, name), name, aliases)
+
+
+def _remove_with_middle_name(text: str, name: str) -> str:
+    """Remove the whole name where a document adds a middle name the profile lacks (CH-319).
+
+    "Jane Quinn Sample" on a resume, and "Sample, Jane Quinn" at the end of a transcript's line.
+    """
+    words = [w.strip(_AROUND) for w in normalize(name).replace(",", " ").split()]
+    if len(words) < 2 or min(len(words[0]), len(words[-1])) < 2:
+        return text
+    first, last = (words[-1], words[0]) if "," in name else (words[0], words[-1])
+    ending = rf"(?<!\w){_letters_pattern(last)},\s?{_letters_pattern(first)}"
+    ending += r"[ \t]+(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?(?=[ \t]*$)"
+    text = re.sub(ending, "[name]", text, flags=re.IGNORECASE | re.MULTILINE)
+    return remove_first_and_last(text, first, last)
+
+
+_MARKER = re.compile(r"\[(?:name|contact|link|email|phone|address|id|birth date)\]")
+
+
+def has_marker(text: str) -> bool:
+    """Say whether `text` holds a word that stands for something removed, such as "[name]"."""
+    return _MARKER.search(text) is not None

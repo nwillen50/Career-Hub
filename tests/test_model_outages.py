@@ -225,3 +225,43 @@ def test_a_midday_refresh_does_not_wait(env: Any, monkeypatch: pytest.MonkeyPatc
     for run in (pipeline.run_refresh, run_nightly):
         run(engine, InMemoryKeyStore(), test_pipeline.SETTINGS, client, test_pipeline.NOW)
     assert [router.patient for router in routers] == [False, True] and seen == [False, False]
+
+
+@pytest.mark.parametrize("bad", [529, 200])
+def test_a_forbidden_second_model_does_not_end_scoring_at_the_first_hiccup(
+    env: Any, monkeypatch: pytest.MonkeyPatch, bad: int
+) -> None:
+    """CH-319: one failed answer sent the job on to it, and its refusal stopped the night."""
+    cloud = {"kind": "openai", "model": "x", "input_per_mtok": 0, "output_per_mtok": 0}
+    raw = {
+        "providers": [
+            {"name": "good", "trains_on_data": False, **cloud},
+            {"name": "mine", "trains_on_data": True, **cloud},
+        ],
+        "model_routes": {"extract": ["good"], "score": ["good", "mine"]},
+    }
+    store = InMemoryKeyStore()
+    store.set("api-key-good", "k")
+    store.set("api-key-mine", "k")
+    postings = [
+        {**test_pipeline.BOARD["jobs"][0], "id": n, "title": f"ML Engineer {n}", "content": f"{n}"}
+        for n in range(1, 6)
+    ]
+    scoring: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json={"jobs": postings})
+        text = test_pipeline.EXTRACT
+        if b"using a rubric" in request.content:
+            scoring.append(1)
+            if len(scoring) <= 2:
+                return httpx.Response(bad, json={"choices": [{"message": {"content": "no"}}]})
+            text = test_pipeline.SCORE
+        return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    settings = Settings.model_validate(raw)
+    report = run_nightly(env[0], store, settings, client, test_pipeline.NOW)
+    assert report.scored == 4 and not any("may not see" in p for p in report.problems)
+    assert any("may train on your data: mine" in note for note in report.notes)

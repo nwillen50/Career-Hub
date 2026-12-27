@@ -59,6 +59,8 @@ _ID = re.compile(r"^[A-Za-z0-9_-]+$")
 #: A site name has at least one dot, like "example.com" (any alphabet).
 _HOST = re.compile(r"^[\w-]+(\.[\w-]+)+\.?$")
 _SLUG = re.compile(r"/([a-z0-9-]+?)-at-([a-z0-9-]+?)-\d{4,}(?:/|\?|$)", re.IGNORECASE)
+#: What a pasted job keeps instead of a board's record.
+PASTED = {"added": "manual"}
 
 
 class ManualJobError(Exception):
@@ -364,6 +366,25 @@ def _without_people(session: Session, text: str) -> str:
     return without_contacts(session, text, firsts=False)
 
 
+def clean_pasted_again(session: Session) -> int:
+    """Remove people from pasted pages who weren't known when the page was added (CH-319).
+
+    Contacts are often imported, and a name filled in, after the first jobs are pasted. Returns how
+    many postings changed; those are read once more.
+    """
+    query = select(Job).where(Job.source_id == manual_source(session).id, Job.status != "closed")
+    changed = 0
+    for job in session.scalars(query):
+        if job.raw_payload != PASTED or not job.raw_text:
+            continue  # a public posting from the company's board
+        cleaned = _without_people(session, job.raw_text)
+        if cleaned != job.raw_text:
+            job.raw_text = cleaned
+            changed += 1
+    session.commit()
+    return changed
+
+
 def add_job(
     session: Session,
     url: str,
@@ -411,7 +432,7 @@ def add_job(
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
         pasted = _without_people(session, text.strip())
-        item = NormalizedJob(company, digest, title, url, None, pasted, {"added": "manual"})
+        item = NormalizedJob(company, digest, title, url, None, pasted, PASTED)
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [
         n for n, v in (("company", company), ("title", title), ("description text", text)) if not v

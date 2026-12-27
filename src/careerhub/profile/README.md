@@ -19,7 +19,7 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `changes` | Whether a profile edit is big enough to score jobs again | CH-115 | Built |
 | `redact` | Removes your name and contact details from text before a model sees it | CH-107 | Built |
 | `addresses_abroad` | French, German and British street addresses, for `redact` | CH-313 | Built |
-| `contact_names` | Other people's names: every form one is written in, and removing them | CH-308, CH-313 | Built |
+| `contact_names` | Other people's names: every form one is written in, and removing them | CH-308, CH-313, CH-319 | Built |
 | `evals` | `run_profile_eval`: how well made-up resumes and transcripts are read | CH-110 | Built |
 
 ## Files (in the data folder, `profile/`)
@@ -115,6 +115,14 @@ your name ("jsample99") goes. A domain with a capital ("Booking.com") is an empl
 name in it. List
 nicknames and handles in `profile.md` front matter under `aliases:` (for example `["Nick",
 "nwillen50"]`) and they are removed too.
+
+Two more rules hold for everything personal (CH-319):
+
+- **No name in `profile.md`, nothing is sent.** With the name blank or still "YOUR NAME", there is
+  nothing to look for, so the nightly run reads no resume or transcript, and scores nothing.
+- **Your contacts' full names are removed from the whole prompt** (`request_without_contacts`), also
+  where they stand in About, a rubric line, or your resume's references. Pasted pages are cleaned
+  again each night, because contacts are often imported after the first jobs are pasted.
 
 `redact.transcript_text` is for transcripts: it also removes student ID numbers, birth dates,
 SSN-shaped numbers, and street addresses before contacts and the name. `hub profile show` reports

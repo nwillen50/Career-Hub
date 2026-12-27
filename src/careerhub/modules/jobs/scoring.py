@@ -31,6 +31,7 @@ from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
+from careerhub.profile.contact_names import request_without_contacts, without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, facts_text
 from careerhub.profile.files import ProfileFileError, load_preferences
@@ -320,11 +321,16 @@ def score_job(
     ):
         return None
     safe = safe_rubric(rubric, doc.name, doc.aliases)  # what the model sees, and answers by name
+    named = [
+        c.model_copy(update={"name": without_contacts(session, c.name, firsts=False)})
+        for c in safe.criteria
+    ]
+    safe = safe.model_copy(update={"criteria": named})
     question = (digest, PROMPT_VERSION, rubric.version, list(routes))
     with limited_tries(session, job, "scoring", *question):
         answer, response = complete_validated_detailed(
             router,
-            build_request(job, doc, safe, facts, preferences),
+            request_without_contacts(session, build_request(job, doc, safe, facts, preferences)),
             ScoreAnswer,
             routes,
             check=lambda parsed: combine(safe, parsed),

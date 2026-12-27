@@ -176,8 +176,10 @@ def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     if path is None:
         return "no eval file"
     doc = load_profile_doc()
-    if doc is None and not path.is_relative_to(REPO_EVALS):
-        return "profile.md is missing, so your name could not be removed from your documents"
+    if not (doc and doc.has_real_name) and not path.is_relative_to(REPO_EVALS):
+        return (
+            "profile.md is missing" if doc is None else "profile.md has no name in it"
+        ) + ", so your name could not be removed from your documents"
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:
