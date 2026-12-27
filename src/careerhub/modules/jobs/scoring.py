@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Sequence
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,9 +27,11 @@ from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
-from careerhub.modules.jobs.believable import believable_facts
+from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.store import only_visible_copies
+from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
+from careerhub.profile.contact_names import request_without_contacts, without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, facts_text
 from careerhub.profile.files import ProfileFileError, load_preferences
@@ -121,22 +124,37 @@ def rubric_text(rubric: Rubric, name: str = "", aliases: Sequence[str] = ()) -> 
     )
 
 
+def _criterion_key(name: str) -> str:
+    """Return a criterion's name for comparing: "**Company_stage** (weight 1):" is "company stage".
+
+    The prompt lists each name with its weight, and models copy that or change the punctuation.
+    """
+    plain = re.sub(r"\(weight[^)]*\)", " ", name.casefold())
+    return re.sub(r"[\W_]+", " ", plain).strip()
+
+
 def combine(rubric: Rubric, answer: ScoreAnswer) -> float:
     """Return the weighted fit score, 0 to 100.
 
     Raises `ScoringError` unless every criterion is scored exactly once.
     """
+    names = [c.name for c in rubric.criteria]
+    alike = len({_criterion_key(name) for name in names}) < len(names)  # "C" and "C++"
+
+    def key_of(name: str) -> str:
+        return name.strip().lower() if alike else _criterion_key(name)
+
     scores: dict[str, int] = {}
     for item in answer.criteria:
-        key = item.name.strip().lower()
+        key = key_of(item.name)
         if key in scores:
             raise ScoringError(f"criterion {item.name!r} was scored twice")
         scores[key] = item.score
-    wanted = {c.name.strip().lower() for c in rubric.criteria}
+    wanted = {key_of(name) for name in names}
     if set(scores) != wanted:
         raise ScoringError("the answer did not score exactly the rubric's criteria")
     total = sum(c.weight for c in rubric.criteria)
-    weighted = sum(c.weight * scores[c.name.strip().lower()] for c in rubric.criteria)
+    weighted = sum(c.weight * scores[key_of(c.name)] for c in rubric.criteria)
     return round(weighted / total * 10, 1)
 
 
@@ -147,6 +165,11 @@ HIDDEN_FIELDS = frozenset({"preferred_skills"})
 def posting_facts(job: Job) -> dict[str, object]:
     """Return the extracted facts for scoring: all but nice-to-have skills and misread values."""
     fields = believable_facts((job.structured_fields or {}).get("fields") or {})
+    if job.raw_text:
+        for name in ("graduation_earliest", "graduation_latest"):
+            stated = date.fromisoformat(fields[name]) if fields.get(name) else None
+            if not states_year(f"{job.title}\n{job.raw_text}", stated):
+                fields[name] = None  # the model's guess at a year
     return {k: v for k, v in fields.items() if k not in HIDDEN_FIELDS}
 
 
@@ -269,6 +292,20 @@ def build_request(
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=900, essential=True)
 
 
+def _criteria_without_contacts(session: Session, rubric: Rubric) -> Rubric:
+    """Return `rubric` with contacts' names out of the criterion names, each still different."""
+    between = "\n|\n"  # one look at the contacts for all of them
+    cleaned = without_contacts(
+        session, between.join(c.name for c in rubric.criteria), firsts=False
+    ).split(between)
+    criteria = []
+    for number, (criterion, name) in enumerate(zip(rubric.criteria, cleaned, strict=True), start=1):
+        if cleaned.count(name) > 1:  # "Near Priya Raman" and "Near Omar Haddad"
+            name = f"{name} {number}"
+        criteria.append(criterion.model_copy(update={"name": name}))
+    return rubric.model_copy(update={"criteria": criteria})
+
+
 def score_job(
     session: Session,
     router: Router,
@@ -278,12 +315,17 @@ def score_job(
     routes: Sequence[str],
     preferences: Preferences | None = None,
     profile_epoch: int | None = None,
+    facts: ProfileFacts | None = None,
 ) -> Assessment | None:
-    """Score `job` and save it. Returns None if it failed a filter or is already scored."""
+    """Score `job` and save it. Returns None if it failed a filter or is already scored.
+
+    `facts` are the accepted resume facts; without them they are read from `session` (an eval has
+    a database of its own). Raises `Postponed` when the same question failed several nights.
+    """
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None or not assessment.filter_passed:
         return None  # run the filters first; filtered jobs are not scored
-    facts = accepted_facts(session)
+    facts = facts if facts is not None else accepted_facts(session)
     digest = input_hash(job, doc, facts, preferences, profile_epoch)
     if (
         assessment.fit_score is not None
@@ -293,13 +335,16 @@ def score_job(
     ):
         return None
     safe = safe_rubric(rubric, doc.name, doc.aliases)  # what the model sees, and answers by name
-    answer, response = complete_validated_detailed(
-        router,
-        build_request(job, doc, safe, facts, preferences),
-        ScoreAnswer,
-        routes,
-        check=lambda parsed: combine(safe, parsed),
-    )
+    safe = _criteria_without_contacts(session, safe)
+    question = (digest, PROMPT_VERSION, rubric.version, list(routes))
+    with limited_tries(session, job, "scoring", *question):
+        answer, response = complete_validated_detailed(
+            router,
+            request_without_contacts(session, build_request(job, doc, safe, facts, preferences)),
+            ScoreAnswer,
+            routes,
+            check=lambda parsed: combine(safe, parsed),
+        )
     assessment.fit_score = combine(safe, answer)
     assessment.criteria_scores = [item.model_dump() for item in answer.criteria]
     assessment.explanation = answer.explanation

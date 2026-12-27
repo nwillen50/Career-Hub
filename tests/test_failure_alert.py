@@ -9,6 +9,7 @@ from sqlalchemy import select
 from test_pipeline import NOW, SETTINGS, env, handler  # noqa: F401  (env is a fixture)
 
 from careerhub.core.models import LLMUsage, RunLog, utcnow
+from careerhub.core.runlock import only_run
 from careerhub.core.runlog import CUT_OFF
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import session_factory
@@ -83,11 +84,15 @@ def test_a_run_cut_off_in_the_night_shows_the_next_morning(env: Any) -> None:  #
         run = RunLog(step="nightly", status="running", started_at=now)
         session.add(run)
         session.commit()
-        assert not attention_state(session, now + timedelta(minutes=20)).error  # still working
+        with only_run():  # still working
+            assert not attention_state(session, now + timedelta(minutes=20)).error
         call = LLMUsage(provider="p", model="m", run_id=run.id, created_at=now + timedelta(hours=2))
         session.add(call)
         session.commit()
-        assert not attention_state(session, now + timedelta(hours=2, minutes=30)).error
+        with only_run():
+            assert not attention_state(session, now + timedelta(hours=2, minutes=30)).error
+        # Killed: nothing holds the lock, so it is over at once, not an hour later (CH-323).
+        assert attention_state(session, now + timedelta(minutes=5)).error
         morning = now + timedelta(hours=6)
         state = attention_state(session, morning)
         assert state.error

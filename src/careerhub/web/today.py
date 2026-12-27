@@ -85,6 +85,8 @@ class TodayData:
     shortlist: ShortlistData
     follow_ups: list[FollowUp] = field(default_factory=list)
     more_overdue: int = 0
+    #: How many of those are applications (listed in the Tracker); the rest are in Interactions.
+    more_applications: int = 0
     #: True when each of those is past its day, not only due today.
     all_overdue: bool = False
     deadlines: list[Deadline] = field(default_factory=list)
@@ -114,7 +116,7 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     settled = settled_job_ids(session)
     shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
-    follow_ups, more, all_overdue = _follow_ups(session, now, zone)
+    follow_ups, more = _follow_ups(session, now, zone)
     entries_left = bool(shortlist.entries)
     shown = [entry.job_id or 0 for entry in shortlist.entries]
     picks = current_picks(session, local.date(), settings.exploration_picks, shown)
@@ -123,8 +125,9 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
         now,
         shortlist,
         follow_ups,
-        more,
-        all_overdue=all_overdue,
+        len(more),
+        more_applications=sum(item.kind == "application" for item in more),
+        all_overdue=all(item.overdue_days for item in more),
         deadlines=_deadlines(session, local.date(), settled),
         local_now=local,
         all_handled=not entries_left and bool(ranked_jobs(session, 1)),
@@ -139,8 +142,8 @@ def _assessment(session: Session, job: Job) -> Assessment | None:
 
 def _follow_ups(
     session: Session, now: datetime, zone: ZoneInfo
-) -> tuple[list[FollowUp], int, bool]:
-    """Return the first few follow-ups due by today, how many more, and if those are all overdue."""
+) -> tuple[list[FollowUp], list[FollowUp]]:
+    """Return the first few follow-ups due by today, and the others."""
     local = now.astimezone(zone)
     end_of_today = local.replace(hour=23, minute=59, second=59, microsecond=0).astimezone(UTC)
     rows = session.execute(
@@ -186,9 +189,7 @@ def _follow_ups(
                 )
             )
     items.sort(key=lambda item: item.due)
-    shown = items[:MAX_FOLLOW_UPS]
-    more = items[MAX_FOLLOW_UPS:]
-    return shown, len(more), all(item.overdue_days for item in more)
+    return items[:MAX_FOLLOW_UPS], items[MAX_FOLLOW_UPS:]
 
 
 def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadline]:
