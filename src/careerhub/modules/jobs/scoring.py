@@ -29,6 +29,7 @@ from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
 from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.store import only_visible_copies
+from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, facts_text
@@ -304,7 +305,7 @@ def score_job(
     """Score `job` and save it. Returns None if it failed a filter or is already scored.
 
     `facts` are the accepted resume facts; without them they are read from `session` (an eval has
-    a database of its own).
+    a database of its own). Raises `Postponed` when the same question failed several nights.
     """
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None or not assessment.filter_passed:
@@ -319,13 +320,15 @@ def score_job(
     ):
         return None
     safe = safe_rubric(rubric, doc.name, doc.aliases)  # what the model sees, and answers by name
-    answer, response = complete_validated_detailed(
-        router,
-        build_request(job, doc, safe, facts, preferences),
-        ScoreAnswer,
-        routes,
-        check=lambda parsed: combine(safe, parsed),
-    )
+    question = (digest, PROMPT_VERSION, rubric.version, list(routes))
+    with limited_tries(session, job, "scoring", *question):
+        answer, response = complete_validated_detailed(
+            router,
+            build_request(job, doc, safe, facts, preferences),
+            ScoreAnswer,
+            routes,
+            check=lambda parsed: combine(safe, parsed),
+        )
     assessment.fit_score = combine(safe, answer)
     assessment.criteria_scores = [item.model_dump() for item in answer.criteria]
     assessment.explanation = answer.explanation

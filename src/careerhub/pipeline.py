@@ -67,6 +67,7 @@ from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.modules.jobs.todo import jobs_to_prepare
+from careerhub.modules.jobs.tries import Postponed
 from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
@@ -375,7 +376,7 @@ def _understand_and_rank(
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()
     step = "reading"
-    failures = 0
+    failures = postponed = 0
     # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
     scoring = readiness.on and not light
     epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
@@ -441,12 +442,19 @@ def _understand_and_rank(
             )
         except (ValidationFailed, ScoringError, ProviderError):
             failures += 1
+        except Postponed:
+            postponed += 1
         except Exception as caught:  # one job's surprise must not cost the rest (CH-229)
             session.rollback()
             _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
+    if postponed:
+        report.problems.append(
+            f"{postponed} jobs could not be scored on several nights; each is tried again "
+            "within a week, or once its posting or your profile changes"
+        )
     if jobs and report.filtered_out == len(jobs):
         report.notes.append(
             f"your filters removed all {len(jobs)} open jobs; Browse can show each with its reason"
@@ -564,6 +572,8 @@ def _tailor_top_jobs(
             return
         except (ValidationFailed, ProviderError):
             failures += 1
+        except Postponed:
+            continue  # said on the nights it failed
         except Exception as caught:
             session.rollback()
             _LOG.warning("tailoring job %d failed unexpectedly: %s", job.id, _describe(caught))

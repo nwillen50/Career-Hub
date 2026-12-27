@@ -13,6 +13,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `tailoring` | `tailor_job`: what to lead with, gaps, resume edits (notes only) | CH-75 | Built |
 | `rank_pairs` | `run_pair_eval`: two postings that differ in one way (an unlisted skill, pay) and how their scores compare | CH-175 | Built |
 | `scoring` | `score_job`, `ranked_jobs`: rubric scores with explanations | CH-67 | Built |
+| `tries` | `limited_tries`: a job no model can score, or write notes for, is asked weekly, not nightly | CH-319 | Built |
 | `filters` | Hard filters (companies, title words, locations, salary) with reasons | CH-66 | Built |
 | `believable` | Leaves out pay and graduation dates a model misread, for filters, scores, and pages | CH-228 | Built |
 | `evals` | `run_extraction_eval`: per-field accuracy against hand-checked postings | CH-63 | Built |
