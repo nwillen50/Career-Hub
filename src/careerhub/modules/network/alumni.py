@@ -120,14 +120,17 @@ def import_alumni(
 
         def someone_else(p: Person, year: str = year, tag: str = tag, email: str = email) -> bool:
             in_this_list = tag in _notes(p.how_known)
-            return (in_this_list and _another_year(p, year)) or bool(
+            return (in_this_list and _another_year(p, year, tag)) or bool(
                 p.id in taken and email and p.email
             )
 
         person = _find(people, name, company, email, url, someone_else)
         school = table.get(row, "school")
         title = table.get(row, "title") or None
-        if person is not None and _has_moved(person, company, email, url):
+        # Only an update of the list that gave them moves someone: another group's may be older, and
+        # a second row in this one may be an earlier job.
+        updated = person is not None and tag in _notes(person.how_known) and person.id not in taken
+        if person is not None and updated and _has_moved(person, company, email, url):
             note_move(person)
             person.company, person.title = company, title
             moved += 1
@@ -157,6 +160,7 @@ def import_alumni(
             person.how_known = f"{person.how_known}; {tag}" if person.how_known else tag
             _add_school(person, school)
             tagged += 1
+        _keep_year(person, year, tag)
         session.flush()  # gives a new person's company its id
         taken.add(person.id)
         people.add(person)  # so a repeat of the same person later in the file is found
@@ -258,10 +262,34 @@ def _has_moved(person: Person, company: Company, email: str, url: str) -> bool:
     )
 
 
-def _another_year(person: Person, year: str) -> bool:
-    """Say whether the notes of a person give another class year than `year` ("1998", "BA 1998")."""
-    known = re.search(r"\bclass year: ([^;\n]+)", person.notes or "")
-    ours, theirs = (set(re.findall(r"\d{4}", t)) for t in (known[1] if known else "", year))
+def _saved_year(person: Person, tag: str) -> str:
+    """Return the class year this group's list gave for `person`, or "".
+
+    A new person's notes start with "class year: 1998", from the first list they were in. Later
+    lists add a line of their own (see `_keep_year`): a BA and an MBA have two years.
+    """
+    notes = person.notes or ""
+    group = re.escape(tag.removeprefix("alumni: "))
+    own = re.search(rf"^class year \({group}\): (.+)$", notes, re.MULTILINE)
+    lists = [note for note in _notes(person.how_known) if note.startswith("alumni: ")]
+    first = re.match(r"class year: ([^;\n]+)", notes) if lists[:1] == [tag] else None
+    found = own or first
+    return found[1].strip() if found else ""
+
+
+def _keep_year(person: Person, year: str, tag: str) -> None:
+    """Note the class year a list gives for someone already known, so a namesake is told apart."""
+    if re.search(r"\d\d", year) and not _saved_year(person, tag):
+        line = f"class year ({tag.removeprefix('alumni: ')}): {year}"
+        person.notes = f"{person.notes}\n{line}" if person.notes else line
+
+
+def _another_year(person: Person, year: str, tag: str) -> bool:
+    """Say whether this group's list gave `person` another class year ("1998", "BA 1998", "'98")."""
+    ours, theirs = (
+        set(re.findall(r"(?<!\d)(?:19|20)?(\d\d)(?!\d)", text))
+        for text in (_saved_year(person, tag), year)
+    )
     return bool(ours and theirs and not ours & theirs)
 
 

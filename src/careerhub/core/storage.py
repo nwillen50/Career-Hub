@@ -96,7 +96,15 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         with _OPENING_OR_CLOSING:
             return _open()
 
+    opened_before = False
+
     def _open() -> sqlcipher3.Connection:
+        nonlocal opened_before
+        if opened_before and not path.exists():  # moved away while the web app runs (CH-321)
+            raise DataMissingError(
+                f"{path.name} is no longer in {path.parent}, so no empty one was made. Put it "
+                "back, or restore a backup (`hub backup list`), then start again."
+            )
         conn = sqlcipher3.connect(str(path), factory=_Connection)
         conn.execute("PRAGMA cipher_log_level = NONE")
         # x'...' passes the key as raw bytes, skipping the slow password-stretching step that
@@ -115,6 +123,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         _make_private(path)
+        opened_before = True
         return conn
 
     pool: dict[str, Any] = {"poolclass": NullPool} if one_connection_per_use else {}
@@ -152,8 +161,10 @@ def open_database(
     good ones (CH-321).
     """
     path = path if path is not None else database_path()
+    from careerhub.core.backup import list_backups  # it needs this module
+
     folder = path.parent / "backups"
-    backups = folder.is_dir() and any(folder.glob("careerhub-*.db"))
+    backups = folder.is_dir() and bool(list_backups(folder))
     if not path.exists() and backups:
         raise DataMissingError(
             f"{path.name} is missing from {path.parent}, but it has backups, so no empty one was "
@@ -164,7 +175,8 @@ def open_database(
         raise DataMissingError(
             "The Keychain has no key for your database, so it can't be opened. On a new Mac, copy "
             f"the {DATABASE_KEY_NAME!r} item of {SERVICE_NAME!r} from the old Mac's Keychain "
-            "Access. No new key was made: it could not open your data."
+            "Access. No new key was made: it could not open your data. To start over without that "
+            f"data, move {path.name} and the backups folder in {path.parent} somewhere else first."
         )
     key = get_or_create_database_key(store)
     return open_engine(path, key, one_connection_per_use)

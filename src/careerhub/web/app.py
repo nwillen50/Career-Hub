@@ -45,7 +45,7 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Job, Proposal, utcnow
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import SettingsError, load_settings
-from careerhub.core.storage import StorageError, open_database, session_factory
+from careerhub.core.storage import DataMissingError, StorageError, open_database, session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation, Router
 from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
@@ -409,8 +409,9 @@ def create_app(
                     heading="Career Hub can't open its data",
                     message=(
                         "The encrypted database could not be opened. Check that the Keychain item "
-                        "is there and that the data folder is intact, then reload. Nothing was "
-                        "changed."
+                        "is there and that the data folder is intact, then reload. If careerhub.db "
+                        "is missing, run hub backup list to see the copies you can restore. "
+                        "Nothing was changed."
                     ),
                     error=True,
                 )
@@ -1264,6 +1265,18 @@ def create_app(
         )
         response.delete_cookie(session_cookie)
         return response
+
+    @app.exception_handler(DataMissingError)
+    def data_missing(request: Request, error: Exception) -> Response:
+        """Say that the database went missing while the app was running, and what to do."""
+        return page(
+            request,
+            503,
+            title="Career Hub can't open its data",
+            heading="Career Hub can't open its data",
+            message=str(error),
+            error=True,
+        )
 
     @app.exception_handler(SettingsError)
     @app.exception_handler(ProfileFileError)
