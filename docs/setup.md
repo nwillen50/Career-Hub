@@ -23,7 +23,9 @@ without it, uv removes the icon's library again. After an update, also stop and 
 `uv run hub schedule install` again, and paste the commands it prints.
 
 Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
-encrypted database, in `~/Library/Application Support/CareerHub`. Leave this running and open a second
+encrypted database, in `~/Library/Application Support/CareerHub`. Its key is only in your Keychain (the
+`database-key` item under `CareerHub`): without it, neither the database nor its backups can be opened, so
+move that item along if you ever change Macs. Leave this running and open a second
 terminal window for the next steps.
 
 ## 2. Add a model

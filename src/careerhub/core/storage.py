@@ -33,7 +33,13 @@ from sqlalchemy.pool import NullPool
 
 from careerhub.core.paths import database_path
 from careerhub.core.search import fold
-from careerhub.core.secrets import KeyStore, get_or_create_database_key, is_valid_database_key
+from careerhub.core.secrets import (
+    DATABASE_KEY_NAME,
+    SERVICE_NAME,
+    KeyStore,
+    get_or_create_database_key,
+    is_valid_database_key,
+)
 
 #: How long a connection waits for another process's lock before giving up, in milliseconds.
 BUSY_TIMEOUT_MS = 5_000
@@ -58,6 +64,10 @@ class _Connection(sqlcipher3.Connection):
 
 class StorageError(Exception):
     """Base class for problems opening the database."""
+
+
+class DataMissingError(StorageError):
+    """The database, or the key to it, is gone, while other files show there was one."""
 
 
 class WrongKeyError(StorageError):
@@ -136,9 +146,28 @@ def open_database(
     ``path`` defaults to ``careerhub.db`` in the data folder (see ``careerhub.core.paths``).
     ``one_connection_per_use`` opens a fresh connection for each session and closes it after, which
     a server answering requests on many threads needs.
+
+    Raises `DataMissingError`, making nothing, when the file or its key is gone but was there
+    before: a new, empty database would take the old one's place, and its backups would push out the
+    good ones (CH-321).
     """
+    path = path if path is not None else database_path()
+    folder = path.parent / "backups"
+    backups = folder.is_dir() and any(folder.glob("careerhub-*.db"))
+    if not path.exists() and backups:
+        raise DataMissingError(
+            f"{path.name} is missing from {path.parent}, but it has backups, so no empty one was "
+            "made. Run `hub backup list` and `hub backup restore <file> --to <new folder>`. To "
+            "start over instead, move the backups folder somewhere else first."
+        )
+    if (path.exists() or backups) and store.get(DATABASE_KEY_NAME) is None:
+        raise DataMissingError(
+            "The Keychain has no key for your database, so it can't be opened. On a new Mac, copy "
+            f"the {DATABASE_KEY_NAME!r} item of {SERVICE_NAME!r} from the old Mac's Keychain "
+            "Access. No new key was made: it could not open your data."
+        )
     key = get_or_create_database_key(store)
-    return open_engine(path if path is not None else database_path(), key, one_connection_per_use)
+    return open_engine(path, key, one_connection_per_use)
 
 
 def session_factory(engine: Engine) -> sessionmaker[Session]:

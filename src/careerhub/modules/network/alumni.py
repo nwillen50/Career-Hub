@@ -16,15 +16,23 @@ happen, without saving anything and without showing anyone's details.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from careerhub.core.companies import get_or_create_company
+from careerhub.core.companies import get_or_create_company, names_of
 from careerhub.core.models import Company, Person
-from careerhub.core.people import PeopleIndex, different_profiles, employer_before, name_key
+from careerhub.core.names import company_key
+from careerhub.core.people import (
+    PeopleIndex,
+    different_profiles,
+    employer_before,
+    name_key,
+    note_move,
+    profile_key,
+)
 from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
 from careerhub.modules.network.schools import school_key
 from careerhub.profile.files import ProfileFileError
@@ -41,6 +49,7 @@ class AlumniReport:
     unchanged: int = 0
     skipped: int = 0  # rows missing a name or company
     skipped_for: tuple[str, ...] = ()  # which of "name", "company", "group" the skipped rows lacked
+    moved: int = 0  # already known; the list has them at another employer now
     truncated: bool = False  # the file had more rows than are read; the rest were ignored
 
 
@@ -88,6 +97,8 @@ def import_alumni(
     created = tagged = unchanged = skipped = 0
     lacked: set[str] = set()
     people = PeopleIndex(session)
+    moved = 0
+    taken: set[int] = set()  # people an earlier row of this file already stands for
     for row in table.rows:
         name = table.person_name(row)
         company_name = table.get(row, "company")
@@ -105,8 +116,21 @@ def import_alumni(
         company = _company(session, company_name, aliases)
         email, url = _valid_email(table.get(row, "email")), _valid_url(table.get(row, "url"))
         tag = tag_for(row_group)
-        person = _find(people, name, company, email, url)
+        year = table.get(row, "class_year").strip()
+
+        def someone_else(p: Person, year: str = year, tag: str = tag, email: str = email) -> bool:
+            in_this_list = tag in _notes(p.how_known)
+            return (in_this_list and _another_year(p, year)) or bool(
+                p.id in taken and email and p.email
+            )
+
+        person = _find(people, name, company, email, url, someone_else)
         school = table.get(row, "school")
+        title = table.get(row, "title") or None
+        if person is not None and _has_moved(person, company, email, url):
+            note_move(person)
+            person.company, person.title = company, title
+            moved += 1
         if person is None:
             extras = "; ".join(
                 f"{label}: {value}"
@@ -116,7 +140,7 @@ def import_alumni(
             person = Person(
                 full_name=name,
                 company=company,
-                title=table.get(row, "title") or None,
+                title=title,
                 email=email or None,
                 profile_url=url or None,
                 origin=ORIGIN,
@@ -134,10 +158,13 @@ def import_alumni(
             _add_school(person, school)
             tagged += 1
         session.flush()  # gives a new person's company its id
+        taken.add(person.id)
         people.add(person)  # so a repeat of the same person later in the file is found
     if commit:
         session.commit()
-    return AlumniReport(created, tagged, unchanged, skipped, tuple(sorted(lacked)), table.truncated)
+    return AlumniReport(
+        created, tagged, unchanged, skipped, tuple(sorted(lacked)), moved, table.truncated
+    )
 
 
 def preview_alumni(
@@ -213,22 +240,60 @@ def _same_person(a: str, b: str) -> bool:
     return bool(shorter) and shorter <= longer
 
 
-def _find(people: PeopleIndex, name: str, company: Company, email: str, url: str) -> Person | None:
+def _has_moved(person: Person, company: Company, email: str, url: str) -> bool:
+    """Say whether an updated list has someone it gave us at a new employer (CH-321).
+
+    A name alone is not enough, and neither is a list that is older than their last move. What
+    LinkedIn says about its own people is newer than most lists, so it stays.
+    """
+    same = (email and email.casefold() == (person.email or "").casefold()) or (
+        url and profile_key(url) == profile_key(person.profile_url)
+    )
+    return bool(
+        same
+        and person.origin == ORIGIN
+        and person.company_id != company.id
+        and company.name_key != company_key("unknown company")
+        and not names_of(company) & employer_before(person)
+    )
+
+
+def _another_year(person: Person, year: str) -> bool:
+    """Say whether the notes of a person give another class year than `year` ("1998", "BA 1998")."""
+    known = re.search(r"\bclass year: ([^;\n]+)", person.notes or "")
+    ours, theirs = (set(re.findall(r"\d{4}", t)) for t in (known[1] if known else "", year))
+    return bool(ours and theirs and not ours & theirs)
+
+
+def _find(
+    people: PeopleIndex,
+    name: str,
+    company: Company,
+    email: str,
+    url: str,
+    someone_else: Callable[[Person], bool] = lambda person: False,
+) -> Person | None:
     """Find an existing person: a matching link or email, or the same name at the same company.
 
     A shared email or link also needs the names to be compatible ("Ada Sample" and "Augusta Ada
     Sample"), because an office address, a copied cell, or a relative's shared address must not
-    merge different people. A namesake with another LinkedIn profile is another person.
+    merge different people. A namesake with another LinkedIn profile is another person, and so is
+    anyone `someone_else` says is: one with another class year in the same list, or with another
+    email when an earlier row of the file already stands for the one saved (CH-321).
     """
     for found in [*people.with_link(url), *people.with_email(email)]:
         if _same_person(found.full_name, name):
             return found
-    namesakes = [p for p in people.named(name) if not different_profiles(url, p.profile_url)]
+    namesakes = [
+        p
+        for p in people.named(name)
+        if not different_profiles(url, p.profile_url) and not someone_else(p)
+    ]
     for found in namesakes:
         if found.company_id == company.id:
             return found
     for found in namesakes:  # the list is older than their last move
-        if company.name_key in employer_before(found):
+        if names_of(company) & employer_before(found):
             return found
     return None
 

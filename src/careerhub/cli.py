@@ -43,7 +43,13 @@ from careerhub.core.secrets import (
     SecretsError,
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
-from careerhub.core.storage import StorageError, WrongKeyError, open_database, session_factory
+from careerhub.core.storage import (
+    DataMissingError,
+    StorageError,
+    WrongKeyError,
+    open_database,
+    session_factory,
+)
 from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.commands import (
@@ -308,6 +314,9 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
     except (ProfileFileError, SettingsError) as error:
         print(f"Problem with a settings or profile file: {error}")
         return 1
+    except DataMissingError as error:
+        print(error)  # says what is missing and what to do; it holds no secret
+        return 1
     except (StorageError, SecretsError) as error:
         print(f"Can't open the database ({type(error).__name__}).")
         return 1
@@ -534,6 +543,8 @@ def _people_import(session: Session, path: Path, options: list[str] | None = Non
     missing = f" (missing {' or '.join(report.skipped_for)})" if report.skipped_for else ""
     if report.truncated:
         print("The file has more rows than Career Hub reads (50,000); the rest were ignored.")
+    if report.moved:
+        print(f"{report.moved} of them moved to the employer the list gives now.")
     print(
         f"{report.created} added, {report.tagged} tagged as alumni, {report.unchanged} unchanged, "
         f"{report.skipped} rows skipped{missing}."
@@ -605,9 +616,14 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
     # the restored one refuse to open, so all three move together (CH-273).
     live, aside = database_path(), database_path().parent / f"replaced-{utcnow():%Y%m%dT%H%M%SZ}"
     print("Nothing was changed in your live data. To switch over, quit Career Hub, then run:")
-    print(f"  mkdir {shlex.quote(str(aside))}")
-    print(f"  mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
-    print(f"  cp {shlex.quote(str(report.path))} {shlex.quote(str(live))}")
+    # One command, which copies first: if the copy fails, the live file is still in its place.
+    ready = live.with_name("restored.db")
+    steps = [f"cp {shlex.quote(str(report.path))} {shlex.quote(str(ready))}"]
+    if any(live.parent.glob(f"{live.name}*")):
+        steps.append(f"mkdir {shlex.quote(str(aside))}")
+        steps.append(f"mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
+    steps.append(f"mv {shlex.quote(str(ready))} {shlex.quote(str(live))}")
+    print("  " + " && \\\n  ".join(steps))
     return 0
 
 
