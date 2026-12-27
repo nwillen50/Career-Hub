@@ -62,6 +62,10 @@ class _Connection(sqlcipher3.Connection):
             super().close()
 
 
+#: The databases this process has opened. One that is gone since then is never made again (CH-321).
+_OPENED: set[str] = set()
+
+
 class StorageError(Exception):
     """Base class for problems opening the database."""
 
@@ -96,11 +100,8 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         with _OPENING_OR_CLOSING:
             return _open()
 
-    opened_before = False
-
     def _open() -> sqlcipher3.Connection:
-        nonlocal opened_before
-        if opened_before and not path.exists():  # moved away while the web app runs (CH-321)
+        if str(path) in _OPENED and not path.exists():  # moved away while the web app runs (CH-321)
             raise DataMissingError(
                 f"{path.name} is no longer in {path.parent}, so no empty one was made. Put it "
                 "back, or restore a backup (`hub backup list`), then start again."
@@ -123,7 +124,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         _make_private(path)
-        opened_before = True
+        _OPENED.add(str(path))
         return conn
 
     pool: dict[str, Any] = {"poolclass": NullPool} if one_connection_per_use else {}

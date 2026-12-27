@@ -35,8 +35,9 @@ are neither the same school nor strangers.
 A school outside the seed behaves as before. The table is data, so adding a school is a YAML edit
 plus a test.
 
-**Changed Dec 27, 2026 (CH-322).** A name that isn't in the table is also read without "(BU)" at its end,
-without " at ", without a city and state, and without the part it names ("School of Law", "Questrom
-School of Business"), and must then be exactly a name in the table. A campus is tried before its
-university. "Illinois College of ..." and other places that name a university are left alone. So law,
-medical and business schools count as the same school as their university.
+**Changed Dec 27, 2026 (CH-322).** A name that isn't in the table is also read without "(BU)" at its end (when
+that is a short name of the same school), without " at ", without the school's own city and state (`city` in
+`schools.yaml`), and without the part it names ("School of Law", "Questrom School of Business") after an
+official name or a short one no other school starts with. Whatever could be another campus or school
+("Indiana University (Kokomo)", "Albany Law School") stays unmatched. So law, medical and business schools
+count as the same school as their university. This holds only for schools in the table.

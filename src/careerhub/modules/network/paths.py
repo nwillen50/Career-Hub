@@ -102,24 +102,42 @@ def _score(
     return points, reasons, shared, tie.label if tie else None, rank
 
 
-def _is_user(person: Person, mine: Sequence[str], aliases: dict[str, list[str]]) -> bool:
-    """Say whether `person` is the user, whom a club's or school's list often includes (CH-322).
-
-    The name must match, apart from a middle name, and so must a school or a group's list: someone
-    else may share the name.
-    """
+def _user_name() -> list[str]:
+    """Return the words of the user's name, or [] when it isn't known."""
     try:
         doc = load_profile_doc()
     except ProfileFileError:
+        return []
+    return _name_words(doc.name) if doc is not None and doc.has_real_name else []
+
+
+def _name_words(name: str) -> list[str]:
+    return name_key(name).replace(",", " ").split()
+
+
+def _is_user(
+    person: Person,
+    name: Sequence[str],
+    mine: Sequence[str],
+    aliases: dict[str, list[str]],
+    contacted: bool,
+) -> bool:
+    """Say whether `person` is the user, whom a club's or school's list often includes (CH-322).
+
+    Only when nothing says otherwise: the first and last name match, and so does a school or a
+    group's list. Anyone the user is connected to, wrote about or was in touch with is someone else.
+    """
+    theirs = _name_words(person.full_name)
+    if min(len(name), len(theirs)) < 2 or (name[0], name[-1]) != (theirs[0], theirs[-1]):
         return False
-    if doc is None:
+    if len(name) > 2 and len(theirs) > 2 and name[1][0] != theirs[1][0]:
+        return False  # another middle name
+    notes = [part.strip() for part in (person.how_known or "").split(";") if part.strip()]
+    listed = [note for note in notes if note.lower().startswith(_ALUMNI)]
+    known = person.linkedin_connected or person.origin == "linkedin_export"
+    if known or contacted or len(listed) < len(notes):
         return False
-    ours, theirs = (name_key(n).replace(",", " ").split() for n in (doc.name, person.full_name))
-    shorter, longer = sorted((set(ours), set(theirs)), key=len)
-    if len(shorter) < 2 or not shorter <= longer:
-        return False
-    listed = _ALUMNI in (person.how_known or "").lower()
-    return listed or same_school(person.schools or [], mine, aliases) is not None
+    return bool(listed) or same_school(person.schools or [], mine, aliases) is not None
 
 
 def last_contacts(session: Session, company_id: int) -> dict[int, datetime]:
@@ -147,12 +165,15 @@ def warm_paths(
     now = now or utcnow()
     mine = my_schools(session) if schools is None else list(schools)
     aliases = my_school_aliases() if mine else {}
+    contacts = last_contacts(session, company_id)
+    name = _user_name()
     people = [
         person
         for person in session.scalars(select(Person).where(Person.company_id == company_id))
-        if not _is_user(person, mine, aliases)
+        if not _is_user(
+            person, name, mine, aliases, bool(contacts.get(person.id) or person.last_contact_at)
+        )
     ]
-    contacts = last_contacts(session, company_id)
     scored = [
         (
             person,

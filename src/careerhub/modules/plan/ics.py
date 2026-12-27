@@ -138,7 +138,7 @@ def _end_like_the_start(event: icalendar.cal.Component, zone: tzinfo) -> None:
             for until in _values(rule, "UNTIL"):
                 if not isinstance(until, datetime):  # through the end of that day
                     until = datetime.combine(until, time(23, 59, 59))
-                    own_zone = zone if start.tzinfo is UTC else start.tzinfo
+                    own_zone = zone if start.tzname() == "UTC" else start.tzinfo
                 elif until.tzinfo is None:
                     own_zone = start.tzinfo
                 else:

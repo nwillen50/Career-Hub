@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.cli import main
+from careerhub.core import storage
 from careerhub.core.backup import RestoreError, backup_database, list_backups, restore_backup
 from careerhub.core.companies import merge_companies, split_company
 from careerhub.core.migrate import migrate
@@ -69,6 +70,7 @@ def test_a_missing_database_is_never_replaced_by_an_empty_one(
 ) -> None:
     for path in data.glob("careerhub.db*"):
         path.unlink()
+    storage._OPENED.clear()  # as in a new process
     assert main(["nightly"], store) == 1
     assert "hub backup restore" in "".join(capsys.readouterr())
     assert not (data / "careerhub.db").exists() and len(list_backups()) == 1
@@ -77,6 +79,7 @@ def test_a_missing_database_is_never_replaced_by_an_empty_one(
 
 
 def people_after_start(store: InMemoryKeyStore) -> list[str]:
+    storage._OPENED.clear()  # as in a new process
     engine = open_database(store)
     migrate(engine)
     engine.dispose()
@@ -251,11 +254,21 @@ def test_an_updated_alumni_list_moves_a_person_and_an_old_one_does_not_move_them
     assert report.created == 0
 
 
+@pytest.mark.parametrize(
+    ("one", "two"), [("05/1998", "05/2004"), ("1998-05-17", "2004-05-16"), ("BA '98", "MBA '04")]
+)
+def test_a_class_year_written_as_a_date_tells_namesakes_apart(
+    session: Session, tmp_path: Path, one: str, two: str
+) -> None:
+    rows = (f"Lee Poe,Acme,Analyst,,{one}", f"Lee Poe,Acme,Lead,,{two}")
+    assert _alumni(session, tmp_path, *rows).created == 2
+
+
 def test_another_groups_older_list_moves_nobody(session: Session, tmp_path: Path) -> None:
     beta = "Kim Poe,Beta,Lead,kim@example.com,2015"
     acme = "Kim Poe,Acme,Analyst,kim@example.com,2015"
     _alumni(session, tmp_path, beta)
-    for group in ("Business School", "Example College"):
+    for group in ("Business School", "Business School", "Example College"):
         rows = acme if group == "Business School" else beta
         assert _alumni(session, tmp_path, rows, group=group).moved == 0
     kim = session.scalars(select(Person).where(Person.full_name == "Kim Poe")).one()
@@ -301,6 +314,9 @@ def test_a_database_moved_away_while_the_app_runs_is_not_replaced(
         path.unlink()
     with pytest.raises(DataMissingError, match="no empty one"), engine.connect():
         pass
+    shutil.rmtree(data / "backups")  # nor by another part of the app, with no backup to go by
+    with pytest.raises(DataMissingError):
+        open_database(store)
     assert not list(data.glob("careerhub.db*"))
 
 

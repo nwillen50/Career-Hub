@@ -46,6 +46,8 @@ class Entry:
     system: str | None
     #: The everyday name shown in labels: the first alias ("Penn State"), else the official name.
     short: str
+    #: Where it is, for a school with one campus: "Northeastern University, Boston, MA".
+    city: str | None = None
 
 
 def norm(text: str) -> str:
@@ -77,6 +79,7 @@ def load_table() -> Table:
             item.get("branch_of"),
             item.get("system"),
             aliases[0] if aliases else item["name"],
+            item.get("city"),
         )
         for name in (item["name"], *aliases):
             by_name.setdefault(norm(name), entry)
@@ -105,36 +108,42 @@ _PART = re.compile(
     r"(?:(?:school|college|faculty) of [a-z ]+"
     r"|(?:business|law|medical|graduate|extension|divinity) school)"
 )
-#: Short names of universities that are places too, where other schools stand.
-_PLACES = [["illinois"], ["michigan"], ["minnesota"], ["wisconsin"], ["albany"], ["binghamton"]]
-_PLACES += [["berkeley"], ["columbia"], ["northeastern"]]
+#: Short names that no other school starts with. After a place it could be another one: "Albany Law
+#: School" and "Southern California College of Optometry" stand alone.
+_SURE = frozenset("mit bu bc nyu harvard tufts cornell purdue rutgers ucla cmu upenn".split())
 #: "Boston, MA" after a name.
-_CITY_AND_STATE = re.compile(r"[A-Za-z .'-]+,\s*[A-Z]{2}\.?")
+_CITY_AND_STATE = re.compile(r"\s*([A-Za-z .'-]+),\s*[A-Z]{2}\.?\s*")
 
 
 def _ways_to_read(name: str) -> Iterator[str]:
     """Yield the names `name` may stand for, the most exact first (CH-322).
 
     Resumes and alumni lists write "Boston University (BU)", "Boston University, College of
-    Engineering" and "University of Massachusetts at Amherst".
+    Engineering" and "University of Massachusetts at Amherst". What could be another campus or
+    school stays unread: "Indiana University (Kokomo)", "Texas A&M University, Kingsville, TX".
     """
+    by_name = load_table().by_name
     yield norm(name)
-    name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
-    yield norm(name)
+    if short := re.fullmatch(r"(.+?)\s*\(([^)]*)\)\s*", name):
+        entry = by_name.get(norm(short[1]))
+        if entry is not None and by_name.get(norm(short[2])) is entry:
+            yield norm(short[1])
+        return
     yield norm(re.sub(r"\bat\b", " ", name))
     first, _, rest = name.partition(",")
-    if _CITY_AND_STATE.fullmatch(rest.strip()):
-        yield norm(
-            f"{first} {rest.partition(',')[0]}"
-        )  # a campus: "University of Michigan, Flint, MI"
-        yield norm(first)
+    if place := _CITY_AND_STATE.fullmatch(rest):
+        yield norm(f"{first} {place[1]}")  # a campus: "University of Michigan, Flint, MI"
+        entry = by_name.get(norm(first))
+        if entry is not None and entry.city and norm(entry.city) == norm(place[1]):
+            yield norm(first)
+        return
     words = norm(name).split()
     for end in range(len(words) - 1, 0, -1):  # the longest first: a campus
-        part = " ".join(words[end:])
-        if words[:end] in _PLACES and not part.endswith(" school"):
-            continue  # "Illinois College of Optometry" is not the University of Illinois
-        if _PART.fullmatch(part):
-            yield " ".join(words[:end])
+        whole = " ".join(words[:end])
+        entry = by_name.get(whole)
+        sure = entry is not None and (whole == norm(entry.name) or whole in _SURE)
+        if sure and _PART.fullmatch(" ".join(words[end:])):
+            yield whole
 
 
 def _root(entry: Entry) -> str:

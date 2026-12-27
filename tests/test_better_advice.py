@@ -75,6 +75,13 @@ def test_one_school_written_two_ways(one: str, two: str) -> None:
         ("Penn State Behrend School of Business", "Penn State"),
         ("University of Michigan, Dearborn, MI", "University of Michigan"),
         ("University of Massachusetts, Boston, MA", "University of Massachusetts Amherst"),
+        ("Texas A&M University, Kingsville, TX", "Texas A&M University"),
+        ("Indiana University (Kokomo)", "Indiana University"),
+        ("University of South Carolina, Aiken, SC", "University of South Carolina"),
+        ("Albany Law School", "University at Albany"),
+        ("Simmons College of Kentucky", "Simmons University"),
+        ("Southern California College of Optometry", "University of Southern California"),
+        ("Penn College of Technology", "University of Pennsylvania"),
     ],
 )
 def test_two_schools_stay_two(one: str, two: str) -> None:
@@ -146,6 +153,23 @@ def test_you_are_not_told_to_message_yourself(session: Session) -> None:
     ]
 
 
+def test_a_contact_with_your_name_is_still_suggested(session: Session) -> None:
+    company = _company(session)
+    club = "alumni: Robotics Club"
+    session.add_all(
+        [
+            Person(full_name="Robin Sample Jr.", company=company, how_known=club),
+            Person(full_name="Robin Sample Lopez", company=company, how_known=club),
+            Person(full_name="Robin Sample", company=company, how_known=f"my father; {club}"),
+            Person(
+                full_name="Robin Sample", company=company, how_known=club, linkedin_connected=True
+            ),
+        ]
+    )
+    session.commit()
+    assert len(warm_paths(session, company.id, limit=9)) == 4
+
+
 def test_a_linkedin_connection_counts_whichever_list_came_first(
     session: Session, tmp_path: Path
 ) -> None:
@@ -191,6 +215,7 @@ def test_the_upgrade_keeps_the_connections_you_had(tmp_path: Path) -> None:
         ("DTSTART;TZID=America/New_York:20261202T100000", "20261210T045959Z", 2),
         ("DTSTART:20261202T100000", "20261209", 2),
         ("DTSTART:20261202T150000Z", "20261209", 2),
+        ("DTSTART:20261203T000000Z", "20261209", 2),  # 7 p.m. on December 2 in Boston
         ("DTSTART;TZID=America/New_York:20261202T100000", "20261208", 1),
         ("DTSTART;VALUE=DATE:20261202", "20261209", 2),
     ],

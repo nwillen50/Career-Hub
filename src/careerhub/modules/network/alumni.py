@@ -127,9 +127,9 @@ def import_alumni(
         person = _find(people, name, company, email, url, someone_else)
         school = table.get(row, "school")
         title = table.get(row, "title") or None
-        # Only an update of the list that gave them moves someone: another group's may be older, and
-        # a second row in this one may be an earlier job.
-        updated = person is not None and tag in _notes(person.how_known) and person.id not in taken
+        # Only an update of the list that first gave them moves someone: another group's may be
+        # older, and a second row in this one may be an earlier job.
+        updated = person is not None and _first_list(person) == tag and person.id not in taken
         if person is not None and updated and _has_moved(person, company, email, url):
             note_move(person)
             person.company, person.title = company, title
@@ -262,6 +262,11 @@ def _has_moved(person: Person, company: Company, email: str, url: str) -> bool:
     )
 
 
+def _first_list(person: Person) -> str | None:
+    """Return the tag of the first alumni list `person` was in."""
+    return next((n for n in _notes(person.how_known) if n.startswith("alumni: ")), None)
+
+
 def _saved_year(person: Person, tag: str) -> str:
     """Return the class year this group's list gave for `person`, or "".
 
@@ -271,8 +276,7 @@ def _saved_year(person: Person, tag: str) -> str:
     notes = person.notes or ""
     group = re.escape(tag.removeprefix("alumni: "))
     own = re.search(rf"^class year \({group}\): (.+)$", notes, re.MULTILINE)
-    lists = [note for note in _notes(person.how_known) if note.startswith("alumni: ")]
-    first = re.match(r"class year: ([^;\n]+)", notes) if lists[:1] == [tag] else None
+    first = re.match(r"class year: ([^;\n]+)", notes) if _first_list(person) == tag else None
     found = own or first
     return found[1].strip() if found else ""
 
@@ -286,10 +290,13 @@ def _keep_year(person: Person, year: str, tag: str) -> None:
 
 def _another_year(person: Person, year: str, tag: str) -> bool:
     """Say whether this group's list gave `person` another class year ("1998", "BA 1998", "'98")."""
-    ours, theirs = (
-        set(re.findall(r"(?<!\d)(?:19|20)?(\d\d)(?!\d)", text))
-        for text in (_saved_year(person, tag), year)
-    )
+
+    def years(text: str) -> set[str]:
+        """Return the last two digits of each year; in "05/1998" the month is no year."""
+        full = re.findall(r"(?<!\d)(?:19|20)(\d\d)(?!\d)", text)
+        return set(full or re.findall(r"(?<!\d)(\d\d)(?!\d)", text))
+
+    ours, theirs = years(_saved_year(person, tag)), years(year)
     return bool(ours and theirs and not ours & theirs)
 
 

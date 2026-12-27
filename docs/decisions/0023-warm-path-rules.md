@@ -43,4 +43,6 @@ people with no facts, limit, company scoping, company lookup, and the command.
 
 **Changed Dec 27, 2026 (CH-322).** The LinkedIn point comes from a flag every LinkedIn import sets, not from
 where the person was first found, so importing an alumni list first changes nothing. The user is never
-their own warm path: someone with the user's name is left out if they share a school or are on a group's list.
+their own warm path: someone with the
+user's first and last name is left out if they share a school or are on a group's list, and are no LinkedIn
+connection, have no words of the user's own, and were never contacted.
