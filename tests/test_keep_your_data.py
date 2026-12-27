@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,6 +24,7 @@ from careerhub.core.storage import DataMissingError, WrongKeyError, open_databas
 from careerhub.modules.jobs.store import dedupe_key
 from careerhub.modules.network import import_alumni
 from careerhub.profile.linkedin import import_connections
+from careerhub.web.app import create_app, make_session_opener
 
 NOON = datetime(2026, 10, 20, 12, 0, tzinfo=UTC)
 
@@ -206,10 +208,10 @@ def test_an_email_you_corrected_survives_the_next_import(session: Session, tmp_p
     assert person.email == "bo@home.example"
 
 
-def _alumni(session: Session, tmp_path: Path, *rows: str) -> Any:
+def _alumni(session: Session, tmp_path: Path, *rows: str, group: str = "Example College") -> Any:
     path = tmp_path / "alumni.csv"
     path.write_text("\n".join(["Name,Company,Title,Email,Class Year", *rows]) + "\n")
-    return import_alumni(session, path, "Example College")
+    return import_alumni(session, path, group)
 
 
 def test_two_alumni_with_one_name_at_one_employer_stay_two(
@@ -247,3 +249,75 @@ def test_an_updated_alumni_list_moves_a_person_and_an_old_one_does_not_move_them
     assert (report.created, report.moved) == (0, 0) and kim.company.name == "Beta"
     report = _alumni(session, tmp_path, "Kim Poe,Acme,Analyst,,2015")
     assert report.created == 0
+
+
+def test_another_groups_older_list_moves_nobody(session: Session, tmp_path: Path) -> None:
+    beta = "Kim Poe,Beta,Lead,kim@example.com,2015"
+    acme = "Kim Poe,Acme,Analyst,kim@example.com,2015"
+    _alumni(session, tmp_path, beta)
+    for group in ("Business School", "Example College"):
+        rows = acme if group == "Business School" else beta
+        assert _alumni(session, tmp_path, rows, group=group).moved == 0
+    kim = session.scalars(select(Person).where(Person.full_name == "Kim Poe")).one()
+    assert kim.company is not None and kim.company.name == "Beta"
+    # one list with a row for each job, the newest first
+    _alumni(session, tmp_path, beta.replace("Kim", "Lee"), acme.replace("Kim", "Lee"))
+    lee = session.scalars(select(Person).where(Person.full_name == "Lee Poe")).one()
+    assert lee.company is not None and lee.company.name == "Beta"
+
+
+def test_someone_in_two_groups_with_two_class_years_stays_one(
+    session: Session, tmp_path: Path
+) -> None:
+    ba, mba = "Ona Poe,Acme,Analyst,,1998", "Ona Poe,Acme,Analyst,,2004"
+    assert _alumni(session, tmp_path, ba).created == 1
+    for _ in range(3):
+        assert _alumni(session, tmp_path, mba, group="Business School").created == 0
+        assert _alumni(session, tmp_path, ba).created == 0
+    ona = session.scalars(select(Person).where(Person.full_name == "Ona Poe")).one()
+    assert (ona.notes or "").count("class year") == 2
+
+
+def test_two_alumni_with_the_name_of_a_connection_stay_two(
+    session: Session, tmp_path: Path
+) -> None:
+    google = Company(name="Google", name_key="google")
+    session.add(Person(full_name="Wei Chen", company=google, origin="linkedin_export"))
+    session.commit()
+    rows = ("Wei Chen,Google,Engineer,,'15", "Wei Chen,Google,Analyst,,'22")
+    report = _alumni(session, tmp_path, *rows)
+    assert (report.created, report.tagged) == (1, 1)
+    again = _alumni(session, tmp_path, *rows)
+    assert (again.created, again.unchanged) == (0, 2)
+
+
+def test_a_database_moved_away_while_the_app_runs_is_not_replaced(
+    data: Path, store: InMemoryKeyStore
+) -> None:
+    engine = open_database(store, one_connection_per_use=True)
+    with engine.connect():
+        pass
+    for path in data.glob("careerhub.db*"):
+        path.unlink()
+    with pytest.raises(DataMissingError, match="no empty one"), engine.connect():
+        pass
+    assert not list(data.glob("careerhub.db*"))
+
+
+def test_the_app_says_that_its_database_went_missing(data: Path, store: InMemoryKeyStore) -> None:
+    app = create_app("t", 8000, lambda: True, make_session_opener(store), store, lambda: False)
+    page = TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
+    assert page.get("/?t=t").status_code == 200
+    for path in data.glob("careerhub.db*"):
+        path.unlink()
+    reply = page.get("/contacts")
+    assert reply.status_code == 503 and "hub backup list" in reply.text
+    assert not list(data.glob("careerhub.db*"))
+
+
+def test_files_that_are_no_backups_do_not_stop_a_first_start(data: Path) -> None:
+    for path in [*data.glob("careerhub.db*"), *list_backups()]:
+        path.unlink()
+    (data / "backups" / "careerhub-old copy.db").write_text("mine")
+    (data / "backups" / "careerhub-20260101T000000Z.db").touch()  # left by an older version
+    assert people_after_start(InMemoryKeyStore()) == []
