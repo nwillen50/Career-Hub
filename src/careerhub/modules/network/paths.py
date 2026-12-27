@@ -26,6 +26,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import find_companies
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Company, Interaction, Person, utcnow
 from careerhub.modules.network.schools import (
     my_school_aliases,
@@ -88,7 +89,7 @@ def _score(
         reasons.append("LinkedIn connection")
     if last_contact is not None and now - last_contact <= RECENT:
         points += 1
-        days = max(0, (now - last_contact).days)
+        days = max(0, (user_day(now) - user_day(last_contact)).days)
         ago = {0: "today", 1: "1 day ago"}.get(days, f"{days} days ago")
         reasons.append(f"last contact {ago}")
     title = (person.title or "").lower()

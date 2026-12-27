@@ -3,11 +3,11 @@
 `hub nightly --if-plugged-in` skips on battery. That skip is recorded in the run log as step
 `nightly_skip` (it is not a failed run). A second launchd job (`com.careerhub.catchup`) runs
 `hub nightly --catch-up` every 30 minutes; `decide` says whether this is the moment to run the
-full nightly once: tonight's run was skipped for battery, no nightly run has started since, none is
-running now, the Mac is plugged in, and it is before the cutoff (`catchup_until`, local time).
-Anything unclear means do nothing: an unreadable power source is handled by the main job, which
-runs anyway. A nightly that is running (or ran since the skip) blocks a catch-up, and the run lock
-(`core/runlock.py`) makes sure two runs never overlap.
+full nightly once: tonight's run was skipped for battery, no nightly run has finished since (one
+that was cut off is tried once more), none is running now, the Mac is plugged in, and it is before
+the cutoff (`catchup_until`, local time). Anything unclear means do nothing: an unreadable power
+source is handled by the main job, which runs anyway. The run lock (`core/runlock.py`) makes sure
+two runs never overlap.
 """
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ from careerhub.schedule import parse_clock
 
 SKIP_STEP = "nightly_skip"
 NIGHTLY_STEP = "nightly"
-#: A run still marked "running" after this long is taken to be dead, not in progress.
-STALE_RUNNING = timedelta(hours=12)
+#: A catch-up that was cut off is tried again, but not for ever.
+MAX_CUT_OFF = 2
 
 
 @dataclass(frozen=True)
@@ -89,16 +89,20 @@ def decide(session: Session, now: datetime, power: str, settings: Settings) -> C
         past = f"it is past the cutoff ({settings.catchup_until})"
         return CatchUpDecision(False, past if now.astimezone().date() == closes.date() else
                                "tonight's run was not skipped for battery")  # fmt: skip
-    # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded
-    # (`close_interrupted_runs` would otherwise mark it failed).
-    live = session.scalars(
-        select(RunLog).where(RunLog.step == NIGHTLY_STEP, RunLog.status == "running")
-    ).all()
-    if run_is_alive() or any(now - run.started_at < STALE_RUNNING for run in live):
+    # A run that is alive blocks a catch-up whenever it started, even before the skip was recorded.
+    # One that was cut off keeps the status "running", so only the run lock can tell.
+    if run_is_alive():
         return CatchUpDecision(False, "a run is in progress")
-    last = _latest(session, NIGHTLY_STEP)
-    if last is not None and last.started_at >= skip.started_at:
+    since = session.scalars(
+        select(RunLog.status).where(
+            RunLog.step == NIGHTLY_STEP, RunLog.started_at >= skip.started_at
+        )
+    ).all()
+    # None is alive here, so one that still says "running" was cut off (CH-315).
+    if any(status != "running" for status in since):
         return CatchUpDecision(False, "a run has already happened since the skip")
+    if len(since) >= MAX_CUT_OFF:
+        return CatchUpDecision(False, "the catch-up was cut off twice")
     if power != "ac":
         return CatchUpDecision(False, "the Mac is not plugged in" if power == "battery" else
                                "the power source could not be read")  # fmt: skip
