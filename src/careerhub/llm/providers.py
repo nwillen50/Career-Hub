@@ -10,6 +10,7 @@ API keys live in the Keychain under `api_key_name(provider_name)`; use `load_api
 
 from __future__ import annotations
 
+import re
 from contextlib import suppress
 from typing import Any
 
@@ -22,6 +23,12 @@ from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: Seconds to wait for a model before giving up.
 TIMEOUT_SECONDS = 120.0
+#: Cloud models think before they write, and that counts toward the same limit as the answer. This
+#: much is added to every limit, or a long think leaves no room for the answer (CH-318). Only what
+#: is used is billed.
+THINKING_ROOM = 4000
+#: "claude-haiku-5-5" is generation 5. From there on, a Claude model takes an `effort`.
+_CLAUDE = re.compile(r"claude-[a-z]+-(\d+)")
 
 
 class ProviderError(Exception):
@@ -29,8 +36,11 @@ class ProviderError(Exception):
 
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
     provider's name; it defaults to the message. `status` is the HTTP status code when the
-    provider replied at all (the router waits and retries once on 429).
+    provider replied at all (the router waits and retries once on 429). `out_of_credit` marks a
+    429 that no waiting will help.
     """
+
+    out_of_credit = False
 
     def __init__(self, message: str, reason: str | None = None, status: int | None = None) -> None:
         """Keep the message, the short `reason` (the message itself if none) and the `status`."""
@@ -98,6 +108,15 @@ def load_api_key(store: KeyStore, provider_name: str) -> str:
     return key
 
 
+def _says_no_credit(reply: httpx.Response) -> bool:
+    """Say whether a 429 means an empty account, as OpenAI's does (only its code is read)."""
+    try:
+        error = reply.json()["error"]
+        return "insufficient_quota" in (error.get("code"), error.get("type"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class _HttpProvider:
     """Shared plumbing: one JSON POST, with a safe error."""
 
@@ -131,8 +150,11 @@ class _HttpProvider:
             reason = f"request failed ({type(error).__name__})"
             raise ProviderError(f"{self.name}: {reason}", reason) from None
         if reply.status_code != 200:
-            reason = describe_status(reply.status_code)
-            raise ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            no_credit = reply.status_code == 429 and _says_no_credit(reply)
+            reason = "HTTP 429 (no credit)" if no_credit else describe_status(reply.status_code)
+            problem = ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            problem.out_of_credit = no_credit
+            raise problem
         try:
             data: dict[str, Any] = reply.json()
         except ValueError:
@@ -165,6 +187,11 @@ class AnthropicProvider(_HttpProvider):
             "max_tokens": request.max_tokens,
             "messages": [{"role": "user", "content": request.prompt}],
         }
+        generation = _CLAUDE.match(self.model)
+        if generation and int(generation[1]) >= 5:
+            body["max_tokens"] += THINKING_ROOM
+            # Judging one posting needs little thought; older models refuse the setting (ADR-0007).
+            body["output_config"] = {"effort": "low"}
         if request.system:
             body["system"] = request.system
         data = self._post(
@@ -186,6 +213,9 @@ class OpenAIProvider(_HttpProvider):
         """Create the adapter; `base_url` defaults to OpenAI's API."""
         kwargs.setdefault("base_url", "https://api.openai.com/v1")
         super().__init__(name, model, api_key, **kwargs)
+        # Another server may have a small context, which counts the limit too, and refuse the call.
+        at_openai = httpx.URL(self._base_url).host == "api.openai.com"
+        self._thinking_room = THINKING_ROOM if at_openai else 0
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         """Send the request and return the model's text."""
@@ -198,7 +228,7 @@ class OpenAIProvider(_HttpProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                "max_completion_tokens": request.max_tokens,
+                "max_completion_tokens": request.max_tokens + self._thinking_room,
             },
             headers,
         )
@@ -249,7 +279,7 @@ class GoogleProvider(_HttpProvider):
         """Send the request and return the model's text."""
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": request.prompt}]}],
-            "generationConfig": {"maxOutputTokens": request.max_tokens},
+            "generationConfig": {"maxOutputTokens": request.max_tokens + THINKING_ROOM},
         }
         if request.system:
             body["systemInstruction"] = {"parts": [{"text": request.system}]}

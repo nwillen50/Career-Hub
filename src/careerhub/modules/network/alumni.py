@@ -179,7 +179,10 @@ _EMAIL_SHAPE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s.]+")
 _URL_SHAPE = re.compile(r"(?i)(?:https?://)?[\w-]+(?:\.[\w-]+)+(?:[/?#]\S*)?")
 
 
-_PLACEHOLDERS = frozenset({"n/a", "na", "none", "null", "unknown", "tbd", "-", "--", ".", "?"})
+_PLACEHOLDERS = frozenset(
+    ("n/a", "na", "none", "null", "unknown", "tbd", "-", "--", ".", "?")
+    + ("#n/a", "#ref!", "#value!", "#name?", "#div/0!", "#null!", "#num!")  # Excel's own errors
+)
 
 
 def _placeholder(value: str) -> bool:

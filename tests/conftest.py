@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
+
+from careerhub.llm import Router
 
 
 @pytest.fixture(autouse=True)
@@ -13,6 +17,12 @@ def no_real_waiting_between_retries(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "careerhub.modules.jobs.ingest.time", types.SimpleNamespace(sleep=lambda seconds: None)
     )
+    # The router waits after a server error (CH-318). Its default is fixed when it is defined.
+    defaults = tuple(
+        (lambda seconds: None) if value is time.sleep else value
+        for value in Router.__init__.__defaults__ or ()
+    )
+    monkeypatch.setattr(Router.__init__, "__defaults__", defaults)
 
 
 @pytest.fixture(autouse=True)

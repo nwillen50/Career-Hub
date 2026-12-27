@@ -129,7 +129,7 @@ def set_own_words(session: Session, person_id: int, text: str, commit: bool = Tr
 
 #: What a typed email or phone number may look like (loose on purpose: people type many forms).
 _EMAIL = re.compile(r"[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+")
-_PHONE = re.compile(r"\+?[0-9][0-9 ().\-]{4,38}[0-9]")
+_PHONE = re.compile(r"\+?[0-9(][0-9 ().\-]{4,38}[0-9]")
 
 
 def set_contact_details(

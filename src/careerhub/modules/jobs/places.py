@@ -108,6 +108,9 @@ FOREIGN_CITIES = {
     "copenhagen": "DK", "oslo": "NO", "helsinki": "FI", "warsaw": "PL", "tel aviv": "IL",
     "toronto": "CA", "vancouver": "CA", "montreal": "CA", "bangalore": "IN", "bengaluru": "IN",
     "mumbai": "IN", "hyderabad": "IN", "tokyo": "JP", "singapore": "SG", "sydney": "AU",
+    "pune": "IN", "chennai": "IN", "gurgaon": "IN", "gurugram": "IN", "noida": "IN",
+    "kolkata": "IN", "new delhi": "IN", "herzliya": "IL", "haifa": "IL", "jerusalem": "IL",
+    "stuttgart": "DE", "bogota": "CO", "medellin": "CO",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
 #: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
@@ -206,7 +209,9 @@ def parse_place(text: str) -> Place:
     # Region wording alone ("Europe", "EMEA") is a region without a country.
     if len(parts) == 1 and parts[0].lower() in REGIONS:
         return Place(original, region=REGIONS[parts[0].lower()])
-    country = _country_of(parts[-1]) if len(parts) > 1 or len(parts[-1]) > 2 else None
+    alone = parts[-1].replace(".", "")  # "US" and "UK" are countries, "CA" and "DE" states too
+    named = len(parts) > 1 or len(alone) > 2 or _state_code(alone.upper()) is None
+    country = _country_of(alone if len(parts) == 1 else parts[-1]) if named else None
     if len(parts) == 1:
         only = parts[0]
         if country:
@@ -215,7 +220,7 @@ def parse_place(text: str) -> Place:
             return Place(original, region=state, country="US")
         return Place(original, city=only if only.lower() not in REGIONS else None)
     city, last = parts[0], parts[-1]
-    ambiguous = len(last) == 2 and last.upper() in COUNTRIES
+    ambiguous = len(last) == 2 and last.upper() in COUNTRIES and last.upper() != "US"
     if ambiguous:
         foreign = FOREIGN_CITIES.get(city.lower())
         state, province = _state_code(last), _province_code(last)
@@ -225,6 +230,10 @@ def parse_place(text: str) -> Place:
             return Place(original, city=city, region=state, country="US")
         return Place(original, city=city, region=province or state, country=None)
     if country:
+        whole = (_state_code(city) if country == "US" else _province_code(city)) or ""
+        a_city = ("", "NY", "WA")  # "New York, USA" and "Washington, USA" are the cities
+        if len(parts) == 2 and len(city) > 2 and country in ("US", "CA") and whole not in a_city:
+            return Place(original, region=whole, country=country)
         region = parts[1] if len(parts) > 2 else None
         return Place(original, city=city, region=region, country=country)
     state, province = _state_code(last), _province_code(last)
@@ -316,8 +325,13 @@ def city_country(city: str | None) -> str | None:
 
 
 def state_code(region: str | None) -> str | None:
-    """Return a US state's code for "MA" or "Massachusetts", and any other region as it is."""
-    return (_state_code(region) or region) if region else None
+    """Return the code of a US state or Canadian province, for its name or its code.
+
+    None also for any other region: "Bayern" and "Bavaria" are one place, and "Suffolk County" says
+    nothing about the state, so a region that isn't on the list must never rule a place out.
+    """
+    plain = (region or "").replace(".", "").strip()
+    return (_state_code(plain) or _province_code(plain)) if plain else None
 
 
 def may_be_in(place: Place, country: str) -> bool:

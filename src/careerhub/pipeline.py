@@ -43,9 +43,15 @@ from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
-from careerhub.llm.catalog import ollama_is_running, with_catalog
+from careerhub.llm.catalog import PERSONAL_TASKS, ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
-from careerhub.llm.setup import NoRoute, RouterSetup, build_router, routes_for
+from careerhub.llm.setup import (
+    NoRoute,
+    RouterSetup,
+    build_router,
+    refused_routes,
+    routes_for,
+)
 from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs import (
     FetchError,
@@ -58,6 +64,7 @@ from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.manual import clean_pasted_again
 from careerhub.modules.jobs.scoring import (
     ScoringError,
     profile_snapshot,
@@ -67,11 +74,12 @@ from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.modules.jobs.todo import jobs_to_prepare
+from careerhub.modules.jobs.tries import Postponed
 from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
-from careerhub.profile.facts import accepted_facts
+from careerhub.profile.facts import accepted_facts, education_in
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
@@ -242,6 +250,8 @@ def _run(
     if not light:
         report.cache_pruned = ResponseCache(sessions, settings.cache_ttl_days).prune()
     setup = build_router(settings, store, sessions, client, run_id)
+    # Nobody is waiting at night. What a midday refresh can't read, the night does.
+    setup.router.patient = not light
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
@@ -266,6 +276,10 @@ def _run(
             report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
     if not report.sources_ok and not report.sources_failed:
         report.notes.append("no job source is approved yet; approve one on System status")
+    try:
+        clean_pasted_again(session)
+    except ProfileFileError:
+        session.rollback()  # the same mistake ends the run below, once the boards are saved
     ghosted = mark_ghosted(session, settings.ghost_after_days)
     if ghosted:
         report.notes.append(
@@ -346,6 +360,10 @@ def _understand_and_rank(
     eligibility = (
         eligibility_from(doc, preferences, _accepted_education(session)) if doc else Eligibility()
     )
+    if doc is not None and not doc.has_real_name:
+        # The name is removed from everything a model reads. With none to look for, the resume
+        # would be sent with it, so nothing about the user is sent (CH-319).
+        doc, no_scoring = None, "put your own name in profile.md, so no model sees it"
     if not light and (doc is None or rubric is None) and current_readiness(session).on:
         report.problems.append(f"scoring skipped: {no_scoring}")
     try:
@@ -362,6 +380,13 @@ def _understand_and_rank(
     except NoRoute:
         score_routes = []
         report.problems.append("scoring skipped: no usable model for 'score'")
+    refused = {name for task in PERSONAL_TASKS for name in refused_routes(settings, task)}
+    if refused and not light:
+        report.notes.append(
+            "not used for personal tasks, as it may train on your data: "
+            f"{', '.join(sorted(refused))} (if it does not, set trains_on_data to false for it "
+            "in settings.json)"
+        )
     readiness = current_readiness(session, settings.profile_min_skills)
     if not readiness.on and not light:
         # Ingesting, understanding and filtering are cheap, so they run; scoring and tailoring wait.
@@ -373,7 +398,7 @@ def _understand_and_rank(
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()
     step = "reading"
-    failures = 0
+    failures = postponed = 0
     # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
     scoring = readiness.on and not light
     epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
@@ -409,7 +434,8 @@ def _understand_and_rank(
             if not assessment.filter_passed:
                 report.filtered_out += 1
                 continue
-            if "reading" in paused and not job.structured_fields.get("fields"):
+            no_reading = "reading" in paused or not extract_routes
+            if no_reading and not job.structured_fields.get("fields"):
                 continue  # it is scored once it has been read
             step = "scoring"
             if (
@@ -438,12 +464,19 @@ def _understand_and_rank(
             )
         except (ValidationFailed, ScoringError, ProviderError):
             failures += 1
+        except Postponed:
+            postponed += 1
         except Exception as caught:  # one job's surprise must not cost the rest (CH-229)
             session.rollback()
             _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
+    if postponed:
+        report.problems.append(
+            f"{postponed} jobs could not be scored on several nights; each is tried again "
+            "within a week, or once its posting or your profile changes"
+        )
     if jobs and report.filtered_out == len(jobs):
         report.notes.append(
             f"your filters removed all {len(jobs)} open jobs; Browse can show each with its reason"
@@ -452,8 +485,8 @@ def _understand_and_rank(
         return
     if doc is not None:
         _extract_profile_facts(session, setup, settings, doc, report)
-    if doc is not None and "scoring" not in paused and readiness.on:
-        _tailor_top_jobs(session, setup, settings, doc, report)
+    if doc is not None and readiness.on:
+        _tailor_top_jobs(session, setup, settings, doc, report, epoch)
     pick_for(
         session,
         utcnow().astimezone(ZoneInfo(settings.timezone)).date(),
@@ -518,8 +551,7 @@ def profile_epoch(
 
 def _accepted_education(session: Session) -> list[EducationFact]:
     """Return the education entries from the user's accepted resume and transcript facts."""
-    facts = accepted_facts(session)
-    return [e for e in facts.education if e.degree or e.level] if facts else []
+    return education_in(accepted_facts(session))
 
 
 def _tailor_top_jobs(
@@ -528,6 +560,7 @@ def _tailor_top_jobs(
     settings: Settings,
     doc: ProfileDoc,
     report: NightlyReport,
+    epoch: int | None = None,
 ) -> None:
     """Write tailoring notes for the jobs the user chose and the ones on Today.
 
@@ -547,7 +580,6 @@ def _tailor_top_jobs(
         report.problems.append("tailoring skipped: the resume could not be read (hub profile show)")
         return
     failures = 0
-    epoch = profile_epoch(session, settings, doc, load_preferences())
     for job, _assessment in jobs_to_prepare(session, MAX_JOBS):
         try:
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):
@@ -562,6 +594,8 @@ def _tailor_top_jobs(
             return
         except (ValidationFailed, ProviderError):
             failures += 1
+        except Postponed:
+            continue  # said on the nights it failed
         except Exception as caught:
             session.rollback()
             _LOG.warning("tailoring job %d failed unexpectedly: %s", job.id, _describe(caught))
