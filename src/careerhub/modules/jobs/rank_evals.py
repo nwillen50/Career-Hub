@@ -36,7 +36,10 @@ from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters
 from careerhub.modules.jobs.scoring import ScoringError, score_job
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
-from careerhub.profile.models import HardConstraints, ProfileDoc
+from careerhub.profile.eligibility import eligibility_from
+from careerhub.profile.extract import ProfileFacts
+from careerhub.profile.facts import education_in
+from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Rubric
 
 Label = Literal["great", "okay", "no"]
@@ -134,8 +137,14 @@ def run_ranking_eval(
     constraints: HardConstraints,
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
+    preferences: Preferences | None = None,
+    facts: ProfileFacts | None = None,
 ) -> RankingReport:
-    """Run every labeled posting through extraction, filters, and scoring, then measure."""
+    """Run every labeled posting through extraction, filters, and scoring, then measure.
+
+    With the user's `preferences` and accepted `facts` it is what the nightly run does: work
+    authorization, degree and company aliases count too (CH-318).
+    """
     engine = create_engine("sqlite://")  # in memory: this data never reaches the user's database
     Base.metadata.create_all(engine)
     report = RankingReport(total=len(cases))
@@ -155,7 +164,16 @@ def run_ranking_eval(
         for case in cases:
             job = session.scalars(select(Job).where(Job.external_id == case.id)).one()
             scores[case.id] = _run_one(
-                session, router, job, doc, rubric, constraints, extract_routes, score_routes
+                session,
+                router,
+                job,
+                doc,
+                rubric,
+                constraints,
+                extract_routes,
+                score_routes,
+                preferences,
+                facts,
             )
             assessment = session.scalars(
                 select(Assessment).where(Assessment.job_id == job.id)
@@ -177,6 +195,8 @@ def _run_one(
     constraints: HardConstraints,
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
+    preferences: Preferences | None = None,
+    facts: ProfileFacts | None = None,
 ) -> float | None:
     """Run one job through the pipeline; return its score, or None if filtered or unscorable."""
     try:
@@ -185,11 +205,13 @@ def _run_one(
         if isinstance(error, ProviderError) and not blames_request(error):
             raise  # the model is down, which says nothing about this posting
         # filters and scoring still work without extracted fields
-    assessment = assess_filters(session, job, constraints)
+    me = eligibility_from(doc, preferences, education_in(facts))
+    aliases = preferences.alias_keys() if preferences else {}
+    assessment = assess_filters(session, job, constraints, me, aliases)
     if not assessment.filter_passed:
         return None
     try:
-        score_job(session, router, job, doc, rubric, score_routes)
+        score_job(session, router, job, doc, rubric, score_routes, preferences, None, facts)
     except (ValidationFailed, ScoringError):
         return None
     except ProviderError as error:

@@ -43,3 +43,9 @@ matching by email and URL, skipped rows, column variants, bad files, find and ta
 
 - The tag text is a convention (`alumni: ...`) that CH-73 reads; users can write their own.
 - Real alumni lists come from Nicholas (CH-9); terms of each source apply to him, not the code.
+
+**Changed Dec 27, 2026 (CH-321).** An updated copy of a list moves someone it already named to their new
+employer when the email or profile link matches (a name alone is not enough). Another group's list moves
+nobody, as it may be older. In one list, a namesake with another class year or another email is another
+person; the year is kept for each group, so a BA and an MBA in two lists stay one person. A list with one
+row for each degree, and no email or link, does give two people.

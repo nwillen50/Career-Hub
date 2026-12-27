@@ -62,9 +62,6 @@ def set_scoring(on: bool, today: date) -> None:
 
 
 #: The name in the starter `docs/examples/profile.md`.
-STARTER_NAME = "YOUR NAME"
-
-
 def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS) -> list[str]:
     """List what the profile still lacks (empty when it is ready). Never reads document text out."""
     missing: list[str] = []
@@ -75,12 +72,13 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
     facts = accepted_facts(session) if session is not None else None
     if doc is None:
         return [
-            "profile.md is missing: create it so Career Hub knows who you are (see docs/setup.md)"
+            "profile.md is missing: press Edit beside About you on the Profile page, so Career Hub "
+            "knows who you are"
         ]
-    if doc.name.strip().upper() == STARTER_NAME:
+    if not doc.has_real_name:
         missing.append(
-            "Name: replace YOUR NAME in profile.md with your own, so it can be removed from your "
-            "resume before a model sees it"
+            "Name: put your own name in profile.md (name: at the top), so it can be removed "
+            "from your resume before a model sees it"
         )
     skills = {s.strip().lower() for s in doc.skills if s.strip()}
     if facts:
@@ -113,10 +111,10 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
             "Resume: put a resume Career Hub can read in inputs/resume (a scanned PDF has no text; "
             "export a text PDF or use .docx)"
         )
-    if preferences is None or not preferences.hard_constraints.locations:
+    if preferences is None:  # no places in it means anywhere, as the rules form says (CH-320)
         missing.append(
-            "Locations: list where you would work under locations in preferences.yaml "
-            "(work modes such as remote default to all allowed)"
+            "Your rules: preferences.yaml is missing. Press Edit beside your rules on the Profile "
+            "page and say where you would work"
         )
     try:
         has_rubric = load_rubric() is not None
@@ -126,7 +124,7 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
         if not has_rubric:
             missing.append(
                 "Rubric: rubric.yaml is missing. It lists what makes a job a good fit, and scoring "
-                "needs it. Copy docs/examples/rubric.yaml to start"
+                "needs it. Press Use the starter criteria on the Profile page"
             )
     return missing
 

@@ -90,6 +90,9 @@ def import_connections(
             # from another list. On its own people a blank company means they left the job.
             ours = ("email", "profile_url") if person.origin == ORIGIN else tuple(wanted)
             wanted.update({f: getattr(person, f) for f in ours if wanted[f] is None})
+            # Nothing says whether you typed the saved email or an import did, so it stays: people
+            # leave an old work address on LinkedIn for years (CH-321).
+            wanted["email"] = person.email or wanted["email"]
         if person is None:
             person = Person(full_name=name, origin=ORIGIN, **wanted)
             session.add(person)

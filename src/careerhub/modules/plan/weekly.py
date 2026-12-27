@@ -5,7 +5,8 @@ blocks on the calendar after the user approves is a later feature).
 
 Rules:
 
-- Tasks are placed most urgent first: soonest deadline, then highest fit score.
+- Jobs the user marked Interested get the week's budget first, then the ones that are only ranked.
+- Within the budget, tasks are placed most urgent first: soonest deadline, then highest fit score.
 - Each task goes in the earliest free gap that can hold it, and never past its deadline.
 - Total planned time never exceeds the weekly budget, and no single day gets more than half of it,
   so work spreads across the week instead of piling into one day.
@@ -14,7 +15,7 @@ Rules:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import select
@@ -48,6 +49,8 @@ class PlanTask:
     #: What kind of work it is, and for which job, so a kept plan can follow it (CH-241).
     kind: str = "apply"
     job_id: int | None = None
+    #: The user marked the job Interested, so it goes before jobs that are only ranked.
+    chosen: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,18 +94,53 @@ def plan_week(
     daily_share: float = DEFAULTS.daily_share,
 ) -> WeekPlan:
     """Place `tasks` into the `free` gaps without passing the budget. See the module rules."""
+
+    def urgency(task: PlanTask) -> tuple[bool, datetime, bool, float]:
+        due = task.due or datetime.max.replace(tzinfo=UTC)
+        return task.due is None, due, not task.chosen, -task.priority
+
+    chosen_first = sorted(tasks, key=lambda task: (not task.chosen, *urgency(task)))
+    picked: list[PlanTask] = []
+    for task in chosen_first:
+        if sum(t.minutes for t in picked) + task.minutes <= budget_minutes:
+            picked.append(task)
+    # A job due today goes before one with no deadline, when the budget has room for both (CH-315).
+    by_deadline = [
+        *sorted(picked, key=urgency),
+        *(task for task in chosen_first if task not in picked),
+    ]
+    plan = _place(by_deadline, free, budget_minutes, zone, daily_share)
+    if any(missed.task.chosen for missed in plan.unplaced):
+        other = _place(chosen_first, free, budget_minutes, zone, daily_share)
+        if not _chosen(other) <= _chosen(plan):
+            return other  # no ranked job may take the place of one the user chose
+    return plan
+
+
+def _chosen(plan: WeekPlan) -> set[PlanTask]:
+    """Return the planned tasks for jobs the user chose."""
+    return {block.task for block in plan.blocks if block.task.chosen}
+
+
+def _place(
+    ordered: list[PlanTask],
+    free: list[Interval],
+    budget_minutes: int,
+    zone: tzinfo,
+    daily_share: float,
+) -> WeekPlan:
+    """Give each task, in this order, the earliest free time it fits in."""
     plan = WeekPlan(budget_minutes)
     gaps = sorted(free, key=lambda gap: gap.start)
     cursors = [gap.start for gap in gaps]
     per_day: dict[date, int] = {}
     # The cap spreads work across days, but must never be smaller than the longest task.
-    daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in tasks), 0)
-    ordered = sorted(
-        tasks, key=lambda t: (t.due is None, t.due or datetime.max.replace(tzinfo=UTC), -t.priority)
-    )
+    daily_cap = max(int(budget_minutes * daily_share), *(t.minutes for t in ordered), 0)
     for task in ordered:
         if plan.planned_minutes + task.minutes > budget_minutes:
-            plan.unplaced.append(Unplaced(task, "the weekly time budget is used up"))
+            left = plan.planned_minutes < budget_minutes
+            why = "is too short for it now" if left else "is used up"
+            plan.unplaced.append(Unplaced(task, f"the weekly time budget {why}"))
             continue
         spot = _find_spot(task, gaps, cursors, per_day, daily_cap, zone)
         if isinstance(spot, str):
@@ -215,9 +253,12 @@ def build_tasks(
     waiting: list[tuple[Job, float, datetime | None]] = [
         (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
     ]
+    chosen_at: dict[str, int] = {}
     for job in chosen:  # one with no score yet, or that no longer passes the filters
         due = _deadline(job.structured_fields, zone)
         if job.dedupe_key not in known and job.id not in done and (due is None or due >= now):
+            if chosen_at.setdefault(job.dedupe_key, job.source_id) != job.source_id:
+                continue  # the same job, chosen at another site too (CH-303)
             waiting.append((job, 0.0, due))
     wanted = {job.dedupe_key for job in chosen}
     week = now + timedelta(days=7)
@@ -228,8 +269,11 @@ def build_tasks(
         )
     )
     for job, score, due in waiting[: plan.tasks_per_plan]:
+        mine = job.dedupe_key in wanted
         label = f"{job.title} at {job.company.name}"
-        tasks.append(PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id))
+        tasks.append(
+            PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id, mine)
+        )
         contacts = [p for p in warm_paths(session, job.company_id, limit=1) if p.strength > 0]
         if not contacts or job.company_id in messaged:
             continue
@@ -239,12 +283,14 @@ def build_tasks(
         early = end_of_day(eve, zone) if eve else None
         title = f"Message {contacts[0].name} about {job.company.name}"
         minutes = plan.outreach_minutes
-        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id)
+        task = PlanTask(title, minutes, score + 1, early, "outreach", job.id, mine)
         # One message covers every job at the company: keep the one that is due first, among those
         # that can still be sent in time.
         other = outreach.get(job.company_id)
         if other is None or _message_order(task, now) < _message_order(other, now):
-            outreach[job.company_id] = task
+            other, task = task, other or task
+        # It serves the job the user chose too, so it keeps that job's place in the week.
+        outreach[job.company_id] = replace(other, chosen=other.chosen or task.chosen)
     tasks += outreach.values()
     return tasks
 
@@ -275,5 +321,5 @@ def _deadline(structured: dict[str, object], zone: tzinfo) -> datetime | None:
     raw = fields.get("deadline") if isinstance(fields, dict) else None
     try:
         return end_of_day(date.fromisoformat(str(raw)), zone) if raw else None
-    except ValueError:
+    except (ValueError, OverflowError):  # "9999-12-31", for "open until filled"
         return None

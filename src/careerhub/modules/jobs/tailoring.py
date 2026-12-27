@@ -25,6 +25,8 @@ from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.scoring import profile_text
+from careerhub.modules.jobs.tries import limited_tries
+from careerhub.profile.contact_names import request_without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.models import ProfileDoc
@@ -85,7 +87,10 @@ def tailor_job(
     routes: Sequence[str],
     profile_epoch: int | None = None,
 ) -> TailoringNotes | None:
-    """Write and save tailoring notes. Returns None if the job isn't scored or is up to date."""
+    """Write and save tailoring notes. Returns None if the job isn't scored or is up to date.
+
+    Raises `Postponed` when the same question failed several nights.
+    """
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None or assessment.fit_score is None:
         return None  # only scored (shortlisted) jobs get notes
@@ -103,9 +108,13 @@ def tailor_job(
     saved = assessment.tailoring or {}
     if saved.get("prompt_version") == PROMPT_VERSION and saved.get("resume_sha256") == digest:
         return None
-    notes, response = complete_validated_detailed(
-        router, build_request(job, doc, resume, facts), TailoringNotes, routes
-    )
+    with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, list(routes)):
+        notes, response = complete_validated_detailed(
+            router,
+            request_without_contacts(session, build_request(job, doc, resume, facts)),
+            TailoringNotes,
+            routes,
+        )
     assessment.tailoring = {
         "notes": notes.model_dump(),
         "prompt_version": PROMPT_VERSION,
