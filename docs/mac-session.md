@@ -26,17 +26,19 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 2. Model keys (CH-54, owned by Nicholas)
 
-- [ ] `uv run hub models list` then `uv run hub models add <anthropic|openai|gemini> --tier free`
-  (or `paid`). It asks for the key; paste it at the prompt only. Success: the key shows up in
+- [ ] `uv run hub models list` then `uv run hub models add <anthropic|openai|gemini>`
+  (for gemini only, add `--tier free` or `--tier paid`). It asks for the key; paste it at the prompt only. Success: the key shows up in
   Keychain Access, never in `settings.json`, never printed.
 - [ ] `uv run hub models routes` shows each task on the model you expect.
 - [ ] `uv run hub cache clear` prints how many saved answers it deleted.
 
 ## 3. Nightly job with launchd (ADR for CH-71)
 
-- [ ] `uv run hub schedule install` writes `~/Library/LaunchAgents/<label>.plist` (mode 644) and
-  prints two `launchctl` commands.
-- [ ] Run the printed `launchctl bootstrap gui/<uid> <plist>` command. Success: no error.
+- [ ] `uv run hub schedule install` writes one `~/Library/LaunchAgents/<label>.plist` (mode 644) for each
+  job (`com.careerhub.nightly`, `com.careerhub.notify` and `com.careerhub.catchup`, unless your settings turn one
+  off or add one) and prints `launchctl` commands for each.
+- [ ] Run each printed `launchctl bootstrap gui/<uid> <plist>` command. Success: no error. In the steps below,
+  `<label>` is `com.careerhub.nightly`.
 - [ ] `launchctl print gui/$(id -u)/<label>` shows the job. Then
   `launchctl kickstart gui/$(id -u)/<label>` runs it now. Success: the shortlist page is
   written and the log shows a finished run with no errors.
@@ -78,7 +80,7 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 ## 6. The local web app and attention (CH-138 to CH-147)
 
 - [ ] `uv run hub demo` makes `~/Library/Application Support/CareerHubDemo` and prints a link. Success:
-  every page shows the "Demo data" strip, about 30 invented jobs are on Today and Tracker, and
+  every page shows the "Demo data" strip, about 30 invented jobs are in Browse, the best few on Today, and
   nothing in `~/Library/Application Support/CareerHub` changed. `hub demo --reset` rebuilds it.
 
 - [ ] `uv run hub web` prints a link like `http://127.0.0.1:8765/?t=...`. Open it in your browser.
@@ -163,8 +165,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Run `uv run hub nightly` on your real data. Success: the summary says how many postings the
   title, company and place filters dropped before any model read them, and the rest are read
   target companies first.
-- [ ] If a free model hits its daily cap, the summary says so (for example "Gemini free daily limit
-  reached: N postings wait for tomorrow") and the next night picks them up. Compare the cap with
+- [ ] If a free model hits its daily cap, the summary says so ("N jobs wait for tomorrow: a model's
+  daily limit was reached") and the next night picks them up. Compare the cap with
   your Google AI Studio dashboard; the catalog's 8 per minute and 250 per day are estimates, so
   correct `catalog.json` if they differ.
 - [ ] Run `uv run hub nightly` a second time the same day (CH-220, CH-222). Success: the second run

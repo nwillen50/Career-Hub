@@ -15,7 +15,7 @@ from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.llm.commands import models_check
 from careerhub.llm.fake import FakeProvider
-from careerhub.llm.providers import OpenAIProvider, ProviderError
+from careerhub.llm.providers import GoogleProvider, OpenAIProvider, ProviderError
 from careerhub.llm.router import RateLimit, Router
 from careerhub.llm.types import LLMRequest, PrivacyTier
 from careerhub.llm.validated import complete_validated
@@ -48,6 +48,21 @@ def test_each_status_has_a_short_reason_and_no_body(status: int, reason: str) ->
         OpenAIProvider("o", "m", KEY, client=failing_client(status)).complete(REQUEST)
     assert raised.value.reason == reason
     assert KEY not in str(raised.value)
+
+
+def test_googles_answer_to_a_wrong_key_is_told_as_that() -> None:
+    """CH-320: a mistyped key was called "often no credit", on a free key that needs none."""
+    error = {"code": 400, "message": KEY, "details": [{"reason": "API_KEY_INVALID"}, {}]}
+    replies = [{"error": error}, {"error": {"details": "odd"}}, {"error": {"details": ["odd"]}}]
+    reasons = []
+    for reply in replies:
+        answer = httpx.Response(400, json=reply)
+        client = httpx.Client(transport=httpx.MockTransport(lambda r, answer=answer: answer))
+        with pytest.raises(ProviderError) as raised:
+            GoogleProvider("g", "m", KEY, client=client).complete(REQUEST)
+        assert KEY not in str(raised.value)
+        reasons.append(raised.value.reason)
+    assert reasons == ["HTTP 401 (key rejected)", *["HTTP 400 (often no credit)"] * 2]
 
 
 def test_a_network_failure_reason_names_only_the_error_type() -> None:

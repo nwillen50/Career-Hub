@@ -14,6 +14,7 @@ from careerhub import pipeline
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.llm import LLMRequest, LLMResponse, PrivacyTier, Router
+from careerhub.llm.catalog import shown_route, with_catalog, without_key
 from careerhub.llm.fake import FakeProvider
 from careerhub.llm.providers import (
     THINKING_ROOM,
@@ -265,3 +266,41 @@ def test_a_forbidden_second_model_does_not_end_scoring_at_the_first_hiccup(
     report = run_nightly(env[0], store, settings, client, test_pipeline.NOW)
     assert report.scored == 4 and not any("may not see" in p for p in report.problems)
     assert any("may train on your data: mine" in note for note in report.notes)
+
+
+def test_jobs_past_a_daily_limit_wait_for_tomorrow_and_are_no_failures(env: Any) -> None:
+    """CH-320: a healthy night that reached Gemini's limit looked like a broken one."""
+    local = {"kind": "local", "model": "m"}
+    raw = {
+        "providers": [{"name": "free", "requests_per_day": 2, **local}, {"name": "off", **local}],
+        "model_routes": {"extract": ["free", "off"]},
+    }
+    raw["providers"][1]["base_url"] = "http://localhost:9"  # type: ignore[index]
+    postings = [
+        {**test_pipeline.BOARD["jobs"][0], "id": n, "title": f"ML Engineer {n}", "content": f"{n}"}
+        for n in range(1, 6)
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json={"jobs": postings})
+        if request.url.port == 9:
+            raise httpx.ConnectError("not running")
+        reply = {"choices": [{"message": {"content": test_pipeline.EXTRACT}}]}
+        return httpx.Response(200, json=reply)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    settings = Settings.model_validate(raw)
+    report = run_nightly(env[0], InMemoryKeyStore(), settings, client, test_pipeline.NOW)
+    assert report.extracted == 2
+    assert any(note.startswith("3 jobs wait for tomorrow") for note in report.notes)
+    assert not any("could not be" in problem for problem in report.problems)
+
+
+def test_a_local_model_that_is_off_is_not_said_to_lack_a_key() -> None:
+    mine = {"name": "mine", "kind": "openai", "model": "x"}
+    routes = {"extract": ["local-8b", "mine"]}
+    settings = Settings.model_validate({"providers": [mine], "model_routes": routes})
+    setup = with_catalog(settings, InMemoryKeyStore(), lambda: False)
+    keyless = without_key(setup.settings, InMemoryKeyStore())
+    assert shown_route(setup, "extract", keyless) == "local-8b (not running) -> mine (no key)"

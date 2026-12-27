@@ -145,8 +145,8 @@ redaction; what you typed in `profile.md` wins. See
 ## Readiness (`readiness.py`)
 
 Scoring and tailoring stay off until `hub profile ready` passes its checklist (education with an
-expected graduation, at least 1 skill (`profile_min_skills`, ADR 0044), interests or About, a readable resume, locations in
-`preferences.yaml`, a rubric; accepted resume facts count). `hub profile ready --off` switches it off
+expected graduation, at least 1 skill (`profile_min_skills`, ADR 0044), interests or About, a readable resume, a
+`preferences.yaml` (its places may be empty: anywhere), a rubric; accepted resume facts count). `hub profile ready --off` switches it off
 again while you make big changes. Until it is on, `hub nightly` still ingests, reads, and filters, and
 the shortlist page says what is missing. See [ADR-0037](../../../docs/decisions/0037-profile-readiness.md).
 

@@ -23,7 +23,7 @@ from pydantic import BaseModel, ValidationError
 
 from careerhub.llm.cost import BudgetExceeded
 from careerhub.llm.providers import ProviderError
-from careerhub.llm.router import Benched, Router
+from careerhub.llm.router import Benched, DailyLimitReached, Router
 from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: A model sometimes wraps JSON in a ```json fence; accept that.
@@ -152,7 +152,10 @@ def complete_validated_detailed[T: BaseModel](
                 if note not in router.skipped:  # once per run; the run summary counts repeats
                     logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
                 router.skipped.append(note)
-                unavailable = error
+                if not isinstance(unavailable, DailyLimitReached) or isinstance(
+                    error, BudgetExceeded
+                ):  # "waits for tomorrow" says more than a spare model that isn't running
+                    unavailable = error
                 if isinstance(error, Benched):
                     benched.append(error)
                 break  # try the next provider

@@ -111,10 +111,10 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
             "Resume: put a resume Career Hub can read in inputs/resume (a scanned PDF has no text; "
             "export a text PDF or use .docx)"
         )
-    if preferences is None or not preferences.hard_constraints.locations:
+    if preferences is None:  # no places in it means anywhere, as the rules form says (CH-320)
         missing.append(
-            "Locations: list where you would work under locations in preferences.yaml "
-            "(work modes such as remote default to all allowed)"
+            "Your rules: preferences.yaml is missing. Press Edit beside your rules on the Profile "
+            "page and say where you would work"
         )
     try:
         has_rubric = load_rubric() is not None

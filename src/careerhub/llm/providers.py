@@ -117,6 +117,15 @@ def _says_no_credit(reply: httpx.Response) -> bool:
         return False
 
 
+def _says_bad_key(reply: httpx.Response) -> bool:
+    """Say whether a 400 means a wrong key, as Google's does (only its code is read)."""
+    try:
+        details = reply.json()["error"]["details"]
+        return any(item.get("reason") == "API_KEY_INVALID" for item in details)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class _HttpProvider:
     """Shared plumbing: one JSON POST, with a safe error."""
 
@@ -151,8 +160,11 @@ class _HttpProvider:
             raise ProviderError(f"{self.name}: {reason}", reason) from None
         if reply.status_code != 200:
             no_credit = reply.status_code == 429 and _says_no_credit(reply)
-            reason = "HTTP 429 (no credit)" if no_credit else describe_status(reply.status_code)
-            problem = ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            status = reply.status_code
+            if status == 400 and _says_bad_key(reply):
+                status = 401  # so it is told, and treated, as any other rejected key
+            reason = "HTTP 429 (no credit)" if no_credit else describe_status(status)
+            problem = ProviderError(f"{self.name}: {reason}", reason, status)
             problem.out_of_credit = no_credit
             raise problem
         try:

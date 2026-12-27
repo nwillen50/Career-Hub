@@ -45,6 +45,7 @@ from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.catalog import PERSONAL_TASKS, ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
+from careerhub.llm.router import DailyLimitReached
 from careerhub.llm.setup import (
     NoRoute,
     RouterSetup,
@@ -395,7 +396,7 @@ def _understand_and_rank(
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()
     step = "reading"
-    failures = postponed = 0
+    failures = postponed = tomorrow = 0
     # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
     scoring = readiness.on and not light
     epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
@@ -459,6 +460,8 @@ def _understand_and_rank(
             report.problems.append(
                 f"{step} skipped: a {task!r} provider may not see this data; check model_routes"
             )
+        except DailyLimitReached:  # nothing went wrong with the job (CH-320)
+            tomorrow += 1
         except (ValidationFailed, ScoringError, ProviderError):
             failures += 1
         except Postponed:
@@ -469,6 +472,11 @@ def _understand_and_rank(
             failures += 1
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
+    if tomorrow:
+        report.notes.append(
+            f"{tomorrow} jobs wait for tomorrow: a model's daily limit was reached, and no other "
+            "model could take over"
+        )
     if postponed:
         report.problems.append(
             f"{postponed} jobs could not be scored on several nights; each is tried again "
