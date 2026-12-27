@@ -58,6 +58,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   (`requestFullAccessToEventsWithCompletion_` on macOS 14 and later). Record the result in
   ADR-0040.
 
+- [ ] CH-322: with the Birthdays or a holiday calendar on in Apple Calendar, open Plan. Success: a day with a birthday or
+  holiday still gets suggested blocks. If a whole day is empty, note which calendar it was.
+
 ## 5. End to end on real data
 
 - [ ] Fill in About you and your rules on the Profile page, press **Use the starter criteria**, and put your
