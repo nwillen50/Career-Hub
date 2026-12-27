@@ -15,6 +15,7 @@ from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.llm import LLMRequest, LLMResponse, PrivacyTier, Router
 from careerhub.llm.catalog import shown_route, with_catalog, without_key
+from careerhub.llm.cost import BudgetExceeded
 from careerhub.llm.fake import FakeProvider
 from careerhub.llm.providers import (
     THINKING_ROOM,
@@ -23,11 +24,17 @@ from careerhub.llm.providers import (
     LocalProvider,
     OpenAIProvider,
     ProviderError,
+    UnusableReply,
 )
-from careerhub.llm.router import BENCH_SECONDS, MAX_BENCH_WAITS, SERVER_WAIT_SECONDS
-from careerhub.llm.validated import complete_validated
+from careerhub.llm.router import (
+    BENCH_SECONDS,
+    MAX_BENCH_WAITS,
+    SERVER_WAIT_SECONDS,
+    DailyLimitReached,
+)
+from careerhub.llm.validated import ValidationFailed, complete_validated
 from careerhub.modules.jobs.rank_evals import LabeledPosting, run_ranking_eval
-from careerhub.pipeline import run_nightly
+from careerhub.pipeline import run_nightly, run_refresh
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Criterion, Rubric
 
@@ -294,6 +301,8 @@ def test_jobs_past_a_daily_limit_wait_for_tomorrow_and_are_no_failures(env: Any)
     report = run_nightly(env[0], InMemoryKeyStore(), settings, client, test_pipeline.NOW)
     assert report.extracted == 2
     assert any(note.startswith("3 jobs wait for tomorrow") for note in report.notes)
+    refreshed = run_refresh(env[0], InMemoryKeyStore(), settings, client, test_pipeline.NOW)
+    assert any(note.startswith("3 jobs wait for the nightly run") for note in refreshed.notes)
     assert not any("could not be" in problem for problem in report.problems)
 
 
@@ -304,3 +313,56 @@ def test_a_local_model_that_is_off_is_not_said_to_lack_a_key() -> None:
     setup = with_catalog(settings, InMemoryKeyStore(), lambda: False)
     keyless = without_key(setup.settings, InMemoryKeyStore())
     assert shown_route(setup, "extract", keyless) == "local-8b (not running) -> mine (no key)"
+
+
+def _failing(name: str, error: Exception) -> FakeProvider:
+    class Failing(FakeProvider):
+        def complete(self, request: LLMRequest) -> LLMResponse:
+            raise error
+
+    return Failing(name)
+
+
+DOWN = ProviderError("a: down", "HTTP 503", 503)
+OVER, LIMIT = BudgetExceeded("over"), DailyLimitReached("a: daily limit", "daily limit")
+
+
+@pytest.mark.parametrize(
+    ("first", "then_bad_json", "all_answered"),
+    [(DOWN, False, False), (OVER, False, False), (DOWN, True, False), (None, False, True)],
+)
+def test_an_empty_reply_after_a_model_that_was_away_says_so(
+    first: Exception | None, then_bad_json: bool, all_answered: bool
+) -> None:
+    """CH-320: only the last error was looked at, so the outage before it counted as a failure."""
+    models = [_failing("a", first)] if first else []
+    models.append(_failing("b", UnusableReply("b: blocked")))
+    if then_bad_json:
+        models.append(FakeProvider("c", replies=["no"]))
+    request = LLMRequest("posting", PrivacyTier.PUBLIC)
+    with pytest.raises((UnusableReply, ValidationFailed)) as raised:
+        complete_validated(Router(models), request, Answer, [m.name for m in models])
+    assert raised.value.all_answered is all_answered  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("errors", "raised"),
+    [
+        ((LIMIT, DOWN), DailyLimitReached),
+        ((LIMIT, UnusableReply("b")), DailyLimitReached),
+        ((LIMIT, OVER, DOWN), DailyLimitReached),
+        ((LIMIT, OVER), BudgetExceeded),  # it alone can pause a step
+        ((OVER, LIMIT), DailyLimitReached),
+        ((OVER, DOWN), ProviderError),
+    ],
+)
+def test_which_reason_is_given_when_no_model_can_answer(
+    errors: tuple[Exception, ...], raised: type[Exception]
+) -> None:
+    models = [_failing(f"m{n}", error) for n, error in enumerate(errors)]
+    request = LLMRequest("posting", PrivacyTier.PUBLIC)
+    with pytest.raises((ProviderError, BudgetExceeded)) as caught:
+        complete_validated(Router(models), request, Answer, [m.name for m in models])
+    assert type(caught.value) is raised
+    if raised is BudgetExceeded:
+        assert caught.value.limit_reached_too  # type: ignore[union-attr]

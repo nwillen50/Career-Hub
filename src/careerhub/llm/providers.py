@@ -53,8 +53,11 @@ class UnusableReply(ProviderError):
     """The provider answered, but with no text we can use (blocked, or cut off while thinking).
 
     It says little about whether the model is healthy, and the tokens it reports were still
-    billed, so they are carried here for the cost log (CH-227).
+    billed, so they are carried here for the cost log (CH-227). `all_answered` is false when another
+    model on the route was away, as in `ValidationFailed`.
     """
+
+    all_answered = True
 
     def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
         """Keep the message and the tokens the reply says it used."""

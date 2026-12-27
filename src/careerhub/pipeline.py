@@ -449,10 +449,13 @@ def _understand_and_rank(
                 )
             ):
                 report.scored += 1
-        except BudgetExceeded:
+        except BudgetExceeded as over:
             routes = extract_routes if step == "reading" else score_routes
             if any(_costs_nothing(settings, route) for route in routes):
-                failures += 1  # the free model failed this once; it can still do the next job
+                if over.limit_reached_too:
+                    tomorrow += 1
+                else:  # the free model failed this once; it can still do the next job
+                    failures += 1
                 continue
             paused.add(step)
             report.problems.append(f"monthly budget reached: {step} paused")
@@ -476,10 +479,8 @@ def _understand_and_rank(
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
     if tomorrow:
-        report.notes.append(
-            f"{tomorrow} jobs wait for tomorrow: a model's daily limit was reached, and no other "
-            "model could take over"
-        )
+        when = "the nightly run" if light else "tomorrow"
+        report.notes.append(f"{tomorrow} jobs wait for {when}: a model's daily limit was reached")
     if postponed:
         report.problems.append(
             f"{postponed} jobs could not be scored on several nights; each is tried again "

@@ -114,6 +114,21 @@ def _describe(error: Exception) -> str:
     return type(error).__name__
 
 
+def _to_raise(
+    errors: Sequence[ProviderError | BudgetExceeded], heard: bool
+) -> ProviderError | BudgetExceeded:
+    """Return the last error, or the one that says more about when to try again."""
+    last = errors[-1]
+    limit = next((error for error in errors if isinstance(error, DailyLimitReached)), None)
+    if isinstance(last, BudgetExceeded):
+        last.limit_reached_too = limit is not None
+    elif limit is not None:  # "waits for tomorrow" says more than a spare model that is off
+        return limit
+    elif isinstance(last, UnusableReply):
+        last.all_answered = heard
+    return last
+
+
 def complete_validated[T: BaseModel](
     router: Router,
     request: LLMRequest,
@@ -146,7 +161,7 @@ def complete_validated_detailed[T: BaseModel](
     if not routes:
         raise ValueError("routes must name at least one provider")
     problems: list[str] = []
-    unavailable: ProviderError | BudgetExceeded | None = None
+    errors: list[ProviderError | BudgetExceeded] = []  # one for each model that gave no answer
     benched: list[Benched] = []
     for name in routes:
         current = request
@@ -161,10 +176,7 @@ def complete_validated_detailed[T: BaseModel](
                 if note not in router.skipped:  # once per run; the run summary counts repeats
                     logging.getLogger("careerhub.llm").warning("model %s skipped: %s", name, why)
                 router.skipped.append(note)
-                if not isinstance(unavailable, DailyLimitReached) or isinstance(
-                    error, BudgetExceeded
-                ):  # "waits for tomorrow" says more than a spare model that isn't running
-                    unavailable = error
+                errors.append(error)
                 if isinstance(error, Benched):
                     benched.append(error)
                 break  # try the next provider
@@ -183,10 +195,11 @@ def complete_validated_detailed[T: BaseModel](
                         "Reply with only valid JSON that matches the requested format."
                     ),
                 )
-    if unavailable is not None and not problems:
+    # A model that was away might have answered: then nothing is known about the question itself.
+    heard = all(isinstance(error, UnusableReply) for error in errors)
+    if errors and not problems:
         # Essential work waits for a short outage to pass; a person at the page is not kept waiting.
         if request.essential and benched and router.wait_for_bench(benched):
             return complete_validated_detailed(router, request, schema, routes, retries, check)
-        raise unavailable
-    heard = unavailable is None or isinstance(unavailable, UnusableReply)
+        raise _to_raise(errors, heard)
     raise ValidationFailed("No valid answer. " + " | ".join(problems), heard)

@@ -57,8 +57,7 @@ def limited_tries(session: Session, job: Job, step: str, *question: object) -> I
     try:
         yield
     except (ValidationFailed, UnusableReply) as error:
-        heard = not isinstance(error, ValidationFailed) or error.all_answered
-        if heard and (not before or since >= SAME_NIGHT):
+        if error.all_answered and (not before or since >= SAME_NIGHT):
             tried = {"question": digest, "count": count + 1, "last": now.isoformat()}
             _save(session, job, {**all_tries, step: tried})
         raise
