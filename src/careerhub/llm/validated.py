@@ -22,7 +22,7 @@ from dataclasses import replace
 from pydantic import BaseModel, ValidationError
 
 from careerhub.llm.cost import BudgetExceeded
-from careerhub.llm.providers import ProviderError
+from careerhub.llm.providers import ProviderError, UnusableReply
 from careerhub.llm.router import Benched, Router
 from careerhub.llm.types import LLMRequest, LLMResponse
 
@@ -35,7 +35,16 @@ _THINKING = re.compile(r"\A\s*<think(?:ing)?>.*?</think(?:ing)?>", re.DOTALL | r
 
 
 class ValidationFailed(Exception):
-    """No provider in the route produced an answer that matches the schema."""
+    """No provider in the route produced an answer that matches the schema.
+
+    `all_answered` is false when one of them was down, out of quota or over budget, so a better
+    answer may come later without anything else changing.
+    """
+
+    def __init__(self, message: str, all_answered: bool = True) -> None:
+        """Keep the message and whether every provider was heard."""
+        super().__init__(message)
+        self.all_answered = all_answered
 
 
 def _parse[T: BaseModel](text: str, schema: type[T]) -> T:
@@ -176,4 +185,5 @@ def complete_validated_detailed[T: BaseModel](
         if request.essential and benched and router.wait_for_bench(benched):
             return complete_validated_detailed(router, request, schema, routes, retries, check)
         raise unavailable
-    raise ValidationFailed("No valid answer. " + " | ".join(problems))
+    heard = unavailable is None or isinstance(unavailable, UnusableReply)
+    raise ValidationFailed("No valid answer. " + " | ".join(problems), heard)

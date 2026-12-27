@@ -643,6 +643,14 @@ def personal_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
     return remove_name(_remove_with_middle_name(text, name), name, aliases)
 
 
+#: What a transcript may print after "Last, First" that is no middle name.
+_AFTER_A_NAME = (
+    r"(?:freshman|sophomore|junior|senior|undergraduate|graduate|undeclared|major|minor|class|fall"
+    r"|spring|summer|winter|resume|transcript|portfolio|\w*(?:ics|logy|ing|science|sciences|history"
+    r"|english|philosophy|chemistry|business|finance|law|arts|music|nursing|studies))\b"
+)
+
+
 def _remove_with_middle_name(text: str, name: str) -> str:
     """Remove the whole name where a document adds a middle name the profile lacks (CH-319).
 
@@ -653,8 +661,10 @@ def _remove_with_middle_name(text: str, name: str) -> str:
         return text
     first, last = (words[-1], words[0]) if "," in name else (words[0], words[-1])
     ending = rf"(?<!\w){_letters_pattern(last)},\s?{_letters_pattern(first)}"
-    ending += r"[ \t]+(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{0,20}\.?(?=[ \t]*$)"
+    # One space only (a wider gap starts another column), and not a class year or a major.
+    ending += rf" (?!{_AFTER_A_NAME})(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{{0,20}}\.?(?=[ \t]*$)"
     text = re.sub(ending, "[name]", text, flags=re.IGNORECASE | re.MULTILINE)
+    text = remove_in_a_row(text, [first, last])  # "Jane Sample Portfolio Jane Sample"
     return remove_first_and_last(text, first, last)
 
 
