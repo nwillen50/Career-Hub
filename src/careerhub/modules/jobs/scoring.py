@@ -292,6 +292,20 @@ def build_request(
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=900, essential=True)
 
 
+def _criteria_without_contacts(session: Session, rubric: Rubric) -> Rubric:
+    """Return `rubric` with contacts' names out of the criterion names, each still different."""
+    between = "\n|\n"  # one look at the contacts for all of them
+    cleaned = without_contacts(
+        session, between.join(c.name for c in rubric.criteria), firsts=False
+    ).split(between)
+    criteria = []
+    for number, (criterion, name) in enumerate(zip(rubric.criteria, cleaned, strict=True), start=1):
+        if cleaned.count(name) > 1:  # "Near Priya Raman" and "Near Omar Haddad"
+            name = f"{name} {number}"
+        criteria.append(criterion.model_copy(update={"name": name}))
+    return rubric.model_copy(update={"criteria": criteria})
+
+
 def score_job(
     session: Session,
     router: Router,
@@ -321,11 +335,7 @@ def score_job(
     ):
         return None
     safe = safe_rubric(rubric, doc.name, doc.aliases)  # what the model sees, and answers by name
-    named = [
-        c.model_copy(update={"name": without_contacts(session, c.name, firsts=False)})
-        for c in safe.criteria
-    ]
-    safe = safe.model_copy(update={"criteria": named})
+    safe = _criteria_without_contacts(session, safe)
     question = (digest, PROMPT_VERSION, rubric.version, list(routes))
     with limited_tries(session, job, "scoring", *question):
         answer, response = complete_validated_detailed(

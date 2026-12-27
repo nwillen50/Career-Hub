@@ -256,7 +256,6 @@ def _run(
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
     aliases = preferences.alias_keys() if preferences else {}
-    clean_pasted_again(session)
     for source in approved_sources(session):
         if source.kind not in ADAPTERS:
             continue
@@ -278,6 +277,10 @@ def _run(
             report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
     if not report.sources_ok and not report.sources_failed:
         report.notes.append("no job source is approved yet; approve one on System status")
+    try:
+        clean_pasted_again(session)
+    except ProfileFileError:
+        session.rollback()  # the same mistake ends the run below, once the boards are saved
     ghosted = mark_ghosted(session, settings.ghost_after_days)
     if ghosted:
         report.notes.append(

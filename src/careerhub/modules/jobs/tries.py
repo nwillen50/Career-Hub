@@ -5,8 +5,8 @@ would ask, and pay, again. After `MAX_TRIES` nights the same question waits `WAI
 It is never given up for good: a model that had a bad week may do better later. A changed posting,
 profile, rubric or list of models is a new question and is asked at once.
 
-Only unusable answers count. A model that is down, out of quota or over budget says nothing about
-the job, so those are simply tried again the next night.
+Only unusable answers from every model on the route count. A model that is down, out of quota or
+over budget says nothing about the job, so it is simply tried again the next night.
 """
 
 from __future__ import annotations
@@ -56,8 +56,9 @@ def limited_tries(session: Session, job: Job, step: str, *question: object) -> I
         raise Postponed(step)
     try:
         yield
-    except (ValidationFailed, UnusableReply):
-        if not before or since >= SAME_NIGHT:
+    except (ValidationFailed, UnusableReply) as error:
+        heard = not isinstance(error, ValidationFailed) or error.all_answered
+        if heard and (not before or since >= SAME_NIGHT):
             tried = {"question": digest, "count": count + 1, "last": now.isoformat()}
             _save(session, job, {**all_tries, step: tried})
         raise

@@ -150,6 +150,10 @@ def test_a_pasted_page_is_cleaned_again_when_contacts_arrive_later(session: Sess
         ("Name: Thornton, Maya Elise\nMajor: CS", "Name: [name]\nMajor: CS"),
         ("Thornton, Maya E.", "[name]"),
         ("Thornton, Maya  Harvard College, 2025", "[name] Harvard College, 2025"),
+        ("Thornton, Maya     Economics\nGPA 3.8", "[name] Economics\nGPA 3.8"),
+        ("Thornton, Maya Economics", "[name] Economics"),
+        ("Name: Thornton, Maya Sophomore", "Name: [name] Sophomore"),
+        ("Maya Thornton Portfolio Maya Thornton", "[name] Portfolio [name]"),
         ("Maya led a team at Elise Labs", "[name] led a team at Elise Labs"),
     ],
 )
@@ -166,3 +170,30 @@ def test_a_suggestion_with_a_hidden_word_is_not_offered(session: Session) -> Non
     model = FakeProvider("m", replies=[json.dumps({"answer": "Done.", "change": change})])
     answer = ask(session, Router([model]), ["m"], "Add Austin, TX", "", "Austin Reed", [])
     assert answer.ok and answer.proposal_id is None and "Not suggested" in answer.text
+
+
+def test_criteria_that_differ_only_by_a_contact_can_still_be_scored(session: Session) -> None:
+    session.add_all([Person(full_name="Priya Raman"), Person(full_name="Omar Haddad")])
+    job = _paste(session, "Build models.")
+    session.add(Assessment(job_id=job.id, filter_passed=True, filter_results={}))
+    session.commit()
+    names = ("Near Priya Raman", "Near Omar Haddad", "field")
+    criteria = [{"name": n, "weight": 1, "description": "d"} for n in names]
+    rubric = Rubric.model_validate({"version": 1, "criteria": criteria})
+    shown = ("Near [contact] 1", "Near [contact] 2", "field")
+    reply = {"criteria": [{"name": n, "score": 5} for n in shown], "explanation": "Fits."}
+    model = FakeProvider("m", replies=[json.dumps(reply)])
+    scored = score_job(session, Router([model]), job, ProfileDoc(name="Maya"), rubric, ["m"])
+    assert scored is not None and scored.fit_score == 50
+    assert all(name in model.requests[0].prompt for name in shown)
+
+
+def test_a_typo_in_the_profile_still_lets_the_boards_be_saved(env: Any) -> None:
+    engine, data = env
+    with session_factory(engine)() as session:
+        _paste(session, "Build models.")
+    (data / "profile" / "profile.md").write_text("---\nname: Maya\nskills: [Python\n---\n")
+    client = test_pipeline.handler()
+    report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, test_pipeline.NOW)
+    assert (report.sources_ok, report.new_jobs) == (1, 2)
+    assert any("profile.md" in problem for problem in report.problems)

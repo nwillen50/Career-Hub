@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -176,13 +177,19 @@ def remove_people(
     return _PERSON.sub(person, text)
 
 
+@lru_cache(maxsize=2)
+def _people_named(names: tuple[str, ...]) -> People:
+    """Read the contacts' names once, not again for each of a night's jobs."""
+    return People.named(names)
+
+
 def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
     """Replace the names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
 
     Nothing is lost: the model is never given anything about a contact it could answer from. With
     `firsts`, a first name alone goes too where the sentence is about a person ("ask Priya").
     """
-    people = People.named(session.scalars(select(Person.full_name)))
+    people = _people_named(tuple(session.scalars(select(Person.full_name))))
     if not people.pairs and not people.firsts:
         return text
     # A company called by one word ("Chase") is not the contact with that first name.

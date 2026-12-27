@@ -129,3 +129,30 @@ def test_tailoring_that_keeps_failing_waits_too(env: Any, nights: Nights) -> Non
     before = nights.asked["tailor"]
     assert not any("tailored" in p for p in nights.run().problems)
     assert nights.asked["tailor"] == before
+
+
+def test_a_better_model_that_was_away_is_asked_when_it_is_back(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad answer from one model says little while the next one on the route is out of reach."""
+    now, back = [START], [False]
+    monkeypatch.setattr(tries, "utcnow", lambda: now[0])
+    good = test_pipeline.handler()
+    providers = [{"name": n, "kind": "local", "model": n} for n in ("small", "big")]
+    routes = {"extract": ["big"], "score": ["small", "big"]}
+    settings = Settings.model_validate({"providers": providers, "model_routes": routes})
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        text = request.content.decode()
+        if "using a rubric" not in text:
+            return good.send(request)
+        if '"model":"small"' in text.replace(" ", ""):
+            return httpx.Response(200, json={"choices": [{"message": {"content": "no"}}]})
+        return good.send(request) if back[0] else httpx.Response(429)
+
+    for night in range(5):
+        back[0] = night == 4
+        client = httpx.Client(transport=httpx.MockTransport(answer))
+        report = run_nightly(env[0], InMemoryKeyStore(), settings, client, now[0])
+        assert report.scored == int(back[0])
+        now[0] += timedelta(days=1)
