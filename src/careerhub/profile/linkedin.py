@@ -84,6 +84,7 @@ def import_connections(
             "email": row.get("Email Address", "").strip() or None,
             "company": company,
             "profile_url": url or None,
+            "linkedin_connected": True,
         }
         if person is not None:
             # LinkedIn's blanks never erase an email or address, or anything on a person who came

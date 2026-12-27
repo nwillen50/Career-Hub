@@ -12,7 +12,17 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, Float, ForeignKey, Index, String, Text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Float,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    false,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from careerhub.core.models.base import Base, TimestampMixin, UTCDateTime
@@ -76,6 +86,8 @@ class Person(TimestampMixin, Base):
     profile_url: Mapped[str | None] = mapped_column(String(500))
     #: Where we learned about this person, e.g. "linkedin_export" or "alumni_list".
     origin: Mapped[str | None] = mapped_column(String(50))
+    #: In the user's LinkedIn connections, wherever we first learned about them (CH-322).
+    linkedin_connected: Mapped[bool] = mapped_column(Boolean, server_default=false())
     #: How the user knows this person, e.g. "former manager" or "same alumni club".
     how_known: Mapped[str | None] = mapped_column(String(500))
     last_contact_at: Mapped[datetime | None] = mapped_column(UTCDateTime())

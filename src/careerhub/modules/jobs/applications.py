@@ -167,8 +167,9 @@ def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> in
     ).all():
         if application.applied_at is not None and application.applied_at >= cutoff:
             continue
-        if application.follow_up_due is not None and application.follow_up_due >= now:
-            continue  # the user scheduled a follow-up: not silent
+        due = application.follow_up_due
+        if due is not None and user_day(due) >= user_day(now):
+            continue  # the user scheduled a follow-up, perhaps for today: not silent
         last_contact = session.scalar(
             select(func.max(Interaction.occurred_at))
             .join(Person, Person.id == Interaction.person_id)

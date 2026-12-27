@@ -15,6 +15,7 @@ Rules:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 
@@ -191,10 +192,26 @@ def end_of_day(day: date, zone: tzinfo) -> datetime:
     return datetime.combine(day, time(23, 59), zone).astimezone(UTC)
 
 
+def _in_time(due: datetime | None, minutes: int, free: Sequence[Interval] | None) -> bool:
+    """Say whether some free time is long enough before `due` (always, if `free` isn't given)."""
+    if due is None or free is None:
+        return True
+    need = timedelta(minutes=minutes)
+    return any(min(gap.end, due) - gap.start >= need for gap in free)
+
+
 def build_tasks(
-    session: Session, zone: tzinfo, plan: PlanSettings | None = None, now: datetime | None = None
+    session: Session,
+    zone: tzinfo,
+    plan: PlanSettings | None = None,
+    now: datetime | None = None,
+    free: Sequence[Interval] | None = None,
 ) -> list[PlanTask]:
-    """Turn the shortlist into tasks: apply to each job, and reach out first if you know someone."""
+    """Turn the shortlist into tasks: apply to each job, and reach out first if you know someone.
+
+    A job that no `free` time can reach before its deadline is still listed, so the plan can say so,
+    but it doesn't count toward `tasks_per_plan`.
+    """
     plan = plan or DEFAULTS
     now = now or utcnow()
     tasks: list[PlanTask] = []
@@ -268,7 +285,10 @@ def build_tasks(
             not (row[0].dedupe_key in wanted and row[2] is not None and row[2] <= week),
         )
     )
-    for job, score, due in waiting[: plan.tasks_per_plan]:
+    first = waiting[: plan.tasks_per_plan]
+    late = [row for row in first if not _in_time(row[2], plan.apply_minutes, free)]
+    in_time = [row for row in waiting if _in_time(row[2], plan.apply_minutes, free)]
+    for job, score, due in [*late, *in_time[: plan.tasks_per_plan]]:
         mine = job.dedupe_key in wanted
         label = f"{job.title} at {job.company.name}"
         tasks.append(

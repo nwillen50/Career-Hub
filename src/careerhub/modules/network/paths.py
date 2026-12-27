@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import find_companies
 from careerhub.core.localtime import user_day
 from careerhub.core.models import Company, Interaction, Person, utcnow
+from careerhub.core.people import name_key
 from careerhub.modules.network.schools import (
     my_school_aliases,
     my_schools,
@@ -35,6 +36,7 @@ from careerhub.modules.network.schools import (
     same_school,
 )
 from careerhub.modules.network.schools_table import RANK
+from careerhub.profile.files import ProfileFileError, load_profile_doc
 
 RECENT = timedelta(days=365)
 _ALUMNI = "alumni:"
@@ -84,7 +86,7 @@ def _score(
     if groups:
         points += 0 if shared else 2
         reasons.append(f"alumni: {', '.join(groups)}")
-    if person.origin == "linkedin_export":
+    if person.linkedin_connected or person.origin == "linkedin_export":
         points += 1
         reasons.append("LinkedIn connection")
     if last_contact is not None and now - last_contact <= RECENT:
@@ -98,6 +100,26 @@ def _score(
         reasons.append("recruiter")
     rank = 3 if shared else RANK[tie.kind] if tie else 0
     return points, reasons, shared, tie.label if tie else None, rank
+
+
+def _is_user(person: Person, mine: Sequence[str], aliases: dict[str, list[str]]) -> bool:
+    """Say whether `person` is the user, whom a club's or school's list often includes (CH-322).
+
+    The name must match, apart from a middle name, and so must a school or a group's list: someone
+    else may share the name.
+    """
+    try:
+        doc = load_profile_doc()
+    except ProfileFileError:
+        return False
+    if doc is None:
+        return False
+    ours, theirs = (name_key(n).replace(",", " ").split() for n in (doc.name, person.full_name))
+    shorter, longer = sorted((set(ours), set(theirs)), key=len)
+    if len(shorter) < 2 or not shorter <= longer:
+        return False
+    listed = _ALUMNI in (person.how_known or "").lower()
+    return listed or same_school(person.schools or [], mine, aliases) is not None
 
 
 def last_contacts(session: Session, company_id: int) -> dict[int, datetime]:
@@ -125,7 +147,11 @@ def warm_paths(
     now = now or utcnow()
     mine = my_schools(session) if schools is None else list(schools)
     aliases = my_school_aliases() if mine else {}
-    people = session.scalars(select(Person).where(Person.company_id == company_id)).all()
+    people = [
+        person
+        for person in session.scalars(select(Person).where(Person.company_id == company_id))
+        if not _is_user(person, mine, aliases)
+    ]
     contacts = last_contacts(session, company_id)
     scored = [
         (

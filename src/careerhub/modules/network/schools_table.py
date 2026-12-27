@@ -16,6 +16,7 @@ mean so the user can pick one with a school alias in preferences.yaml.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
 from importlib import resources
@@ -48,9 +49,9 @@ class Entry:
 
 
 def norm(text: str) -> str:
-    """Lowercase, make '&' 'and', turn punctuation and hyphens into spaces, and drop 'the'."""
+    """Lowercase, make '&' 'and', "Univ." a university, only words and spaces, and drop 'the'."""
     words = re.findall(r"[a-z0-9]+", text.lower().replace("&", " and "))
-    return " ".join(w for w in words if w != "the")
+    return " ".join("university" if w == "univ" else w for w in words if w != "the")
 
 
 @dataclass(frozen=True)
@@ -93,7 +94,47 @@ def ambiguous_choices(name: str) -> list[str]:
 
 def lookup(name: str) -> Entry | None:
     """Return the table entry for `name`, or None (unknown, a bare system, or ambiguous)."""
-    return load_table().by_name.get(norm(name))
+    by_name = load_table().by_name
+    return next((by_name[key] for key in _ways_to_read(name) if key in by_name), None)
+
+
+#: What follows a university's name when a part of it is meant: "School of Law", "Questrom School of
+#: Business", "Law School". Not "Illinois University College of Business", which names another one.
+_PART = re.compile(
+    r"(?:(?!univ|state\b|college\b|institute\b)[a-z]+ ){0,2}"
+    r"(?:(?:school|college|faculty) of [a-z ]+"
+    r"|(?:business|law|medical|graduate|extension|divinity) school)"
+)
+#: Short names of universities that are places too, where other schools stand.
+_PLACES = [["illinois"], ["michigan"], ["minnesota"], ["wisconsin"], ["albany"], ["binghamton"]]
+_PLACES += [["berkeley"], ["columbia"], ["northeastern"]]
+#: "Boston, MA" after a name.
+_CITY_AND_STATE = re.compile(r"[A-Za-z .'-]+,\s*[A-Z]{2}\.?")
+
+
+def _ways_to_read(name: str) -> Iterator[str]:
+    """Yield the names `name` may stand for, the most exact first (CH-322).
+
+    Resumes and alumni lists write "Boston University (BU)", "Boston University, College of
+    Engineering" and "University of Massachusetts at Amherst".
+    """
+    yield norm(name)
+    name = re.sub(r"\s*\([^)]*\)\s*$", "", name)
+    yield norm(name)
+    yield norm(re.sub(r"\bat\b", " ", name))
+    first, _, rest = name.partition(",")
+    if _CITY_AND_STATE.fullmatch(rest.strip()):
+        yield norm(
+            f"{first} {rest.partition(',')[0]}"
+        )  # a campus: "University of Michigan, Flint, MI"
+        yield norm(first)
+    words = norm(name).split()
+    for end in range(len(words) - 1, 0, -1):  # the longest first: a campus
+        part = " ".join(words[end:])
+        if words[:end] in _PLACES and not part.endswith(" school"):
+            continue  # "Illinois College of Optometry" is not the University of Illinois
+        if _PART.fullmatch(part):
+            yield " ".join(words[:end])
 
 
 def _root(entry: Entry) -> str:

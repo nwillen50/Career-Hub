@@ -195,7 +195,9 @@ schools:
   - name: Northeastern University
     aliases: [Northeastern, NEU]
   - name: Harvard University
-    aliases: [Harvard]
+    aliases: [Harvard, Harvard College]
+  - name: Simmons University
+    aliases: [Simmons, Simmons College]
   # Illinois, Wisconsin, Minnesota
   - name: University of Illinois Urbana-Champaign
     aliases: [UIUC, Illinois, University of Illinois at Urbana-Champaign]
