@@ -31,7 +31,8 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path))
     (tmp_path / "profile").mkdir()
     (tmp_path / "profile" / "profile.md").write_text(
-        "---\nname: Robin Sample\neducation:\n  - {school: Boston University, degree: BS}\n---\n"
+        "---\nname: Robin Sample\neducation:\n"
+        "  - {school: Boston University, degree: BS, graduation: 2027-05-01}\n---\n"
     )
     engine = open_engine(tmp_path / "t.db", new_database_key())
     migrate(engine)
@@ -52,6 +53,9 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         ("Massachusetts Institute of Technology (MIT)", "MIT"),
         ("MIT Sloan School of Management", "MIT"),
         ("Northeastern University, Boston, MA", "Northeastern University"),
+        ("Cornell University, Ithaca, NY", "Cornell University"),
+        ("Pennsylvania State University, University Park, PA", "Penn State"),
+        ("Ohio State University, Columbus, OH", "Ohio State"),
         ("Northeastern Univ.", "NEU"),
         ("University of Massachusetts at Amherst", "UMass"),
         ("Simmons College", "Simmons University"),
@@ -162,12 +166,15 @@ def test_a_contact_with_your_name_is_still_suggested(session: Session) -> None:
             Person(full_name="Robin Sample Lopez", company=company, how_known=club),
             Person(full_name="Robin Sample", company=company, how_known=f"my father; {club}"),
             Person(
+                full_name="Robin Sample", company=company, how_known=club, notes="class year: 1998"
+            ),
+            Person(
                 full_name="Robin Sample", company=company, how_known=club, linkedin_connected=True
             ),
         ]
     )
     session.commit()
-    assert len(warm_paths(session, company.id, limit=9)) == 4
+    assert len(warm_paths(session, company.id, limit=9)) == 5
 
 
 def test_a_linkedin_connection_counts_whichever_list_came_first(

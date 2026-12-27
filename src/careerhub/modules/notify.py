@@ -82,17 +82,14 @@ class MacNotifier:
 
 def message_for(state: AttentionState) -> Notification | None:
     """Return the morning message for `state`, or None when there is nothing to say."""
-    if state.error:
+    if state.error and not state.skipped:
         return Notification(
             "Career Hub", "The nightly run failed. Open Today to see what happened."
         )
-    if state.skipped:
-        return Notification(
-            "Career Hub",
-            "Last night's run was skipped: the Mac was on battery. Open Today to see what to do.",
-        )
+    # A skip is newer than any run that failed before it.
+    first = "Last night's run was skipped: the Mac was on battery. " if state.skipped else ""
     if state.count == 0:
-        return None
+        return Notification("Career Hub", first + "Open Today.") if first else None
     parts = []
     if state.new_top_jobs:  # not "new": they stay until you react to them (CH-323)
         many = "s" if state.new_top_jobs != 1 else ""
@@ -101,7 +98,7 @@ def message_for(state: AttentionState) -> Notification | None:
         parts.append(
             f"{state.follow_ups_due} follow-up{'s' if state.follow_ups_due != 1 else ''} due"
         )
-    return Notification("Career Hub", " and ".join(parts) + ". Open Today.")
+    return Notification("Career Hub", first + " and ".join(parts) + ". Open Today.")
 
 
 #: What to show when a file the user edited can't be read, so not even the counts are known.

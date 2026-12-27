@@ -47,7 +47,7 @@ class Entry:
     #: The everyday name shown in labels: the first alias ("Penn State"), else the official name.
     short: str
     #: Where it is, for a school with one campus: "Northeastern University, Boston, MA".
-    city: str | None = None
+    cities: tuple[str, ...] = ()
 
 
 def norm(text: str) -> str:
@@ -79,7 +79,7 @@ def load_table() -> Table:
             item.get("branch_of"),
             item.get("system"),
             aliases[0] if aliases else item["name"],
-            item.get("city"),
+            tuple(norm(city) for city in item.get("cities", [])),
         )
         for name in (item["name"], *aliases):
             by_name.setdefault(norm(name), entry)
@@ -134,7 +134,7 @@ def _ways_to_read(name: str) -> Iterator[str]:
     if place := _CITY_AND_STATE.fullmatch(rest):
         yield norm(f"{first} {place[1]}")  # a campus: "University of Michigan, Flint, MI"
         entry = by_name.get(norm(first))
-        if entry is not None and entry.city and norm(entry.city) == norm(place[1]):
+        if entry is not None and norm(place[1]) in entry.cities:
             yield norm(first)
         return
     words = norm(name).split()

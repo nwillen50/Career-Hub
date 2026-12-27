@@ -19,7 +19,7 @@ from careerhub.core.runlog import finish_run, start_run
 from careerhub.core.secrets import InMemoryKeyStore, KeyStoreUnavailableError
 from careerhub.core.settings import Settings
 from careerhub.core.storage import session_factory
-from careerhub.modules.attention import attention_state
+from careerhub.modules.attention import AttentionState, attention_state
 from careerhub.modules.notify import FakeNotifier, message_for
 from careerhub.pipeline import OFFLINE_PAUSES, run_nightly, run_refresh
 from careerhub.web.app import create_app
@@ -41,6 +41,13 @@ def test_a_night_skipped_on_battery_is_told_until_a_run(session: Any) -> None:
     assert state.skipped and not state.error and "skipped on battery" in state.description
     banner = message_for(state)
     assert banner is not None and "on battery" in banner.body
+    assert banner.body.endswith("Open Today.")
+    failed = start_run(session, "nightly")  # an older failure must not hide the skip
+    failed.started_at = now - timedelta(hours=25)
+    finish_run(session, failed, error=ValueError())
+    state = attention_state(session, now)
+    assert state.error and "skipped on battery" in state.description
+    assert "on battery" in (message_for(state) or banner).body
     app = create_app("t", 8000, lambda: True, session_factory(session.get_bind()))
     page = TestClient(app, base_url="http://127.0.0.1:8000")
     page.get("/?t=t")
@@ -49,6 +56,14 @@ def test_a_night_skipped_on_battery_is_told_until_a_run(session: Any) -> None:
     assert missed_night(session, utcnow(), Settings()) is None
     assert not attention_state(session).skipped
     assert "skipped because" not in page.get("/today").text
+
+
+def test_a_skip_and_what_waits_are_one_notification() -> None:
+    shown = message_for(AttentionState(1, 2, False, skipped=True))
+    assert shown is not None and shown.body == (
+        "Last night's run was skipped: the Mac was on battery. "
+        "2 top jobs to look at and 1 follow-up due. Open Today."
+    )
 
 
 def test_the_advice_fits_the_time(session: Any) -> None:

@@ -48,10 +48,10 @@ class AttentionState:
     def description(self) -> str:
         """The icon's tooltip, in words (so the red dot is never colour alone)."""
         parts = [f"{self.follow_ups_due} follow-ups due", f"{self.new_top_jobs} new top jobs"]
-        if self.error:
-            parts.append("the last nightly run failed")
-        elif self.skipped:
+        if self.skipped:  # newer than any run, so also than one that failed
             parts.append("last night's run was skipped on battery")
+        elif self.error:
+            parts.append("the last nightly run failed")
         return ", ".join(parts)
 
     def as_json(self) -> dict[str, object]:

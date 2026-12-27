@@ -15,7 +15,7 @@
 <section class="card error" role="alert"><h2>The last nightly run failed</h2>
   <p>{{ last_error }} The jobs below are from an earlier run.</p></section>
 {% endif %}
-{% if missed and not last_error %}<p class="card" role="status">{{ missed }}</p>{% endif %}
+{% if missed %}<p class="card" role="status">{{ missed }}</p>{% endif %}
 {% if waiting_for is not none %}
 <section class="card"><h2>Scoring starts when your profile is ready</h2>
   <p>Still needed:</p>
