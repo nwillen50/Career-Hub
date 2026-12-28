@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Company, Person
 from careerhub.llm.types import LLMRequest
 from careerhub.profile.redact import (
+    Hide,
     normalize,
     plain_word,
     plain_words,
@@ -183,18 +184,26 @@ def _people_named(names: tuple[str, ...]) -> People:
     return People.named(names)
 
 
-def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
-    """Replace the names of the user's contacts: they stay on this Mac (PRD, privacy tiers).
+def contact_remover(session: Session, firsts: bool = False) -> Hide:
+    """Return a function that replaces the names of the user's contacts in a text.
+
+    They stay on this Mac (PRD, privacy tiers). The contacts are read once, for any number of texts.
 
     Nothing is lost: the model is never given anything about a contact it could answer from. With
     `firsts`, a first name alone goes too where the sentence is about a person ("ask Priya").
     """
     people = _people_named(tuple(session.scalars(select(Person.full_name))))
     if not people.pairs and not people.firsts:
-        return text
+        return str
     # A company called by one word ("Chase") is not the contact with that first name.
     companies = [name.split()[-1] for name in session.scalars(select(Company.name)) if name.split()]
-    return remove_people(text, people, firsts=firsts, keep=" ".join(companies))
+    keep = " ".join(companies)
+    return lambda text: remove_people(text, people, firsts=firsts, keep=keep)
+
+
+def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
+    """Replace the names of the user's contacts in one text that isn't the user's own."""
+    return contact_remover(session, firsts)(text)
 
 
 def request_without_contacts(session: Session, request: LLMRequest) -> LLMRequest:

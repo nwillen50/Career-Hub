@@ -25,7 +25,7 @@ from careerhub.modules.jobs.todo import undecided_jobs
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
 from careerhub.modules.source_proposals import propose_source_change
-from careerhub.profile.contact_names import without_contacts
+from careerhub.profile.contact_names import contact_remover
 from careerhub.profile.files import ProfileFileError
 from careerhub.profile.redact import has_marker, personal_text
 from careerhub.profile.rubric import Rubric
@@ -95,7 +95,7 @@ def build_context(
         # the whole context goes through personal_text below, which also covers the rubric
         blocks.append("How jobs are scored (the rubric):\n" + rubric_text(rubric))
     context = "\n\n".join(blocks) or "No ranked jobs are waiting."
-    return personal_text(without_contacts(session, context, firsts=False), name, aliases)
+    return personal_text(context, name, aliases, contact_remover(session))
 
 
 def recent_messages(session: Session, job_id: int | None = None) -> list[ConversationMessage]:
@@ -124,7 +124,7 @@ def ask(
     request = LLMRequest(
         prompt=render(
             load_prompt(PROMPT_NAME, PROMPT_VERSION),
-            question=personal_text(without_contacts(session, question), name, aliases),
+            question=personal_text(question, name, aliases, contact_remover(session, firsts=True)),
             context=context,
         ),
         tier=PrivacyTier.PERSONAL,

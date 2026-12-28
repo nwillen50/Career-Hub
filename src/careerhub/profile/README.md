@@ -124,7 +124,8 @@ Two more rules hold for everything personal (CH-319):
 - **Your contacts' full names are removed from the whole prompt** (`request_without_contacts`), also
   where they stand in About, a rubric line, or your resume's references. Pasted pages are cleaned
   again each night, because contacts are often imported after the first jobs are pasted.
-  Contacts go before your own name, or "Maya Lindqvist" would be left as "[name] Lindqvist". The evals
+  They go after your whole name and address, which may hold one ("48 Grace Hill Road"), and before the single
+  parts of your name, or "Maya Lindqvist" would be left as "[name] Lindqvist". The evals
   score in a scratch database, so they take the contacts from yours, and clean every posting they read (CH-324).
 
 `redact.transcript_text` is for transcripts: it also removes student ID numbers, birth dates,

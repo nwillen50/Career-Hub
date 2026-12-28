@@ -60,6 +60,10 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         ("University of Massachusetts at Amherst", "UMass"),
         ("Simmons College", "Simmons University"),
         ("Texas A&M University School of Law", "Texas A&M University"),
+        ("UCLA Anderson School of Management", "UCLA"),
+        ("University of Southern California Marshall School of Business", "Southern California"),
+        ("Michigan State University Broad College of Business", "Michigan State University"),
+        ("Michigan State University, East Lansing, MI", "Michigan State University"),
         ("Tufts School of Engineering", "Tufts University"),
     ],
 )
