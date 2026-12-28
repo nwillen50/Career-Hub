@@ -19,7 +19,14 @@ def load_prompt(name: str, version: int) -> str:
 
 
 #: The lines around text from outside: "=== POSTING END ===". Such text must not have one itself.
-_FENCE = re.compile(r"={3,}[ \t]*([A-Z]+ (?:START|END))[ \t]*={3,}", re.IGNORECASE)
+_FENCE = re.compile(r"(?<!=)={3,}(\s*[A-Z]+\s+(?:START|END)\s*)={3,}", re.IGNORECASE)
+
+
+def _without_fences(text: str) -> str:
+    """Take the signs off such lines, also the ones that taking them off leaves: "=== === ... "."""
+    while (cleaned := _FENCE.sub(r"\1", text)) != text:
+        text = cleaned
+    return text
 
 
 def render(template: str, **values: str) -> str:
@@ -32,5 +39,5 @@ def render(template: str, **values: str) -> str:
     missing = set(_MARKER.findall(template)) - values.keys()
     if missing:
         raise ValueError(f"The prompt needs values for: {', '.join(sorted(missing))}.")
-    safe = {key: _FENCE.sub(r"\1", value) for key, value in values.items()}
+    safe = {key: _without_fences(value) for key, value in values.items()}
     return _MARKER.sub(lambda match: safe.get(match.group(1), match.group(0)), template)
