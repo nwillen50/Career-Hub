@@ -108,6 +108,11 @@ _PART = re.compile(
     r"(?:(?:school|college|faculty) of [a-z ]+"
     r"|(?:business|law|medical|graduate|extension|divinity) school)"
 )
+#: The same with nothing before it: "School of Law", "Law School".
+_PLAIN_PART = re.compile(
+    r"(?:school|college|faculty) of [a-z ]+"
+    r"|(?:business|law|medical|graduate|extension|divinity) school"
+)
 #: Short names that no other school starts with. After a place it could be another one: "Albany Law
 #: School" and "Southern California College of Optometry" stand alone.
 _SURE = frozenset("mit bu bc nyu harvard tufts cornell purdue rutgers ucla cmu upenn".split())
@@ -142,7 +147,11 @@ def _ways_to_read(name: str) -> Iterator[str]:
         whole = " ".join(words[:end])
         entry = by_name.get(whole)
         sure = entry is not None and (whole == norm(entry.name) or whole in _SURE)
-        if sure and _PART.fullmatch(" ".join(words[end:])):
+        if entry is None or not sure:
+            continue
+        # Other words may name a campus: "Texas A&M University-Commerce College of Business".
+        one_campus = entry.cities and all(e.branch_of != entry.name for e in by_name.values())
+        if (_PART if one_campus else _PLAIN_PART).fullmatch(" ".join(words[end:])):
             yield whole
 
 

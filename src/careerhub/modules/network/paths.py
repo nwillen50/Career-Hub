@@ -35,6 +35,7 @@ from careerhub.modules.network.schools import (
     my_schools,
     related_school,
     same_school,
+    two_digit_years,
 )
 from careerhub.modules.network.schools_table import RANK
 from careerhub.profile.files import ProfileFileError, load_profile_doc
@@ -104,14 +105,14 @@ def _score(
 
 
 def _user_name_and_years() -> tuple[list[str], set[str]]:
-    """Return the words of the user's name ([] when it isn't known) and their graduation years."""
+    """Return the words of the user's name ([] if unknown), and graduation years like "27"."""
     try:
         doc = load_profile_doc()
     except ProfileFileError:
         return [], set()
     if doc is None or not doc.has_real_name:
         return [], set()
-    return _name_words(doc.name), {str(e.graduation.year) for e in doc.education if e.graduation}
+    return _name_words(doc.name), {f"{e.graduation:%y}" for e in doc.education if e.graduation}
 
 
 def _name_words(name: str) -> list[str]:
@@ -139,7 +140,7 @@ def _is_user(
     notes = [part.strip() for part in (person.how_known or "").split(";") if part.strip()]
     listed = [note for note in notes if note.lower().startswith(_ALUMNI)]
     year = re.search(r"^class year[^:\n]*: (.+)$", person.notes or "", re.MULTILINE)
-    if year and graduated and not graduated & set(re.findall(r"\d{4}", year[1])):
+    if year and two_digit_years(year[1]) and graduated and not graduated & two_digit_years(year[1]):
         return False  # in another class
     known = person.linkedin_connected or person.origin == "linkedin_export"
     if known or contacted or len(listed) < len(notes):

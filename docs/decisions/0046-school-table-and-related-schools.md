@@ -41,3 +41,7 @@ that is a short name of the same school), without " at ", without the school's o
 official name or a short one no other school starts with. Whatever could be another campus or school
 ("Indiana University (Kokomo)", "Albany Law School") stays unmatched. So law, medical and business schools
 count as the same school as their university. This holds only for schools in the table.
+
+**Changed Dec 28, 2026 (CH-325).** Other words before "School of" or "College of" ("Questrom School of Business")
+are allowed only for a school with `cities` and no branch campus in the table. Elsewhere they may name a campus:
+"Texas A&M University-Commerce College of Business", "Rutgers Newark School of Law".

@@ -337,3 +337,28 @@ def test_files_that_are_no_backups_do_not_stop_a_first_start(data: Path) -> None
     (data / "backups" / "careerhub-old copy.db").write_text("mine")
     (data / "backups" / "careerhub-20260101T000000Z.db").touch()  # left by an older version
     assert people_after_start(InMemoryKeyStore()) == []
+
+
+KIM = select(Person).where(Person.full_name == "Kim Poe")
+TWO_DEGREES = [f"Kim Poe,Acme,Analyst,kim@alum.example,{year}" for year in (2010, 2014)]
+
+
+@pytest.mark.parametrize("saved", [None, "kim@home.example"])
+@pytest.mark.parametrize("rows", [TWO_DEGREES, TWO_DEGREES[:1] * 2])
+def test_two_rows_with_one_email_are_the_connection_you_have(
+    session: Session, tmp_path: Path, saved: str | None, rows: list[str]
+) -> None:
+    acme = Company(name="Acme", name_key="acme")
+    session.add(Person(full_name="Kim Poe", company=acme, email=saved, origin="linkedin_export"))
+    session.commit()
+    assert _alumni(session, tmp_path, *rows).created == 0
+    assert session.scalars(KIM).one().email == saved
+
+
+def test_a_corrected_email_does_not_split_a_person_listed_twice(
+    session: Session, tmp_path: Path
+) -> None:
+    assert _alumni(session, tmp_path, *TWO_DEGREES).created == 1
+    session.scalars(KIM).one().email = "kim@new.example"
+    session.commit()
+    assert _alumni(session, tmp_path, *TWO_DEGREES).created == 0

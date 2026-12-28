@@ -17,7 +17,7 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.settings import Settings
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.applications import mark_ghosted
-from careerhub.modules.network import warm_paths
+from careerhub.modules.network import import_alumni, warm_paths
 from careerhub.modules.network.schools import same_school
 from careerhub.modules.plan.ics import IcsCalendar
 from careerhub.modules.plan.suggest import suggest_week
@@ -59,6 +59,7 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         ("Northeastern Univ.", "NEU"),
         ("University of Massachusetts at Amherst", "UMass"),
         ("Simmons College", "Simmons University"),
+        ("Texas A&M University School of Law", "Texas A&M University"),
         ("Tufts School of Engineering", "Tufts University"),
     ],
 )
@@ -85,6 +86,10 @@ def test_one_school_written_two_ways(one: str, two: str) -> None:
         ("Albany Law School", "University at Albany"),
         ("Simmons College of Kentucky", "Simmons University"),
         ("Southern California College of Optometry", "University of Southern California"),
+        ("Texas A&M University-Commerce College of Business", "Texas A&M University"),
+        ("Texas A&M University-Corpus Christi College of Nursing", "Texas A&M University"),
+        ("Rutgers Newark School of Law", "Rutgers University"),
+        ("Penn State Abington College of Business", "Penn State"),
         ("Penn College of Technology", "University of Pennsylvania"),
     ],
 )
@@ -251,3 +256,14 @@ def test_in_the_evening_jobs_that_close_today_leave_room_for_others(session: Ses
     assert late == [f"Apply: Analyst {n} at Acme" for n in range(1, 5)]
     morning = suggest_week(session, Settings(), 6.0, evening - timedelta(hours=11))
     assert any("Analyst 1 " in block.task.title for block in morning.blocks)
+
+
+@pytest.mark.parametrize(("year", "is_you"), [("'27", True), ("5/1/27", True), ("'98", False)])
+def test_a_two_digit_class_year_tells_you_from_a_namesake(
+    session: Session, tmp_path: Path, year: str, is_you: bool
+) -> None:
+    path = tmp_path / "club.csv"
+    path.write_text(f"Name,Company,Class Year\nRobin Sample,Acme,{year}\n")
+    import_alumni(session, path, "BU Club")
+    acme = session.scalars(select(Company)).one()
+    assert (warm_paths(session, acme.id) == []) is is_you

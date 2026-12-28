@@ -34,7 +34,7 @@ from careerhub.core.people import (
     profile_key,
 )
 from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
-from careerhub.modules.network.schools import school_key
+from careerhub.modules.network.schools import school_key, two_digit_years
 from careerhub.profile.files import ProfileFileError
 
 ORIGIN = "alumni_list"
@@ -99,6 +99,7 @@ def import_alumni(
     people = PeopleIndex(session)
     moved = 0
     taken: set[int] = set()  # people an earlier row of this file already stands for
+    by_email: dict[str, list[Person]] = {}  # and the email it gave: it may not be the one saved
     for row in table.rows:
         name = table.person_name(row)
         company_name = table.get(row, "company")
@@ -124,7 +125,9 @@ def import_alumni(
                 p.id in taken and email and p.email
             )
 
-        person = _find(people, name, company, email, url, someone_else)
+        listed = by_email.setdefault(email.casefold(), []) if email else []
+        person = next((p for p in listed if _same_person(p.full_name, name)), None)
+        person = person or _find(people, name, company, email, url, someone_else)
         school = table.get(row, "school")
         title = table.get(row, "title") or None
         # Only an update of the list that first gave them moves someone: another group's may be
@@ -163,6 +166,7 @@ def import_alumni(
         _keep_year(person, year, tag)
         session.flush()  # gives a new person's company its id
         taken.add(person.id)
+        listed.append(person)
         people.add(person)  # so a repeat of the same person later in the file is found
     if commit:
         session.commit()
@@ -290,13 +294,7 @@ def _keep_year(person: Person, year: str, tag: str) -> None:
 
 def _another_year(person: Person, year: str, tag: str) -> bool:
     """Say whether this group's list gave `person` another class year ("1998", "BA 1998", "'98")."""
-
-    def years(text: str) -> set[str]:
-        """Return the last two digits of each year; in "05/1998" the month is no year."""
-        full = re.findall(r"(?<!\d)(?:19|20)(\d\d)(?!\d)", text)
-        return set(full or re.findall(r"(?<!\d)(\d\d)(?!\d)", text))
-
-    ours, theirs = years(_saved_year(person, tag)), years(year)
+    ours, theirs = two_digit_years(_saved_year(person, tag)), two_digit_years(year)
     return bool(ours and theirs and not ours & theirs)
 
 
