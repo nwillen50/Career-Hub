@@ -3,8 +3,8 @@
 Read-only except for two decisions: facts read from the resume and transcript (as in `hub profile
 facts`), and interests suggested by the user's reactions (CH-249). Everything here stays on this
 Mac: the page is served on 127.0.0.1 only and nothing on it is sent anywhere. The resume and
-transcript text are never shown, only what kind of file each is. Editing happens in the files; each
-section says which one.
+transcript text are never shown, only what kind of file each is. About you and the rules are
+edited in forms (`profile_form.py`, `rules_form.py`, CH-298); each section names its file.
 """
 
 from __future__ import annotations

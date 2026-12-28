@@ -159,10 +159,14 @@ def without_key(settings: Settings, store: KeyStore) -> frozenset[str]:
 def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
     """Describe the models `task` tries, in order, marking those that can't answer yet."""
     known = {p.name for p in setup.settings.providers}
-    names = [
-        f"{name} (no key)" if name in keyless or name not in known else name
-        for name in setup.settings.model_routes.get(task, ())
-    ]
+    local = {preset.name for preset in load_catalog().presets if preset.kind == "local"}
+
+    def mark(name: str) -> str:
+        if name in known and name not in keyless:
+            return name
+        return f"{name} (not running)" if name in local else f"{name} (no key)"
+
+    names = [mark(name) for name in setup.settings.model_routes.get(task, ())]
     return " -> ".join(names) or "(no route)"
 
 

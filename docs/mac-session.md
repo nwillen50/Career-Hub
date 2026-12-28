@@ -26,17 +26,19 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 2. Model keys (CH-54, owned by Nicholas)
 
-- [ ] `uv run hub models list` then `uv run hub models add <anthropic|openai|gemini> --tier free`
-  (or `paid`). It asks for the key; paste it at the prompt only. Success: the key shows up in
+- [ ] `uv run hub models list` then `uv run hub models add <anthropic|openai|gemini>`
+  (for gemini only, add `--tier free` or `--tier paid`). It asks for the key; paste it at the prompt only. Success: the key shows up in
   Keychain Access, never in `settings.json`, never printed.
 - [ ] `uv run hub models routes` shows each task on the model you expect.
 - [ ] `uv run hub cache clear` prints how many saved answers it deleted.
 
 ## 3. Nightly job with launchd (ADR for CH-71)
 
-- [ ] `uv run hub schedule install` writes `~/Library/LaunchAgents/<label>.plist` (mode 644) and
-  prints two `launchctl` commands.
-- [ ] Run the printed `launchctl bootstrap gui/<uid> <plist>` command. Success: no error.
+- [ ] `uv run hub schedule install` writes one `~/Library/LaunchAgents/<label>.plist` (mode 644) for each
+  job (`com.careerhub.nightly`, `com.careerhub.notify` and `com.careerhub.catchup`, unless your settings turn one
+  off or add one) and prints `launchctl` commands for each.
+- [ ] Run each printed `launchctl bootstrap gui/<uid> <plist>` command. Success: no error. In the steps below,
+  `<label>` is `com.careerhub.nightly`.
 - [ ] `launchctl print gui/$(id -u)/<label>` shows the job. Then
   `launchctl kickstart gui/$(id -u)/<label>` runs it now. Success: the shortlist page is
   written and the log shows a finished run with no errors.
@@ -56,11 +58,14 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   (`requestFullAccessToEventsWithCompletion_` on macOS 14 and later). Record the result in
   ADR-0040.
 
+- [ ] CH-322: with the Birthdays or a holiday calendar on in Apple Calendar, open Plan. Success: a day with a birthday or
+  holiday still gets suggested blocks. If a whole day is empty, note which calendar it was.
+
 ## 5. End to end on real data
 
-- [ ] Put your real `profile.md`, `preferences.yaml`, and resume in the CareerHub data folder
-  (not the repo). `uv run hub profile ready`, then `uv run hub profile facts` and accept or reject
-  facts.
+- [ ] Fill in About you and your rules on the Profile page, press **Use the starter criteria**, and put your
+  resume in `inputs/resume/` in the CareerHub data folder (not the repo). `uv run hub profile ready`, then
+  `uv run hub profile facts` and accept or reject facts.
 - [ ] Put LinkedIn's `Connections.csv` in `inputs/linkedin/` and run
   `uv run hub people import-linkedin` (CH-231). Success: it says how many people it added, they
   appear on the Contacts tab, and a second run adds none.
@@ -72,13 +77,13 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] After the nightly run, `uv run hub backup list` shows a backup. Then
   `uv run hub backup restore <that file> --to ~/Desktop/ch-restore-test`. Success: it says the
   integrity check passed and the row counts match, and your live data is untouched. Don't run the
-  three commands it prints; they are for a real restore. Delete the test folder afterwards. This is
+  command it prints; it is for a real restore. Delete the test folder afterwards. This is
   the once-per-release restore test in CONTRIBUTING.md.
 
 ## 6. The local web app and attention (CH-138 to CH-147)
 
 - [ ] `uv run hub demo` makes `~/Library/Application Support/CareerHubDemo` and prints a link. Success:
-  every page shows the "Demo data" strip, about 30 invented jobs are on Today and Tracker, and
+  every page shows the "Demo data" strip, about 30 invented jobs are in Browse, the best few on Today, and
   nothing in `~/Library/Application Support/CareerHub` changed. `hub demo --reset` rebuilds it.
 
 - [ ] `uv run hub web` prints a link like `http://127.0.0.1:8765/?t=...`. Open it in your browser.
@@ -163,8 +168,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Run `uv run hub nightly` on your real data. Success: the summary says how many postings the
   title, company and place filters dropped before any model read them, and the rest are read
   target companies first.
-- [ ] If a free model hits its daily cap, the summary says so (for example "Gemini free daily limit
-  reached: N postings wait for tomorrow") and the next night picks them up. Compare the cap with
+- [ ] If a free model hits its daily cap, the summary says so ("N jobs wait for tomorrow: a model's
+  daily limit was reached") and the next night picks them up. Compare the cap with
   your Google AI Studio dashboard; the catalog's 8 per minute and 250 per day are estimates, so
   correct `catalog.json` if they differ.
 - [ ] Run `uv run hub nightly` a second time the same day (CH-220, CH-222). Success: the second run
@@ -219,6 +224,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Set the wake time from step 7 of [`setup.md`](setup.md), leave the Mac plugged in with the lid open,
   and let it sleep. Success: in the morning, System status shows a run that started at 02:00 and
   finished. Try one night with the lid closed too, and note on CH-277 whether it ran.
+- [ ] CH-323: open the Mac on battery after 08:00, without having plugged it in. Success: the notification, the icon's
+  tooltip and Today all say that last night's run was skipped on battery. Run `uv run hub nightly`: the line on Today is gone.
 - [ ] Shut the lid on battery before 02:00 and open it, plugged in, after 08:15. Success: one
   notification, about last night's run, once that run has finished.
 - [ ] Change `nightly_run_time`, run `uv run hub schedule install`, and paste the two commands it prints for
@@ -239,3 +246,28 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   a warning names it. Put the right name back: the warning goes and your events are avoided.
 - [ ] Open the Tracker in two tabs. Change a status in one, then save a next step in the other. Success: both
   changes are kept.
+
+## Your first real nights (CH-305)
+
+- [ ] After the first full run, open Today. Success: no US job says you need a work visa for the United States
+  once "Working in the United States" is answered in your rules.
+- [ ] Mark one job Interested and open Plan. Success: applying to it is in the plan before jobs you didn't choose.
+- [ ] After updating, open the app once before the next night (CH-307). Success: Today, Tracker and Contacts show
+  what they showed before, and no job is listed twice.
+
+## Editing your profile in the app (CH-298)
+
+- [ ] On Profile, press **Edit** beside About you, add a skill and save. Success: `profile.md` has it, your
+  comments are still there, and a `profile.md.before-...` copy sits beside it. If jobs were scored before,
+  the page first says that the next run scores them again.
+- [ ] With VoiceOver on, clear your name and press Save. Success: it lands on the name box and reads the
+  mistake. Nothing was saved.
+- [ ] Press **Edit** beside your rules, add a place and save. Success: the place is in `preferences.yaml`, your
+  comments and the settings the form doesn't show are still there.
+- [ ] CH-314: with VoiceOver on and jobs scored before, add an interest and press Save. Success: it reads "Not
+  saved yet" and what changed, and nothing was saved until you press Save again.
+- [ ] CH-313: paste a job page from LinkedIn while signed in (Browse, "Add a job by link"), then open the job.
+  Success: your name and the people it lists show as "[name]" and "[contact]", and the description is whole.
+- [ ] CH-318: after the first `uv run hub nightly`, look at the summary. Success: about as many jobs are scored as
+  passed your filters, only a few "could not be understood or scored", and `careerhub.log` doesn't repeat "reply had
+  no usable text". Open three scored jobs: the reasons should fit the posting (Claude is asked for low effort).

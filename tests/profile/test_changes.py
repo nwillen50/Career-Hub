@@ -163,3 +163,9 @@ def test_settings_have_the_documented_defaults() -> None:
     assert (settings.score_typo_distance, settings.score_free_text_change_percent) == (2, 5.0)
     with pytest.raises(ValueError):
         Settings(score_free_text_change_percent=101)
+
+
+def test_a_typo_fix_in_a_short_about_does_not_count() -> None:
+    before, after = "I want to build robots that work outside the laboratry.", ""
+    after = before.replace("laboratry", "laboratory")
+    assert changes(snap(about=before), snap(about=after)) == []
