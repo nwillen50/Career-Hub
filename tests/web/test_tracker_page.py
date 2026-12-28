@@ -197,14 +197,21 @@ def test_hostile_text_is_escaped_in_rows_and_the_csv_is_spreadsheet_safe(session
     assert "<script>alert" not in html
     export = c.get("/tracker.csv")
     assert export.headers["content-type"].startswith("text/csv")
+    assert export.content.startswith(b"\xef\xbb\xbf")  # so Excel reads "Nestl\u00e9" right (CH-323)
     assert 'filename="applications.csv"' in export.headers["content-disposition"]
-    rows = list(csv.reader(io.StringIO(export.text)))
+    rows = list(csv.reader(io.StringIO(export.content.decode("utf-8-sig"))))
     assert rows[0][:3] == ["Company", "Role", "Status"] and rows[1][0].startswith("'=")
 
 
 def test_the_csv_follows_the_same_filters(session: Session) -> None:
     tracked(session)
-    rows = list(csv.reader(io.StringIO(web(session).get("/tracker.csv?status=interested").text)))
+    rows = list(
+        csv.reader(
+            io.StringIO(
+                web(session).get("/tracker.csv?status=interested").content.decode("utf-8-sig")
+            )
+        )
+    )
     assert [r[1] for r in rows[1:]] == ["Role 2"]
 
 
@@ -240,7 +247,7 @@ def test_the_csv_dates_use_the_users_timezone_like_the_page(
     c = web(session)
     post(c, f"/applications/{apps[0].id}", "follow_up=2026-11-01", htmx=True)
     assert 'value="2026-11-01"' in c.get("/tracker").text
-    rows = list(csv.reader(io.StringIO(c.get("/tracker.csv").text)))
+    rows = list(csv.reader(io.StringIO(c.get("/tracker.csv").content.decode("utf-8-sig"))))
     assert rows[1][4] == "2026-11-01"
 
 

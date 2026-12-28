@@ -36,6 +36,10 @@ def check_https(address: str, allow_this_machine: bool) -> None:
     parts = urlsplit(address.strip())
     if not parts.hostname:
         raise ValueError("the address needs a host, like https://api.example.com/v1")
+    try:
+        _ = parts.port
+    except ValueError:
+        raise ValueError("the port in the address is not a number, as in :8080") from None
     if parts.scheme == "https":
         return
     if allow_this_machine and parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
