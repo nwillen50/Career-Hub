@@ -30,6 +30,10 @@ class Education(_Strict):
     graduation: date | None = None
 
 
+#: The name in docs/examples/profile.md, which the user replaces with their own.
+STARTER_NAME = "YOUR NAME"
+
+
 class ProfileDoc(_Strict):
     """The contents of `profile.md`: front matter for fields, the body for free text."""
 
@@ -42,6 +46,14 @@ class ProfileDoc(_Strict):
     interests: list[str] = Field(default_factory=list)
     #: The Markdown after the front matter: anything the user wants Career Hub to know.
     about: str = ""
+
+    @property
+    def has_real_name(self) -> bool:
+        """Say whether there is a name to remove from what a model reads (CH-319).
+
+        Without one, nothing about the user may be sent: their resume would go out with it.
+        """
+        return self.name.strip().upper() not in ("", STARTER_NAME)
 
 
 class HardConstraints(_Strict):

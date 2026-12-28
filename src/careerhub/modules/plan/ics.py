@@ -25,6 +25,8 @@ from careerhub.modules.plan.freebusy import Interval, merge
 #: No time zone is further than this from UTC, so asking for this much more on each side finds every
 #: all-day or zone-less event of the user's own days.
 _ANY_ZONE = timedelta(days=1)
+#: A longer event is a placeholder, not time the user is busy.
+_LONGEST = timedelta(days=5 * 366)
 
 
 class IcsError(Exception):
@@ -46,11 +48,13 @@ class IcsCalendar:
         self._calendar.subcomponents = [
             part
             for part in self._calendar.subcomponents
-            if part.name != "VEVENT" or _has_usable_start(part)
+            if part.name != "VEVENT" or (_has_usable_start(part) and not _never_ends(part))
         ]
         for part in self._calendar.walk("VEVENT"):
             if "RRULE" in part and not _repeats_sensibly(part):
                 del part["RRULE"]  # counted once: expanding it could take forever
+            elif "RRULE" in part:
+                _end_like_the_start(part, zone)
 
     @classmethod
     def from_file(cls, path: Path, zone: tzinfo) -> IcsCalendar:
@@ -68,7 +72,7 @@ class IcsCalendar:
             events = recurring_ical_events.of(self._calendar).between(
                 start - _ANY_ZONE, end + _ANY_ZONE
             )
-        except (KeyError, ValueError, TypeError, AttributeError):
+        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
             raise IcsError("The calendar file has events that can't be read.") from None
         found: list[Interval] = []
         for event in events:
@@ -105,6 +109,48 @@ def _has_usable_start(event: icalendar.Event) -> bool:
         return "DTSTART" in event and event.start is not None
     except (KeyError, ValueError, TypeError, AttributeError):
         return False
+
+
+def _never_ends(event: icalendar.Event) -> bool:
+    """Say whether an event lasts for years, such as one that ends on 9999-12-31.
+
+    It says nothing about when the user is free, and the library can't look that far.
+    """
+    try:
+        return bool(event.end - event.start > _LONGEST)
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        return False
+
+
+def _end_like_the_start(event: icalendar.cal.Component, zone: tzinfo) -> None:
+    """Read a repeat rule's end as the event's own time is written (CH-322).
+
+    The standard asks for that, but some timetables end a timed event on a plain date, or without
+    its time zone. The last class would then be left out, and planned over.
+    """
+    try:
+        start = event["DTSTART"].dt
+        rules = event["RRULE"]
+        if not isinstance(start, datetime):
+            return
+        for rule in rules if isinstance(rules, list) else [rules]:
+            fixed: list[Any] = []
+            for until in _values(rule, "UNTIL"):
+                if not isinstance(until, datetime):  # through the end of that day
+                    until = datetime.combine(until, time(23, 59, 59))
+                    own_zone = zone if start.tzname() == "UTC" else start.tzinfo
+                elif until.tzinfo is None:
+                    own_zone = start.tzinfo
+                else:
+                    fixed.append(until)
+                    continue
+                if start.tzinfo is not None:
+                    until = until.replace(tzinfo=own_zone).astimezone(UTC)
+                fixed.append(until)
+            if fixed:
+                rule["UNTIL"] = fixed
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        return  # left as it is; `busy` copes with what can't be read
 
 
 def _repeats_sensibly(event: icalendar.cal.Component) -> bool:
