@@ -362,3 +362,19 @@ def test_a_corrected_email_does_not_split_a_person_listed_twice(
     session.scalars(KIM).one().email = "kim@new.example"
     session.commit()
     assert _alumni(session, tmp_path, *TWO_DEGREES).created == 0
+
+
+def test_a_link_says_more_than_an_office_email(session: Session, tmp_path: Path) -> None:
+    acme = Company(name="Acme", name_key="acme")
+    links = [f"https://www.linkedin.com/in/maria-garcia-{n}" for n in (1, 2)]
+    for link in links:
+        session.add(
+            Person(
+                full_name="Maria Garcia", company=acme, origin="linkedin_export", profile_url=link
+            )
+        )
+    session.commit()
+    path = tmp_path / "club.csv"
+    rows = "".join(f"Maria Garcia,Acme,office@acme.example,{link}\n" for link in links)
+    path.write_text("Name,Company,Email,URL\n" + rows)
+    assert import_alumni(session, path, "Club").tagged == 2

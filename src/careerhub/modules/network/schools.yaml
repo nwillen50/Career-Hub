@@ -79,6 +79,7 @@ schools:
     aliases: [Miami of Ohio, Miami Ohio, Miami University Oxford]
   - name: University of Miami
     aliases: [UM Miami, Miami Florida, The U]
+    cities: [Coral Gables]
   # Michigan
   - name: University of Michigan-Ann Arbor
     aliases: [University of Michigan, UMich, Michigan, U of M Ann Arbor]
@@ -90,6 +91,7 @@ schools:
     branch_of: University of Michigan-Ann Arbor
   - name: Michigan State University
     aliases: [Michigan State]
+    cities: [East Lansing]
   # Washington
   - name: University of Washington-Seattle Campus
     aliases: [University of Washington, UW Seattle, UDub]
@@ -101,6 +103,7 @@ schools:
     branch_of: University of Washington-Seattle Campus
   - name: Washington University in St Louis
     aliases: [WashU, Washington University, Washington University St Louis, WUSTL]
+    cities: [St Louis]
   - name: Washington State University
     aliases: [WSU, Wazzu]
   # California (separate universities in one system)
@@ -133,6 +136,7 @@ schools:
     system: University of California
   - name: University of Southern California
     aliases: [Southern California]
+    cities: [Los Angeles]
   - name: California Polytechnic State University-San Luis Obispo
     aliases: [Cal Poly, Cal Poly SLO, Cal Poly San Luis Obispo]
     system: California State University
@@ -236,13 +240,18 @@ schools:
   # Others that are easy to confuse
   - name: Georgia Institute of Technology-Main Campus
     aliases: [Georgia Tech, GT, GaTech]
+    cities: [Atlanta]
   - name: Purdue University-Main Campus
     aliases: [Purdue]
   - name: Indiana University-Bloomington
     aliases: [Indiana University, IU Bloomington, IU]
+    cities: [Bloomington]
   - name: Portland State University
     aliases: [Portland State]
+    cities: [Portland]
   - name: Plymouth State University
     aliases: [Plymouth State]
+    cities: [Plymouth]
   - name: University of South Carolina-Columbia
     aliases: [University of South Carolina, South Carolina]
+    cities: [Columbia]

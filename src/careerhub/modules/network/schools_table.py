@@ -150,7 +150,9 @@ def _ways_to_read(name: str) -> Iterator[str]:
         if entry is None or not sure:
             continue
         # Other words may name a campus: "Texas A&M University-Commerce College of Business".
-        one_campus = entry.cities and all(e.branch_of != entry.name for e in by_name.values())
+        # One in a system is a campus already: "UCLA Anderson School of Management".
+        placed = entry.cities or entry.system
+        one_campus = placed and all(e.branch_of != entry.name for e in by_name.values())
         if (_PART if one_campus else _PLAIN_PART).fullmatch(" ".join(words[end:])):
             yield whole
 

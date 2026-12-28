@@ -24,6 +24,7 @@ one approved source). `ingest_source` runs it, stores the result, and keeps the 
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -95,7 +96,9 @@ def clean_posting(job: NormalizedJob) -> NormalizedJob:
         return text(value) if isinstance(value, str) and value.strip() else None
 
     def places(value: str | None) -> str | None:
-        lines = [" ".join(line.split()) for line in (value or "").splitlines()]
+        # "Boston,\nMA" is one place on two lines.
+        whole = re.sub(r",[ \t]*[\r\n]\s*", ", ", value or "")
+        lines = [" ".join(line.split()) for line in whole.splitlines()]
         return "; ".join(line for line in lines if line)[:MAX_LOCATION] or None
 
     if job.external_id == "None":  # str(None): the record's id was null

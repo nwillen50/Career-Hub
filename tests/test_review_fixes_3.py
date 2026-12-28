@@ -12,7 +12,7 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Person
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
-from careerhub.modules.conversation import without_contacts
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.redact import personal_text, transcript_text
 
 sys.path.insert(0, str(Path(__file__).parent / "web"))

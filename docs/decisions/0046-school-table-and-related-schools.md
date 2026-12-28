@@ -43,5 +43,6 @@ official name or a short one no other school starts with. Whatever could be anot
 count as the same school as their university. This holds only for schools in the table.
 
 **Changed Dec 28, 2026 (CH-325).** Other words before "School of" or "College of" ("Questrom School of Business")
-are allowed only for a school with `cities` and no branch campus in the table. Elsewhere they may name a campus:
+are allowed only for a school with `cities` or in a system ("UCLA Anderson School of Management"), and with no
+branch campus in the table. Elsewhere they may name a campus:
 "Texas A&M University-Commerce College of Business", "Rutgers Newark School of Law".

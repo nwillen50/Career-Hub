@@ -24,10 +24,10 @@ from careerhub.core.models import ProfileExtraction
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
-from careerhub.profile.contact_names import request_without_contacts, without_contacts
+from careerhub.profile.contact_names import contact_remover, request_without_contacts
 from careerhub.profile.documents import read_document
 from careerhub.profile.models import ProfileDoc
-from careerhub.profile.redact import personal_text, transcript_text
+from careerhub.profile.redact import Hide, personal_text, transcript_text
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "profile_extract"
@@ -101,13 +101,13 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_request(kind: Kind, text: str, doc: ProfileDoc) -> LLMRequest:
+def build_request(kind: Kind, text: str, doc: ProfileDoc, hide: Hide | None = None) -> LLMRequest:
     """Build the (PERSONAL tier, non-essential) request; the text is redacted here."""
     redact = transcript_text if kind == "transcript" else personal_text
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
         kind=kind,
-        document=redact(text, doc.name, doc.aliases)[:MAX_DOCUMENT_CHARS],
+        document=redact(text, doc.name, doc.aliases, hide)[:MAX_DOCUMENT_CHARS],
     )
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=8000, essential=False)
 
@@ -139,9 +139,8 @@ def extract_and_save(
     document = read_document(path)
     if not document.text.strip():
         return None
-    # Contacts go before your own name, or one who shares it is only half removed (CH-324).
-    text = without_contacts(session, document.text, firsts=False)
-    request = request_without_contacts(session, build_request(kind, text, doc))
+    request = build_request(kind, document.text, doc, contact_remover(session))
+    request = request_without_contacts(session, request)
     facts, response = complete_validated_detailed(router, request, ProfileFacts, routes)
     row = ProfileExtraction(
         kind=kind,

@@ -47,7 +47,7 @@ from careerhub.modules.jobs.rank_evals import load_labeled, run_ranking_eval
 from careerhub.modules.jobs.rank_pairs import load_pairs, run_pair_eval
 from careerhub.modules.rubric_effect import MEANINGFUL_LABELS, labels_path
 from careerhub.profile import evals as profile_evals
-from careerhub.profile.contact_names import without_contacts
+from careerhub.profile.contact_names import contact_remover
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
@@ -191,11 +191,8 @@ def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:
-        safe = [
-            c.model_copy(update={"text": without_contacts(session, c.text, firsts=False)})
-            for c in cases
-        ]
-        report = profile_evals.run_profile_eval(router, safe, routes, doc)
+        hide = contact_remover(session)
+        report = profile_evals.run_profile_eval(router, cases, routes, doc, hide)
         text = f"Profile eval: {len(cases)} documents\n  " + report.summary().replace("\n", "\n  ")
         return EvalPart("profile", text + _origin(path), dict(report.accuracy))
 

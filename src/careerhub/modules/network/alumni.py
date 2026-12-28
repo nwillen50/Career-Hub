@@ -126,7 +126,11 @@ def import_alumni(
             )
 
         listed = by_email.setdefault(email.casefold(), []) if email else []
-        person = next((p for p in listed if _same_person(p.full_name, name)), None)
+        known = [
+            *people.with_link(url),
+            *(p for p in listed if not different_profiles(url, p.profile_url)),
+        ]
+        person = next((p for p in known if _same_person(p.full_name, name)), None)
         person = person or _find(people, name, company, email, url, someone_else)
         school = table.get(row, "school")
         title = table.get(row, "title") or None

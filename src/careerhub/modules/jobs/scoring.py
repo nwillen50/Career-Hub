@@ -31,12 +31,12 @@ from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
-from careerhub.profile.contact_names import request_without_contacts, without_contacts
+from careerhub.profile.contact_names import contact_remover, request_without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, facts_text
 from careerhub.profile.files import ProfileFileError, load_preferences
 from careerhub.profile.models import Preferences, ProfileDoc
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import Hide, personal_text
 from careerhub.profile.rubric import Rubric
 from careerhub.prompts import load_prompt, render
 
@@ -80,24 +80,29 @@ class ScoreAnswer(BaseModel):
         return value[:1499] + "\u2026" if isinstance(value, str) and len(value) > 1500 else value
 
 
-def profile_text(doc: ProfileDoc, facts: ProfileFacts | None = None) -> str:
+def profile_text(
+    doc: ProfileDoc, facts: ProfileFacts | None = None, hide: Hide | None = None
+) -> str:
     """Describe the person for the prompt, with contact details, name, and aliases removed.
 
     The name is never listed, and anything the user wrote in `about` goes through `personal_text`,
     so a link, email, phone number, or the name itself can't reach a cloud model. `facts` are the
     user's accepted resume and transcript facts (never pending ones); `profile.md` wins over them.
+    `hide` removes contacts, for a prompt.
     """
     lines = [f"Education: {e.degree}, {e.school}" for e in doc.education]
     lines.append(f"Skills: {', '.join(doc.skills) or 'not listed'}")
     lines.append(f"Interests: {', '.join(doc.interests) or 'not listed'}")
     if doc.about:  # redact before cutting, so a cut can't leave half an email behind
-        lines.append(f"About: {personal_text(doc.about, doc.name, doc.aliases)[:1500]}")
+        lines.append(f"About: {personal_text(doc.about, doc.name, doc.aliases, hide)[:1500]}")
     if facts is not None:
         lines.append(facts_text(facts, doc))
-    return personal_text("\n".join(lines), doc.name, doc.aliases)
+    return personal_text("\n".join(lines), doc.name, doc.aliases, hide)
 
 
-def safe_rubric(rubric: Rubric, name: str = "", aliases: Sequence[str] = ()) -> Rubric:
+def safe_rubric(
+    rubric: Rubric, name: str = "", aliases: Sequence[str] = (), hide: Hide | None = None
+) -> Rubric:
     """Return `rubric` with each criterion's name and description made safe for a cloud model.
 
     The user writes rubric.yaml by hand, so it goes through `personal_text` like the profile: a
@@ -107,8 +112,8 @@ def safe_rubric(rubric: Rubric, name: str = "", aliases: Sequence[str] = ()) -> 
     criteria = [
         c.model_copy(
             update={
-                "name": personal_text(c.name, name, aliases) or c.name,
-                "description": personal_text(c.description, name, aliases),
+                "name": personal_text(c.name, name, aliases, hide) or c.name,
+                "description": personal_text(c.description, name, aliases, hide),
             }
         )
         for c in rubric.criteria
@@ -189,7 +194,9 @@ def facts_line(job: Job) -> str:
     )
 
 
-def preferences_text(doc: ProfileDoc, preferences: Preferences | None) -> str:
+def preferences_text(
+    doc: ProfileDoc, preferences: Preferences | None, hide: Hide | None = None
+) -> str:
     """Describe what the person wants and their schooling for the prompt (no name, no contacts)."""
     lines: list[str] = []
     for entry in doc.education:
@@ -217,7 +224,7 @@ def preferences_text(doc: ProfileDoc, preferences: Preferences | None) -> str:
             )
         if preferences.also_qualified_fields:
             lines.append(f"Also qualified in: {', '.join(preferences.also_qualified_fields)}")
-    return personal_text("\n".join(lines) or "not stated", doc.name, doc.aliases)
+    return personal_text("\n".join(lines) or "not stated", doc.name, doc.aliases, hide)
 
 
 def input_hash(
@@ -283,34 +290,29 @@ def build_request(
     rubric: Rubric,
     facts: ProfileFacts | None = None,
     preferences: Preferences | None = None,
+    hide: Hide | None = None,
 ) -> LLMRequest:
     """Build the (PERSONAL tier) request for one job."""
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
-        profile=profile_text(doc, facts),
+        profile=profile_text(doc, facts, hide),
         rubric=rubric_text(rubric, doc.name, doc.aliases),
         company=job.company.name,
         title=job.title,
-        preferences=preferences_text(doc, preferences),
+        preferences=preferences_text(doc, preferences, hide),
         facts=facts_line(job),
         posting=(job.raw_text or "(no description)")[:MAX_POSTING_CHARS],
     )
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=900, essential=True)
 
 
-def _criteria_without_contacts(session: Session, rubric: Rubric) -> Rubric:
-    """Return `rubric` with contacts' names out of it, and each criterion's name still different."""
-    between = "\n|\n"  # one look at the contacts for all of them
-    written = [text for c in rubric.criteria for text in (c.name, c.description)]
-    cleaned = without_contacts(session, between.join(written), firsts=False).split(between)
-    names = cleaned[::2]
-    criteria = []
-    for number, (criterion, name, description) in enumerate(
-        zip(rubric.criteria, names, cleaned[1::2], strict=True), start=1
-    ):
-        if names.count(name) > 1:  # "Near Priya Raman" and "Near Omar Haddad"
-            name = f"{name} {number}"
-        criteria.append(criterion.model_copy(update={"name": name, "description": description}))
+def _told_apart(rubric: Rubric) -> Rubric:
+    """Return `rubric` with a number on names that became the same ("Near [contact]", twice)."""
+    names = [c.name for c in rubric.criteria]
+    criteria = [
+        c.model_copy(update={"name": f"{c.name} {number}"}) if names.count(c.name) > 1 else c
+        for number, c in enumerate(rubric.criteria, start=1)
+    ]
     return rubric.model_copy(update={"criteria": criteria})
 
 
@@ -342,15 +344,16 @@ def score_job(
         and assessment.input_hash == digest
     ):
         return None
-    # Contacts first: once your own name is gone, "Maya Lindqvist" is "[name] Lindqvist" (CH-324).
-    doc = doc.model_copy(update={"about": without_contacts(session, doc.about, firsts=False)})
-    known = _criteria_without_contacts(session, rubric)
-    safe = safe_rubric(known, doc.name, doc.aliases)  # what the model sees, and answers by name
+    hide = contact_remover(session)
+    # What the model sees, and answers by name.
+    safe = _told_apart(safe_rubric(rubric, doc.name, doc.aliases, hide))
     question = (digest, PROMPT_VERSION, rubric.version, list(routes))
     with limited_tries(session, job, "scoring", *question):
         answer, response = complete_validated_detailed(
             router,
-            request_without_contacts(session, build_request(job, doc, safe, facts, preferences)),
+            request_without_contacts(
+                session, build_request(job, doc, safe, facts, preferences, hide)
+            ),
             ScoreAnswer,
             routes,
             check=lambda parsed: combine(safe, parsed),

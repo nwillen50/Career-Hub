@@ -14,6 +14,7 @@ descriptions, places, and attendees are never touched, and not kept. Rules:
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from math import prod
 from pathlib import Path
@@ -48,7 +49,7 @@ class IcsCalendar:
 
     def __init__(self, text: str | bytes, zone: tzinfo) -> None:
         """Parse `text`; naive times are interpreted in `zone`. Raises `IcsError` if unreadable."""
-        #: True when an event could not be read, so the user may be busy when it isn't known.
+        #: After `busy`: True when an event could not be read, so the user may be busy then.
         self.unread = False
         try:
             decoded = text.decode("utf-8-sig") if isinstance(text, bytes) else text
@@ -64,9 +65,14 @@ class IcsCalendar:
         except _UNREADABLE:
             raise IcsError("The calendar file is not valid iCalendar data.") from None
         self._zone = zone
+        zones = {str(part.get("TZID")) for part in self._calendar.walk("VTIMEZONE")}
+        self._lost_zones = {name for block in blocks if (name := _zone_name(block))} - zones
         # One event without a usable start must not make the whole calendar unreadable.
-        events = self._calendar.walk("VEVENT")
-        self.unread = self.unread or not all(map(_has_usable_start, events))
+        self._doubtful = [
+            event
+            for event in self._calendar.walk("VEVENT")
+            if _is_busy(event) and (not _has_usable_start(event) or self._zone_is_lost(event))
+        ]
         self._calendar.subcomponents = [
             part
             for part in self._calendar.subcomponents
@@ -75,6 +81,7 @@ class IcsCalendar:
         for part in self._calendar.walk("VEVENT"):
             if "RRULE" in part and not _repeats_sensibly(part):
                 del part["RRULE"]  # counted once: expanding it could take forever
+                self.unread = self.unread or _is_busy(part)
             elif "RRULE" in part:
                 _end_like_the_start(part, zone)
 
@@ -91,10 +98,9 @@ class IcsCalendar:
         # The library compares all-day and zone-less events with `start` as if they were UTC, so
         # it would drop today's in the evening (CH-268). Extra ones are clipped below.
         found: list[Interval] = []
+        self.unread = self.unread or any(_may_touch(e, start, end) for e in self._doubtful)
         for event in self._expand(start - _ANY_ZONE, end + _ANY_ZONE):
-            if str(event.get("TRANSP", "OPAQUE")).upper() == "TRANSPARENT":
-                continue
-            if str(event.get("STATUS", "")).upper() == "CANCELLED":
+            if not _is_busy(event):
                 continue
             try:
                 span = self._span(event.start, event.end)
@@ -105,6 +111,13 @@ class IcsCalendar:
             if high > low:  # the library can return events that only touch the range
                 found.append(Interval(low, high))
         return merge(found)
+
+    def _zone_is_lost(self, event: Any) -> bool:
+        """Say whether an event's time zone is described in the file but can't be read."""
+        try:
+            return str(event["DTSTART"].params.get("TZID")) in self._lost_zones
+        except (KeyError, AttributeError):
+            return False
 
     def _expand(self, start: datetime, end: datetime) -> list[Any]:
         """Return every event in the range, each repeat on its own, without the unreadable ones."""
@@ -145,8 +158,11 @@ def _blocks(text: str) -> tuple[list[str], list[str]]:
     around: list[str] = []
     blocks: list[list[str]] = []
     inside: list[str] = []  # the parts we are in, below the calendar itself
-    for line in text.splitlines():
-        word, _, name = line.strip().upper().partition(":")
+    # A long line goes on in the next one, after a space. `splitlines` would also cut at marks inside
+    # an event's text, and what follows them would be read as a line of its own.
+    whole = re.sub(r"(?:\r?\n)+[ \t]", "", text)
+    for line in re.split(r"\r?\n", whole):
+        word, _, name = line.rstrip().upper().partition(":")
         if word == "BEGIN" and name != "VCALENDAR":
             if not inside:
                 blocks.append([])
@@ -158,6 +174,20 @@ def _blocks(text: str) -> tuple[list[str], list[str]]:
         if word == "END" and inside:
             inside.pop()
     return around, ["\r\n".join(block) for block in blocks if block]
+
+
+def _zone_name(block: str) -> str | None:
+    """Return the name of the time zone an entry describes, or None if it describes none."""
+    if not block.upper().startswith("BEGIN:VTIMEZONE"):
+        return None
+    found = re.search(r"^TZID[^:\r\n]*:([^\r\n]+)", block, re.MULTILINE | re.IGNORECASE)
+    return found[1].strip() if found else None
+
+
+def _is_busy(event: Any) -> bool:
+    """Say whether an event takes the user's time: not one marked free, or cancelled."""
+    free = str(event.get("TRANSP", "OPAQUE")).upper() == "TRANSPARENT"
+    return not free and str(event.get("STATUS", "")).upper() != "CANCELLED"
 
 
 def _is_event(block: str) -> bool:
@@ -177,6 +207,17 @@ def _is_readable(block: str) -> bool:
     except _UNREADABLE:
         return False
     return True
+
+
+def _may_touch(event: Any, start: datetime, end: datetime) -> bool:
+    """Say whether an event that can't be read may fall in the range. One from 2020 doesn't."""
+    try:
+        begins = event["DTSTART"].dt
+        day = date(begins.year, begins.month, begins.day)
+    except (KeyError, AttributeError):
+        return True
+    recent = start.date() - timedelta(days=31)
+    return ("RRULE" in event or day >= recent) and day <= end.date() + _ANY_ZONE
 
 
 def _has_usable_start(event: icalendar.Event) -> bool:
