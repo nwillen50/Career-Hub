@@ -26,7 +26,6 @@ from careerhub.core.models import (
     Company,
     Job,
     Person,
-    Proposal,
     RunLog,
     Source,
 )
@@ -38,6 +37,7 @@ from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.reactions import react
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.modules.network.interactions import log_interaction
+from careerhub.modules.proposals import PreferenceChange, propose
 from careerhub.profile.readiness import set_scoring
 
 #: Marks a folder as a demo folder; `--reset` only ever removes a folder that has this file.
@@ -357,16 +357,7 @@ def _seed_network_and_tracker(session: Session, jobs: list[Job], now: datetime) 
         error_summary="Demo board did not answer (invented failure).",
     )
     session.add_all([run, failed])
-    session.add(
-        Proposal(
-            kind="preferences",
-            title="Also look in Seattle, WA",
-            body="You asked about Seattle in the conversation (invented).",
-            origin="conversation",
-            target="preferences",
-            diff="locations:\n+  - Seattle",
-        )
-    )
+    propose(session, PreferenceChange(key="locations", action="add", value="Seattle, WA"))
     session.commit()
 
 

@@ -13,6 +13,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `tailoring` | `tailor_job`: what to lead with, gaps, resume edits (notes only) | CH-75 | Built |
 | `rank_pairs` | `run_pair_eval`: two postings that differ in one way (an unlisted skill, pay) and how their scores compare | CH-175 | Built |
 | `scoring` | `score_job`, `ranked_jobs`: rubric scores with explanations | CH-67 | Built |
+| `tries` | `limited_tries`: a job no model can score, or write notes for, is asked weekly, not nightly | CH-319 | Built |
 | `filters` | Hard filters (companies, title words, locations, salary) with reasons | CH-66 | Built |
 | `believable` | Leaves out pay and graduation dates a model misread, for filters, scores, and pages | CH-228 | Built |
 | `evals` | `run_extraction_eval`: per-field accuracy against hand-checked postings | CH-63 | Built |
@@ -123,6 +124,11 @@ validates the answer, and saves it in `job.structured_fields` with the prompt ve
 extracted with this version is skipped. See
 [ADR-0014](../../../../docs/decisions/0014-job-extraction.md).
 
+A posting is somebody else's text. `clean_posting` keeps a title on one line (at most 500 characters) and a location
+to 2,000, and `render` takes the signs off a "=== POSTING END ===" inside a value, so a posting can't leave the block
+the prompt marks as data. A posting date before 2000 counts as none, and yearly pay over $2 million, or with a top over
+ten times its minimum, as misread (CH-326).
+
 ## Extraction evals
 
 An odd optional value in the model's answer ("$85,000", a deadline of "2027-05", 12 skills) is fixed, or
@@ -187,7 +193,10 @@ alone (CH-224); if punctuation splits it in the title, the job is only flagged. 
 title with only one side is flagged. "&" and "and" are the same word. "C++" and "C#" are not the letter C, and
 accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
 When a place gives its city and its state or country, the city is compared and the rest must agree, so
-"Rochester, New York" isn't New York City (CH-295). Any other text is searched for the city's name.
+"Rochester, New York" isn't New York City (CH-295). Your city also counts after a street, an office name or
+another city ("HQ - New York, NY"), with its own state beside it, and a region that isn't a known state
+("Suffolk County") never rules a place out (CH-302). A list of cities with commas counts for each of them, and
+"SoHo, New York" or "Headquarters, United States" is read before anything is decided (CH-304). Any other text is searched for the city's name.
 Built-in metro names (NYC, Manhattan, SF, Bay Area, DC...) and your own `location_aliases` in
 `preferences.yaml` count too, as whole words only; yours count in any state.
 
@@ -247,10 +256,33 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
 
 ## Deadlines and closings (CH-296)
 
-- A deadline written without a year ("by February 1") is saved as the first such day after the posting date.
+- A deadline written without a year ("by February 1") is saved as the first such day after the posting date,
+  or as one that had just passed: a board's posting date can be an edit made after the deadline (CH-303). When an
+  edited posting still gives the same day, its year stays too, for 180 days. A day more than 180 days before the
+  job was first seen is not meant: one posted last fall and still open in December closes next January (CH-327). A start year the text doesn't give isn't used.
   A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
-  list.
+  list. Deadlines saved with that guess are corrected once, on the next run, without a model.
+- A posting too long for a model keeps its last lines, where a source's pay and work mode are.
 - When the company's own board has closed a job and the search site's list no longer has it, its copy there
   closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
   (ADR-0025).
 - The Tracker says when a posting you haven't applied to has closed.
+
+## More than one Muse search (CH-310)
+
+A source is known by its address. For a second search, end the address with a name for it, for example
+`hub sources add themuse "Muse data" "https://www.themuse.com/#data" --category "Data Science"`. Adding other
+options to an address that is already saved changes nothing, and the command says so.
+
+## Certain before hiding (CH-311)
+
+A model's reading can be slightly wrong, so a job is only noted, never hidden, when the posting itself casts
+doubt: a graduation window whose year isn't in the text, a bachelor's named as an alternative to a higher degree,
+"U.S. person" or "permanent resident" for someone authorized to work, and a title that offers an early level
+beside an excluded one ("Intern/New Grad", "Engineer I/II"). Criterion names in a score count without the weight
+or punctuation a model copied along. Lever's own pay fields are read, as Ashby's are.
+
+Since CH-312 also: levels joined by commas or dashes ("I, II, III", "Junior - Senior"), a place that names your
+city after a country, an office or another city ("United States - New York"), a graduation year only when the
+sentence is about graduating, and an office listed beside "Remote" when you turned remote off. The visa note
+uses the listed place when the text names only a city.

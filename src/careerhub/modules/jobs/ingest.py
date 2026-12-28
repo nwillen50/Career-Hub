@@ -24,6 +24,7 @@ one approved source). `ingest_source` runs it, stores the result, and keeps the 
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -33,6 +34,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Job, Source, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob, store_jobs
@@ -73,11 +75,16 @@ class Listing(list[NormalizedJob]):
         self.unread_ids: set[str] = set()
 
 
+#: Longer than any real title or list of offices: a broken feed must not fill a prompt (CH-326).
+MAX_TITLE, MAX_LOCATION = 500, 2_000
+
+
 def clean_posting(job: NormalizedJob) -> NormalizedJob:
     """Return `job` ready to store, or raise `TypeError` if it lacks what every job needs.
 
     Sources sometimes send null or a number where text belongs, or half an emoji (a lone
-    surrogate), which the database can't store and which used to end the whole run (CH-229).
+    surrogate), which the database can't store and which used to end the whole run (CH-229). A title
+    is one line, so it can't pass for a part of a prompt, and a location one line of places.
     """
 
     def text(value: object) -> str:
@@ -88,15 +95,23 @@ def clean_posting(job: NormalizedJob) -> NormalizedJob:
     def optional(value: object) -> str | None:
         return text(value) if isinstance(value, str) and value.strip() else None
 
+    def places(value: str | None) -> str | None:
+        # "Boston,\nMA" is one place on two lines. "Boston, MA,\nNew York, NY" is a list.
+        whole = re.sub(
+            r"(?m)^([^,\n]+),[ \t]*\r?\n[ \t]*(?=[A-Z]{2}[ \t\r]*$)", r"\1, ", value or ""
+        )
+        lines = [" ".join(line.split()).rstrip(" ,") for line in whole.splitlines()]
+        return "; ".join(line for line in lines if line)[:MAX_LOCATION] or None
+
     if job.external_id == "None":  # str(None): the record's id was null
         raise TypeError("a posting has no id")
     return replace(
         job,
-        company_name=text(job.company_name),
+        company_name=" ".join(text(job.company_name).split())[:MAX_TITLE],
         external_id=text(job.external_id),
-        title=text(job.title),
+        title=" ".join(text(job.title).split())[:MAX_TITLE],
         url=text(job.url),
-        location=optional(job.location),
+        location=places(optional(job.location)),
         raw_text=optional(job.raw_text),
     )
 
@@ -236,7 +251,7 @@ def _settle_empty_listing(
         return f"{source.name}: all {count} jobs closed"
     still_there = any(answer is False for answer in answers)
     streak = int(source.config.get(STREAK_KEY, "0"))
-    today = utcnow().date().isoformat()
+    today = user_day(utcnow()).isoformat()  # an evening run is not the next day
     # A job the system says is still listed means this is a glitch, never a closure; and only one
     # empty listing per calendar day counts, so repeated manual runs are not "three nights".
     if not still_there and source.config.get(STREAK_DATE_KEY) != today:
