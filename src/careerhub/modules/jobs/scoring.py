@@ -170,6 +170,12 @@ def posting_facts(job: Job) -> dict[str, object]:
             stated = date.fromisoformat(fields[name]) if fields.get(name) else None
             if not states_year(f"{job.title}\n{job.raw_text}", stated):
                 fields[name] = None  # the model's guess at a year
+        starts = str(fields.get("start_date") or "")[:4]
+        if starts and not re.search(
+            rf"(?<!\d)(?:{starts}|['\u2018\u2019/]\s?{starts[2:]})(?!\d)",
+            f"{job.title}\n{job.raw_text}",
+        ):
+            fields["start_date"] = None  # "New graduates start on July 6" (CH-327)
     return {k: v for k, v in fields.items() if k not in HIDDEN_FIELDS}
 
 

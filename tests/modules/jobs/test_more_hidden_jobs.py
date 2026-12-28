@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 
 import pytest
 
@@ -26,6 +26,7 @@ def posting(
         location=place,
         raw_text=text,
         structured_fields={},
+        first_seen_at=datetime(2026, 12, 10, 12, tzinfo=UTC),
     )
 
 
