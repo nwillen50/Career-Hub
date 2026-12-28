@@ -128,6 +128,7 @@ from careerhub.web.plan_view import gather_plan
 from careerhub.web.profile_form import ABOUT_YOU, FormPage, add_form_routes, open_form, read_typed
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
+from careerhub.web.shortlist import score_tier
 from careerhub.web.source_actions import add_source_routes
 from careerhub.web.status_view import gather_status
 from careerhub.web.today import SECTIONS, clean_section, gather_today, job_cards
@@ -293,6 +294,7 @@ def create_app(
         directory=str(resources.files("careerhub.web").joinpath("templates"))
     )
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
+    templates.env.globals["score_tier"] = score_tier
     sessions: dict[str, str] = {}  # session id -> CSRF token
     # Browsers share cookies between ports, so the port is in the name: the demo and the real app
     # must not end each other's session when both are open (CH-258).
@@ -482,6 +484,7 @@ def create_app(
                     )
                 ),
                 "follow_ups": data.follow_ups,
+                "picks_on": load_settings().exploration_picks > 0,
                 "more_overdue": data.more_overdue,
                 "more_applications": data.more_applications,
                 "all_overdue": data.all_overdue,

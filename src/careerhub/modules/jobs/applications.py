@@ -361,7 +361,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "followups_due":
         return (
             a.follow_up_due is not None
-            and a.follow_up_due <= now
+            and user_day(a.follow_up_due) <= user_day(now)
             and a.status not in CLOSED_STATUSES
         )
     if view == "applied_no_reply":

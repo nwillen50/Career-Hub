@@ -406,9 +406,19 @@ def _render_grouped(data: ShortlistData) -> str:
     return "".join(out)
 
 
+def _tier(score: float, high: int, mid: int) -> str:
+    return "high" if score >= high else "mid" if score >= mid else "low"
+
+
+def score_tier(score: float) -> str:
+    """Return a score's tier by the user's cutoffs, for the web app's pages."""
+    settings = load_settings()
+    return _tier(score, settings.score_tier_high, settings.score_tier_mid)
+
+
 def _bubble(score: float, high: int, mid: int) -> str:
     """Render the 44 px score circle: its tier decides the colors, and it has a text label."""
-    tier = "high" if score >= high else "mid" if score >= mid else "low"
+    tier = _tier(score, high, mid)
     return (
         f'<div class="bubble tier-{tier}" role="img" '
         f'aria-label="Fit score {score:.0f} out of 100">{score:.0f}</div>'

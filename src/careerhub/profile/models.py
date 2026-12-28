@@ -124,6 +124,19 @@ class WorkingHours(_Strict):
     #: to off (or null) gets nothing planned.
     weekdays: dict[Weekday, DayHours | None] = Field(default_factory=dict)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_in_days(cls, data: object) -> object:
+        """Give a weekday that sets only its start, or only its end, the other of every day."""
+        if not isinstance(data, dict) or not isinstance(data.get("weekdays"), dict):
+            return data
+        usual = {name: data[name] for name in ("start", "end") if name in data}
+        days = {
+            day: {**usual, **hours} if isinstance(hours, dict) else hours
+            for day, hours in data["weekdays"].items()
+        }
+        return {**data, "weekdays": days}
+
     @field_validator("weekdays", mode="before")
     @classmethod
     def _days_off(cls, value: object) -> object:
@@ -192,6 +205,9 @@ class Preferences(_Strict):
     def _check_work_rights(cls, value: list[str]) -> list[str]:
         """Accept two-letter country codes only, stored in capitals."""
         codes = [item.strip().upper() for item in value]
+        if "EU" in codes:
+            raise ValueError("work_rights takes countries, so list yours: DE, FR, not EU")
+        codes = ["GB" if code == "UK" else code for code in codes]  # its code is GB (CH-330)
         bad = [c for c in codes if not (len(c) == 2 and c.isalpha())]
         if bad:
             raise ValueError("work_rights takes two-letter country codes such as US, CA, DE")

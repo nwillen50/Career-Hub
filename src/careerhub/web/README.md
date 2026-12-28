@@ -33,7 +33,7 @@ http(s) addresses. See [ADR-0019](../../../docs/decisions/0019-shortlist-page.md
 
 ## What a card shows
 
-Each job card shows a score bubble, a one-sentence reason (with the full explanation and criteria
+Each job card shows its score on the color of its tier, a one-sentence reason (with the full explanation and criteria
 table folded away), the people you know there, tailoring notes when there are any, and small muted
 lines at the bottom:
 

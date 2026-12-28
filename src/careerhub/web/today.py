@@ -145,6 +145,10 @@ def _follow_ups(
 ) -> tuple[list[FollowUp], list[FollowUp]]:
     """Return the first few follow-ups due by today, and the others."""
     local = now.astimezone(zone)
+
+    def overdue(due: datetime) -> int:
+        return max(0, (local.date() - due.astimezone(zone).date()).days)
+
     end_of_today = local.replace(hour=23, minute=59, second=59, microsecond=0).astimezone(UTC)
     rows = session.execute(
         select(Interaction, Person)
@@ -162,9 +166,7 @@ def _follow_ups(
         if due is None:  # the query keeps only follow-ups that are set
             continue
         company = person.company.name if person.company else None
-        items.append(
-            FollowUp(person.full_name, company, interaction.summary, due, max(0, (now - due).days))
-        )
+        items.append(FollowUp(person.full_name, company, interaction.summary, due, overdue(due)))
     # follow-up dates set on tracked applications count too (one place for "what is due")
     applications = session.execute(
         select(Application, Job)
@@ -184,7 +186,7 @@ def _follow_ups(
                     job.company.name,
                     application.next_step,
                     due,
-                    max(0, (now - due).days),
+                    overdue(due),
                     kind="application",
                 )
             )

@@ -42,14 +42,14 @@
   {% endif %}
 </section>
 {% endif %}
-{% if section in ("all", "exploration") %}
+{% if section in ("all", "exploration") and (picks_on or section == "exploration") %}
 <section aria-labelledby="explore-h">
   <h2 id="explore-h">Exploration pick</h2>
   {% for card, why in explore %}
   <p class="muted">{{ why }}</p>
   {{ job_card(card, none, csrf) }}
   {% else %}
-  <p class="card muted">No pick right now. Each night Career Hub looks for a well-scored job outside your usual matches.</p>
+  <p class="card muted">{% if picks_on %}No pick right now. Each night Career Hub looks for a well-scored job outside your usual matches.{% else %}Exploration picks are switched off (exploration_picks in settings.json).{% endif %}</p>
   {% endfor %}
 </section>
 {% endif %}

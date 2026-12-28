@@ -133,7 +133,7 @@ def gather_interactions(session: Session, now: datetime) -> list[InteractionView
             summary=i.summary or "",
             follow_up=_day(i.follow_up_due, zone),
             done=i.follow_up_done,
-            overdue=bool(i.follow_up_due and not i.follow_up_done and i.follow_up_due <= now),
+            overdue=not i.follow_up_done and "" < _day(i.follow_up_due, zone) <= _day(now, zone),
         )
         for i, p in rows
     ]

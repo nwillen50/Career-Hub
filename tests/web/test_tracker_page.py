@@ -220,7 +220,7 @@ def test_a_follow_up_date_is_read_in_the_users_timezone() -> None:
 
     when = follow_up_from_text("2030-01-15")
     assert when is not None and when.tzinfo is not None
-    assert when.astimezone(UTC).hour in (4, 5)  # midnight in New York is 04:00 or 05:00 UTC
+    assert when.astimezone(UTC).hour in (12, 13)  # 08:00 in New York
     with pytest.raises(ValueError):
         follow_up_from_text("15/01/2030")
 

@@ -168,7 +168,7 @@ plan:
   working_hours:
     start: "09:00"         # 24-hour HH:MM, every day...
     end: "21:00"
-    weekdays:              # ...unless a weekday says otherwise (mon..sun)
+    weekdays:              # ...unless a weekday says otherwise (mon..sun); one with only a start keeps the usual end
       sat: {start: "11:00", end: "17:00"}
       sun: off             # a day off: nothing is planned
 ```

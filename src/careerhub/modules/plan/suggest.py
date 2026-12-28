@@ -12,7 +12,7 @@ from careerhub.core.settings import Settings
 from careerhub.modules.plan.apple import AppleCalendar, CalendarUnavailable, open_event_kit_store
 from careerhub.modules.plan.freebusy import Interval, daily_windows, free_windows
 from careerhub.modules.plan.ics import IcsCalendar
-from careerhub.modules.plan.weekly import WeekPlan, build_tasks, plan_week
+from careerhub.modules.plan.weekly import Unplaced, WeekPlan, build_tasks, plan_week
 from careerhub.profile.models import WEEKDAYS, PlanSettings, WorkingHours
 
 DAYS = 7
@@ -46,7 +46,9 @@ def suggest_week(
         if window.end > now
     ]
     if not windows:
-        return WeekPlan(int(budget_hours * 60))
+        why = "every day is off in your working hours"
+        waiting = [Unplaced(task, why) for task in build_tasks(session, zone, plan, now)]
+        return WeekPlan(int(budget_hours * 60), unplaced=waiting)
     horizon_start, horizon_end = windows[0].start, windows[-1].end
     busy: list[Interval] = []
     problems: list[str] = []

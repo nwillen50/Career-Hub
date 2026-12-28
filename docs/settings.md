@@ -61,7 +61,7 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `urgent_within_days` | `7` | A job whose deadline is this close ranks slightly higher |
 | `urgency_bonus_points` | `5.0` | Points out of 100 a close deadline adds; `0` turns this off |
 | `linkedin_school_slug` | `null` | The last part of `linkedin.com/school/<name>`, for a link to alumni at each company |
-| `ghost_after_days` | `30` | Days without news before an Applied application becomes Ghosted |
+| `ghost_after_days` | `30` | Days without news before an Applied application becomes Ghosted (at most 3650) |
 
 ## Closed jobs
 
@@ -91,4 +91,4 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `cache_ttl_days` | `30` | Days a saved model answer is kept after its last use |
 | `providers` | `[]` | Your own models, beyond the built-in ones |
 | `preset_overrides` | `{}` | Changes to a built-in model: its id, address, prices, or request limits. With another model and no prices, the catalog's price for that model is used, or the dearest of that company, so the budget still holds (CH-328) |
-| `model_routes` | `{}` | Which models each task tries, in order |
+| `model_routes` | `{}` | Which models each task tries, in order. The tasks are `extract`, `score`, `tailor`, `profile_extract` and `chat`; another name is refused (CH-330) |
