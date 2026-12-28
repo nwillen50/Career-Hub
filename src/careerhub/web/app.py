@@ -121,6 +121,7 @@ from careerhub.web.people_view import (
     count_contacts,
     gather_contacts,
     gather_interactions,
+    older_interactions,
     people_choices,
 )
 from careerhub.web.plan_actions import add_plan_routes
@@ -977,9 +978,11 @@ def create_app(
         request: Request, session: Session, person_id: int | None = None, note: str | None = None,
         typed: dict[str, str] | None = None,
     ) -> Response:  # fmt: skip
+        shown = gather_interactions(session, utcnow())
         return people_page(
             request, "/interactions", "interactions.html", session,
-            interactions=gather_interactions(session, utcnow()), people=people_choices(session),
+            interactions=shown, people=people_choices(session),
+            older=older_interactions(session, len(shown)),
             channels=CHANNELS, person_id=person_id, note=note, typed=typed or {},
         )  # fmt: skip
 

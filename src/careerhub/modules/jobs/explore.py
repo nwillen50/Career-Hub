@@ -155,17 +155,22 @@ def pick_for(
 
 
 def current_picks(
-    session: Session, today: date, count: int, shown: Iterable[int] = ()
+    session: Session,
+    today: date,
+    count: int,
+    shown: Iterable[int] = (),
+    handled: set[int] | None = None,
 ) -> list[tuple[Job, str]]:
     """Return up to `count` of the newest picks still worth showing on `today` (the user's day).
 
     A pick must still pass the filters and be open, and not be handled or in `shown`, also not under
-    another posting of the same job. Picks older than yesterday's are gone: they are not news.
+    another posting of the same job. Picks older than yesterday's are gone: they are not news. A
+    caller that has `handled_job_ids` already passes them as `handled`.
     """
     newest = session.scalar(select(func.max(ExplorationPick.picked_on)))
     if newest is None or newest < today - SHOWN_FOR:
         return []
-    hide = handled_job_ids(session) | set(shown)
+    hide = (handled_job_ids(session) if handled is None else handled) | set(shown)
     keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(hide))))
     picked = only_visible_copies(
         select(Job, ExplorationPick.reason)

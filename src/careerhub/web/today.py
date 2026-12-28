@@ -115,11 +115,12 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     zone = ZoneInfo(settings.timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     settled = settled_job_ids(session)
-    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
+    handled = handled_job_ids(session, settled)
+    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled)
     follow_ups, more = _follow_ups(session, now, zone)
     entries_left = bool(shortlist.entries)
     shown = [entry.job_id or 0 for entry in shortlist.entries]
-    picks = current_picks(session, local.date(), settings.exploration_picks, shown)
+    picks = current_picks(session, local.date(), settings.exploration_picks, shown, handled)
     entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
     return TodayData(
         now,

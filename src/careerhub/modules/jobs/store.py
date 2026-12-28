@@ -378,19 +378,27 @@ def _join(session: Session, job: Job, original: Job) -> None:
 def _added_by_link(session: Session, ids: Collection[str]) -> dict[str, Job]:
     """Return the open jobs the user added by link whose posting id is one of `ids`."""
     rows = session.scalars(
-        select(Job)
-        .join(Source, Source.id == Job.source_id)
-        .where(Source.kind == "manual", Job.status != "closed", Job.duplicate_of_id.is_(None))
+        select(Job).where(
+            Job.source_id.in_(_by_hand(session)),
+            Job.status != "closed",
+            Job.duplicate_of_id.is_(None),
+        )
     )
     return {job.external_id: job for job in rows if job.external_id in ids}
+
+
+def _by_hand(session: Session) -> list[int]:
+    """Return the sources of the jobs the user added.
+
+    Looked up first: joined, SQLite read every job there is, twice for each board (CH-331).
+    """
+    return list(session.scalars(select(Source.id).where(Source.kind == "manual")))
 
 
 def _ids_added_by_link(session: Session) -> set[str]:
     """Return the posting ids of the open jobs the user added, also those linked to another."""
     rows = session.scalars(
-        select(Job.external_id)
-        .join(Source, Source.id == Job.source_id)
-        .where(Source.kind == "manual", Job.status != "closed")
+        select(Job.external_id).where(Job.source_id.in_(_by_hand(session)), Job.status != "closed")
     )
     return {external_id for external_id in rows if external_id}
 
@@ -407,9 +415,8 @@ def _added_without_a_place(
     titles = Counter(squash(item.title) for item in listing)
     rows = session.scalars(
         select(Job)
-        .join(Source, Source.id == Job.source_id)
         .where(
-            Source.kind == "manual",
+            Job.source_id.in_(_by_hand(session)),
             Job.status != "closed",
             Job.duplicate_of_id.is_(None),
             Job.location.is_(None),
