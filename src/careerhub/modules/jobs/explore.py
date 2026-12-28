@@ -21,6 +21,7 @@ from careerhub.modules.jobs.age import deadline_passed
 from careerhub.modules.jobs.places import drop_accents
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
+from careerhub.modules.jobs.store import only_visible_copies
 
 #: How many of the best jobs count as "the usual": the ones Today shows.
 USUAL = 5
@@ -31,7 +32,8 @@ SHOWN_FOR = timedelta(days=1)
 #: Words that say little about a field.
 _COMMON = frozenset(
     "and the for with new general other software engineer engineering developer development "
-    "systems system technology technical team work role applied tools data".split()
+    "systems system technology technical team work role applied tools data "
+    "computer intelligence".split()  # from the short forms below: AI and BI are different fields
 )
 #: Fields that are usually shortened: "applied ML" is about machine learning (CH-297).
 _SHORT_FOR = {
@@ -165,7 +167,7 @@ def current_picks(
         return []
     hide = handled_job_ids(session) | set(shown)
     keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(hide))))
-    rows = session.execute(
+    picked = only_visible_copies(
         select(Job, ExplorationPick.reason)
         .join(ExplorationPick, ExplorationPick.job_id == Job.id)
         .join(Assessment, Assessment.job_id == Job.id)
@@ -176,6 +178,7 @@ def current_picks(
         )
         .order_by(ExplorationPick.id)
     )
+    rows = session.execute(picked)
     return [
         (job, reason)
         for job, reason in rows

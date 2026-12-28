@@ -30,6 +30,10 @@ class Education(_Strict):
     graduation: date | None = None
 
 
+#: The name in docs/examples/profile.md, which the user replaces with their own.
+STARTER_NAME = "YOUR NAME"
+
+
 class ProfileDoc(_Strict):
     """The contents of `profile.md`: front matter for fields, the body for free text."""
 
@@ -42,6 +46,14 @@ class ProfileDoc(_Strict):
     interests: list[str] = Field(default_factory=list)
     #: The Markdown after the front matter: anything the user wants Career Hub to know.
     about: str = ""
+
+    @property
+    def has_real_name(self) -> bool:
+        """Say whether there is a name to remove from what a model reads (CH-319).
+
+        Without one, nothing about the user may be sent: their resume would go out with it.
+        """
+        return self.name.strip().upper() not in ("", STARTER_NAME)
 
 
 class HardConstraints(_Strict):
@@ -73,6 +85,11 @@ class Timeline(_Strict):
     earliest_start: date | None = None
     latest_start: date | None = None
 
+
+#: Where a citizen of the European Union can work without a visa.
+EU_COUNTRIES = tuple(
+    "AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK".split()
+)
 
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAYS: tuple[Weekday, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -111,6 +128,25 @@ class WorkingHours(_Strict):
     #: Per-weekday overrides: {"sat": {"start": "11:00", "end": "17:00"}, "sun": "off"}. A day set
     #: to off (or null) gets nothing planned.
     weekdays: dict[Weekday, DayHours | None] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_in_days(cls, data: object) -> object:
+        """Give a weekday that sets only its start, or only its end, the other of every day."""
+        if not isinstance(data, dict) or not isinstance(data.get("weekdays"), dict):
+            return data
+        usual = {name: data[name] for name in ("start", "end") if name in data}
+
+        def filled(hours: object) -> object:
+            if not isinstance(hours, dict):
+                return hours
+            whole = {**usual, **hours}
+            if str(whole.get("start", "09:00")) < str(whole.get("end", "21:00")):
+                return whole
+            return hours  # "from 19:00", with usual hours to 18:00: until the default end
+
+        days = {day: filled(hours) for day, hours in data["weekdays"].items()}
+        return {**data, "weekdays": days}
 
     @field_validator("weekdays", mode="before")
     @classmethod
@@ -180,6 +216,9 @@ class Preferences(_Strict):
     def _check_work_rights(cls, value: list[str]) -> list[str]:
         """Accept two-letter country codes only, stored in capitals."""
         codes = [item.strip().upper() for item in value]
+        # UK is written GB, and a right to work in the EU holds in each of its countries (CH-330).
+        meant = {"UK": ("GB",), "EU": EU_COUNTRIES}
+        codes = list(dict.fromkeys(c for code in codes for c in meant.get(code, (code,))))
         bad = [c for c in codes if not (len(c) == 2 and c.isalpha())]
         if bad:
             raise ValueError("work_rights takes two-letter country codes such as US, CA, DE")
