@@ -177,7 +177,7 @@ def posting_facts(job: Job) -> dict[str, object]:
                 fields[name] = None  # the model's guess at a year
         starts = str(fields.get("start_date") or "")[:4]
         if starts and not re.search(
-            rf"(?:(?<!\d){starts}|['\u2018\u2019/\u2013-]\s?{starts[2:]})(?![\d/])",
+            rf"(?<!\d){starts}(?!\d)|['\u2018\u2019/\u2013-]\s?{starts[2:]}(?![\d/])",
             f"{job.title}\n{job.raw_text}",
         ):
             fields["start_date"] = None  # "New graduates start on July 6" (CH-327)

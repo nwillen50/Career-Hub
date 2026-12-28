@@ -242,6 +242,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## Calendar names and two tabs (CH-287, CH-288)
 
+- [ ] CH-326: if you use `calendar_files`, open Plan with your real exported calendar. Success: no line says that some
+  events can't be read. If one does, note which app the file came from (never an event's text).
+
 - [ ] With `use_apple_calendar` on, put a name that doesn't exist in `apple_calendars` and open Plan. Success:
   a warning names it. Put the right name back: the warning goes and your events are avoided.
 - [ ] Open the Tracker in two tabs. Change a status in one, then save a next step in the other. Success: both

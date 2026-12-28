@@ -84,6 +84,8 @@ def test_an_edit_does_not_reopen_a_passed_deadline(
         ("Our Summer '25 class starts on July 6.", True),
         ("Our 2024/25 class starts on July 6.", True),
         ("Starts 7/6/25.", True),
+        ("Start date: 2025/07/06", True),
+        ("Start: 2025/2026 academic year", True),
         ("Starts July 6. Posted 1/25/2026.", False),
     ],
 )
