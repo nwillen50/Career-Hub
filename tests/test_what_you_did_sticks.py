@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.companies import decide_merge, pending_merges, split_company
+from careerhub.core.companies import decide_merge, merge_companies, pending_merges, split_company
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Assessment, Company, ExplorationPick, Job, Source, utcnow
 from careerhub.core.secrets import new_database_key
@@ -270,3 +270,21 @@ def test_undoing_any_merge_restores_every_link(session: Session, seed: int) -> N
     assert all(links[by_id[link]] is None for link in links.values() if link)
     undo(session)
     assert state(session) == before
+
+
+@pytest.mark.parametrize("first", ["Acme Robotics", "Acme Labs"])
+def test_two_merges_are_undone_in_either_order(session: Session, first: str) -> None:
+    put(session, board(session, "labs"), "Acme Labs", "l1", "Engineer", 0, None)
+    put(session, board(session, "hand", "manual"), "Acme Robotics", "h1", "Engineer", 1, None)
+    put(session, board(session, "robotics"), "Acme Robotics", "r1", "Engineer", 2)
+    put(session, board(session, "acme"), "Acme", "a1", "Designer", 3)
+
+    def company(name: str) -> Company:
+        return session.scalars(select(Company).where(Company.name == name)).one()
+
+    before = state(session)
+    for name in ("Acme Robotics", "Acme Labs"):
+        merge_companies(session, company("Acme"), company(name))
+    for name in sorted(("Acme Robotics", "Acme Labs"), key=lambda n: n != first):
+        split_company(session, company("Acme"), name)
+    assert state(session) == before and before[0] == ["a1", "h1", "l1"]
