@@ -44,7 +44,7 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `morning_notification_time` | `"08:15"` | When the morning notification shows |
 | `menubar_on` | `false` | Also start the menu-bar icon at login |
 | `source_retries` | `2` | Extra tries for a job source after a network or server problem |
-| `backup_keep` | `7` | Nightly backups kept before the oldest is removed |
+| `backup_keep` | `7` | Backups kept: this many of the newest, and the last one of each of this many days |
 | `log_level` | `"INFO"` | Detail in the log file: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 
 ## The shortlist and web app

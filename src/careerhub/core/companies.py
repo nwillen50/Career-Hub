@@ -187,9 +187,11 @@ def split_company(
     urls = {job.url for job in jobs}
     jobs += [job for job in own_jobs if job.url in urls and job not in jobs]
     old_keys = [job.dedupe_key for job in jobs]
+    together = {job.id for job in jobs}
     for job in jobs:
         job.company_id = restored.id
-        job.duplicate_of_id = None
+        if job.duplicate_of_id not in together:  # a copy moves with its original (CH-321)
+            job.duplicate_of_id = None
         job.dedupe_key = dedupe_key(restored.name, job.title, job.location, aliases)
     people = list(session.scalars(select(Person).where(Person.company_id == company.id)))
     for person in people:
@@ -213,7 +215,7 @@ def split_company(
     # Jobs left behind that were linked to a moved original are their own originals again.
     moved_ids = {job.id for job in jobs}
     for job in own_jobs:
-        if job.duplicate_of_id in moved_ids:
+        if job.duplicate_of_id in moved_ids and job.id not in moved_ids:
             job.duplicate_of_id = None
     link_duplicates(session, [job.dedupe_key for job in own_jobs])
     session.commit()
