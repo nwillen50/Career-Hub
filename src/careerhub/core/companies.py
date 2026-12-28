@@ -197,6 +197,7 @@ def split_company(
         if str(job.id) in links and links[str(job.id)][1] == job.duplicate_of_id
     }
     together = {job.id for job in jobs}
+    linked_to = {job.id: job.duplicate_of_id for job in own_jobs}
     cut_off: set[int] = set()  # postings whose original is now another company's
     for job in jobs:
         job.company_id = restored.id
@@ -227,6 +228,17 @@ def split_company(
             job.duplicate_of_id = None
             cut_off.add(job.id)
     by_id = {job.id: job for job in own_jobs}
+    # A later merge may have moved a posting on: follow its log back to where it was.
+    for job in own_jobs:
+        if job.id not in cut_off or job in before:
+            continue
+        link = linked_to[job.id]
+        for step in ((e.get("links") or {}).get(str(job.id)) for e in reversed(log)):
+            if step and step[1] == link:
+                link = step[0]
+                if link is None or (link in by_id and by_id[link].company_id == job.company_id):
+                    before[job] = link
+                    break
     for job, link in before.items():
         if link is None or (link in by_id and by_id[link].company_id == job.company_id):
             job.duplicate_of_id = link
