@@ -96,14 +96,20 @@ def same_item(a: str, b: str, typo_distance: int) -> bool:
 
     Short items must match exactly ("R" and "Go", "AWS" and "iOS" are different skills), the allowed
     edits grow with length (about one per four letters, at most `typo_distance`), and any change in
-    the numbers (a salary, a year, a date) makes it a different item.
+    the numbers (a salary, a year, a date) makes it a different item. The same
+    goes for each word of a longer item: "BS Physics" and "MS Physics" are different degrees (CH-329).
     """
     if a == b:
         return True
     if re.findall(r"\d+", a) != re.findall(r"\d+", b):
         return False
     allowed = min(typo_distance, (min(len(a), len(b)) - 1) // 4)
-    return allowed > 0 and edit_distance(a, b) <= allowed
+    if allowed <= 0 or edit_distance(a, b) > allowed:
+        return False
+    words = a.split(), b.split()
+    if len(words[0]) == 1 or len(words[0]) != len(words[1]):
+        return True
+    return all(same_item(one, two, typo_distance) for one, two in zip(*words, strict=True))
 
 
 def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) -> tuple[int, int]:

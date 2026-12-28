@@ -28,7 +28,7 @@ from careerhub.modules.proposals import (
     same_pending,
     write_whole,
 )
-from careerhub.profile.files import ProfileFileError, parse_yaml
+from careerhub.profile.files import ProfileFileError, parse_yaml, read_profile_text
 from careerhub.profile.rubric import Rubric, rubric_path
 
 ALREADY = "Your rubric already says that, so there is nothing to change."
@@ -38,7 +38,7 @@ def _current() -> dict[str, Any]:
     path = rubric_path()
     if not path.exists():
         raise ProposalError("There is no rubric yet, so there is nothing to change.")
-    return parse_yaml(path.read_text(encoding="utf-8"), path.name)
+    return parse_yaml(read_profile_text(path), path.name)
 
 
 def _criteria(data: dict[str, Any]) -> list[dict[str, Any]]:

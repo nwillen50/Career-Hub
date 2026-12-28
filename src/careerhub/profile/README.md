@@ -192,7 +192,8 @@ or without a new `version` (CH-285).
 The snapshot holds only what a model would be sent (it goes through `personal_text`: no name, email,
 phone, or link), is written whole-or-not-at-all, and its epoch starts at the current time so a lost
 file never reuses an old epoch. Numbers and dates in a line, and short or symbol-different skills
-(`R`/`Go`, `C`/`C++`/`C#`), are never treated as typos. The first nightly run after this change
+(`R`/`Go`, `C`/`C++`/`C#`), are never treated as typos. Nor is a short word in a longer line: `BS Physics` to
+`MS Physics`, or `Portland, OR` to `Portland, ME`, scores again (CH-329). The first nightly run after this change
 scores and tailors existing jobs once more, because the input hash now carries the epoch.
 One decisive edit inside a long About or facts text waits until the 5 percent is reached;
 `hub score --all` forces it sooner.

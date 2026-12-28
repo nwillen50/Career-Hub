@@ -95,21 +95,28 @@ def link_duplicates(session: Session, keys: Sequence[str]) -> None:
     """Link postings that share a duplicate key across sources to the earliest one (CH-154).
 
     Used after a company merge, when postings that were different companies' become one job.
-    A posting already linked, and postings from the same source, are left alone.
+    A posting already linked is left alone. As in `_original`, each open posting of a board takes a
+    different original, so two openings there stay two (CH-329); a search site repeats itself.
     """
+    searches = set(session.scalars(select(Source.id).where(Source.kind.in_(SEARCH_KINDS))))
     for key in set(keys):
         rows = list(
             session.scalars(
                 select(Job).where(Job.dedupe_key == key).order_by(Job.first_seen_at, Job.id)
             )
         )
-        originals = [job for job in rows if job.duplicate_of_id is None]
-        if not originals:
-            continue
-        original = originals[0]
-        for job in originals[1:]:
-            if job.source_id != original.source_id:
-                job.duplicate_of_id = original.id
+        # Each job we keep, with the boards that have an open posting of it.
+        kept: list[tuple[Job, set[int]]] = []
+        for job in (row for row in rows if row.duplicate_of_id is None):
+            group = [job, *(row for row in rows if row.duplicate_of_id == job.id)]
+            boards = {j.source_id for j in group if j.status != "closed"} - searches
+            for original, taken in kept:
+                if job.source_id != original.source_id and not boards & taken:
+                    _join(session, job, original)
+                    taken |= boards
+                    break
+            else:
+                kept.append((job, boards))
     session.flush()
 
 
@@ -312,11 +319,15 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
         .where(Job.dedupe_key == key, Job.source_id != source.id)
         .order_by(Job.duplicate_of_id.is_not(None), Job.first_seen_at, Job.id)
     ).all()
+    ended_there: Job | None = None
     for match in matches:
         original = session.get(Job, match.duplicate_of_id) if match.duplicate_of_id else match
         assert original is not None  # rows are never deleted
         if source.kind in SEARCH_KINDS and original.source_id != source.id:
-            return original
+            if original.status != "closed" or match.status != "closed":
+                return original
+            ended_there = ended_there or original  # the board may have posted it again (CH-329)
+            continue
         copies = select(Job).where(Job.duplicate_of_id == original.id, Job.source_id == source.id)
         if any(
             copy.dedupe_key == key and copy.status != "closed" and copy.external_id in here
@@ -328,7 +339,7 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
             if not (ended and match.status != "closed"):
                 continue
         return original
-    return None
+    return ended_there
 
 
 def _join(session: Session, job: Job, original: Job) -> None:

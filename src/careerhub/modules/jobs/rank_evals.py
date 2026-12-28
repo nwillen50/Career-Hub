@@ -27,6 +27,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Base, Job, Person, Source
+from careerhub.core.yamlfile import load_yaml
 from careerhub.llm import Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.router import blames_request
@@ -114,7 +115,7 @@ def load_labeled(path: Path) -> list[LabeledPosting]:
     if not path.exists():
         raise EvalError(f"{path} does not exist.")
     try:
-        cases = _File.model_validate(yaml.safe_load(path.read_text(encoding="utf-8"))).cases
+        cases = _File.model_validate(load_yaml(path.read_text(encoding="utf-8"))).cases
     except (OSError, ValueError, yaml.YAMLError) as error:
         raise EvalError(
             f"{path.name} is not a valid ranking eval file ({type(error).__name__})."

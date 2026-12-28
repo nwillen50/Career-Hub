@@ -1,0 +1,159 @@
+"""Merges, reposts, profile edits and labels keep what the user did (CH-329). Made-up data."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from careerhub.core.companies import decide_merge, pending_merges
+from careerhub.core.migrate import migrate
+from careerhub.core.models import Assessment, ExplorationPick, Job, Source, utcnow
+from careerhub.core.secrets import new_database_key
+from careerhub.core.storage import open_engine, session_factory
+from careerhub.modules.jobs.labeling import labels_path, save_label
+from careerhub.modules.jobs.rank_evals import load_labeled
+from careerhub.modules.jobs.scoring import profile_snapshot, ranked_jobs
+from careerhub.modules.jobs.store import NormalizedJob, store_jobs
+from careerhub.modules.proposals import PreferenceChange, ProposalError, accept, propose
+from careerhub.profile.changes import meaningful_changes
+from careerhub.profile.files import preferences_path
+from careerhub.profile.models import Education, ProfileDoc
+from careerhub.web.today import gather_today
+
+START = utcnow() - timedelta(days=30)
+
+
+@pytest.fixture
+def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
+    monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
+    (tmp_path / "data" / "profile").mkdir(parents=True)
+    engine = open_engine(tmp_path / "t.db", new_database_key())
+    migrate(engine)
+    return session_factory(engine)()
+
+
+def board(s: Session, name: str, kind: str = "greenhouse") -> Source:
+    row = Source(kind=kind, name=name, url=f"https://{name}.example", status="approved")
+    s.add(row)
+    s.commit()
+    return row
+
+
+def listed(s: Session, source: Source, company: str, *ids: str, day: int = 0) -> None:
+    jobs = [NormalizedJob(company, i, "Engineer", f"https://x.example/{i}", "Boston") for i in ids]
+    store_jobs(s, source, jobs, now=START + timedelta(days=day), partial=source.kind == "themuse")
+    for job in s.scalars(select(Job).where(Job.id.not_in(select(Assessment.job_id)))).all():
+        s.add(Assessment(job_id=job.id, filter_passed=True, filter_results={}, fit_score=80))
+    s.commit()
+
+
+def shown(s: Session) -> list[str]:
+    return sorted(job.external_id for job, _ in ranked_jobs(s))
+
+
+def merge(s: Session) -> None:
+    decide_merge(s, pending_merges(s)[0].id, accept=True)
+
+
+def test_a_merge_keeps_two_openings(session: Session) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    listed(session, robotics, "Acme Robotics", "r1")
+    listed(session, acme, "Acme", "a1", "a2", day=1)
+    merge(session)
+    assert len(shown(session)) == 2
+
+
+def test_after_a_merge_copies_lead_to_the_original(session: Session) -> None:
+    acme, robotics, muse = (
+        board(session, "acme"),
+        board(session, "robotics"),
+        board(session, "muse", "themuse"),
+    )
+    listed(session, acme, "Acme", "a1")
+    listed(session, robotics, "Acme Robotics", "r1", day=1)
+    listed(session, muse, "Acme Robotics", "m1", day=2)
+    merge(session)
+    listed(session, robotics, "Acme Robotics", day=5)  # that board drops it
+    assert shown(session) == ["a1"]
+
+
+def test_a_search_site_copy_joins_the_open_repost(session: Session) -> None:
+    acme, muse = board(session, "acme"), board(session, "muse", "themuse")
+    listed(session, acme, "Acme", "a1")
+    listed(session, acme, "Acme", "a2", day=5)  # a1 closed, reposted
+    listed(session, muse, "Acme", "m1", day=7)
+    assert shown(session) == ["a2"]
+
+
+def test_another_degree_or_field_scores_again() -> None:
+    def snap(degree: str, interest: str = "AI") -> dict[str, list[str]]:
+        school = Education(school="Example University", degree=degree)
+        doc = ProfileDoc(name="Jane Sample", education=[school], skills=["Python"])
+        return profile_snapshot(doc, None, None)
+
+    assert meaningful_changes(snap("BS Physics"), snap("MS Physics"), 2, 5)
+
+
+def test_accept_never_splits_a_place_into_letters(session: Session) -> None:
+    text = "hard_constraints:\n  locations: Boston\n"
+    preferences_path().write_text(text)
+    with pytest.raises(ProposalError):
+        accept(
+            session,
+            propose(session, PreferenceChange(key="locations", action="add", value="Austin")).id,
+        )
+    assert preferences_path().read_text() == text
+
+
+def test_accept_explains_a_file_that_is_not_utf8(session: Session) -> None:
+    preferences_path().write_text("hard_constraints:\n  locations: [Boston]\n")
+    change = PreferenceChange(key="locations", action="add", value="Austin")
+    proposal = propose(session, change)
+    preferences_path().write_bytes("# caf\u00e9\n".encode("latin-1"))
+    with pytest.raises(ProposalError):
+        accept(session, proposal.id)
+
+
+def test_a_pick_from_a_stopped_source_leaves_today(session: Session) -> None:
+    beta = board(session, "beta")
+    listed(session, beta, "Beta", "b1")
+    job = session.scalars(select(Job)).one()
+    session.add(ExplorationPick(job_id=job.id, picked_on=utcnow().date(), reason="r"))
+    beta.status = "disabled"
+    session.commit()
+    assert gather_today(session).explore == []
+
+
+def test_a_reason_like_a_ratio_leaves_the_labels_readable(session: Session) -> None:
+    listed(session, board(session, "acme"), "Acme", "a1", "a2")
+    for job in session.scalars(select(Job)).all():
+        save_label(job, "great", "9:5")
+    assert len(load_labeled(labels_path())) == 2
+
+
+def test_openings_on_two_boards_pair_up_after_a_merge(session: Session) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    listed(session, robotics, "Acme Robotics", "r1", "r2")
+    listed(session, acme, "Acme", "a1", "a2", day=1)
+    merge(session)
+    assert shown(session) == ["r1", "r2"]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "again"),
+    [
+        ("Portland, OR", "Portland, ME", True),
+        ("Machine Learnng", "Machine Learning", False),
+        ("Boston Univrsity", "Boston University", False),
+        ("Data Science", "Data-Science", False),
+    ],
+)
+def test_a_short_word_is_no_typo_and_a_typo_still_is(old: str, new: str, again: bool) -> None:
+    def snap(interest: str) -> dict[str, list[str]]:
+        return profile_snapshot(ProfileDoc(name="Jane Sample", interests=[interest]), None, None)
+
+    assert bool(meaningful_changes(snap(old), snap(new), 2, 5)) is again
