@@ -22,6 +22,7 @@ from test_today import add_job
 
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock
+from careerhub.core.paths import data_dir
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import LLMRequest, LLMResponse, Router
@@ -55,6 +56,13 @@ def shown_form(page: str, form_id: str) -> dict[str, str]:
 
 def save_row(client: TestClient, path: str, fields: dict[str, str]) -> httpx.Response:
     return post(client, path, urlencode(fields), htmx=path.startswith("/app"))
+
+
+def fill_in_a_name() -> None:
+    """Write a profile: no question is sent while the user's name is unknown (CH-324)."""
+    path = data_dir() / "profile" / "profile.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\nname: Jane Sample\n---\n", encoding="utf-8")
 
 
 def test_an_old_tracker_tab_saves_only_what_was_edited(session: Session) -> None:
@@ -160,6 +168,7 @@ async def signed_in(client: httpx.AsyncClient, page: str) -> str:
 
 
 def test_other_pages_answer_while_a_question_waits(tmp_path: Path) -> None:
+    fill_in_a_name()
     engine = open_engine(tmp_path / "web.db", new_database_key(), one_connection_per_use=True)
     migrate(engine)
     model = HeldModel()
@@ -225,6 +234,7 @@ def test_a_double_click_adds_one_job(tmp_path: Path) -> None:
 
 
 def test_a_double_click_on_ask_pays_once(tmp_path: Path) -> None:
+    fill_in_a_name()
     engine = open_engine(tmp_path / "web.db", new_database_key(), one_connection_per_use=True)
     migrate(engine)
     model = SlowModel("m", replies=[json.dumps({"answer": "ok"})] * 2)

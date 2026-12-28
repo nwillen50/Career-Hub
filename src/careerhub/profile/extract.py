@@ -24,7 +24,7 @@ from careerhub.core.models import ProfileExtraction
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
-from careerhub.profile.contact_names import request_without_contacts
+from careerhub.profile.contact_names import request_without_contacts, without_contacts
 from careerhub.profile.documents import read_document
 from careerhub.profile.models import ProfileDoc
 from careerhub.profile.redact import personal_text, transcript_text
@@ -139,7 +139,9 @@ def extract_and_save(
     document = read_document(path)
     if not document.text.strip():
         return None
-    request = request_without_contacts(session, build_request(kind, document.text, doc))
+    # Contacts go before your own name, or one who shares it is only half removed (CH-324).
+    text = without_contacts(session, document.text, firsts=False)
+    request = request_without_contacts(session, build_request(kind, text, doc))
     facts, response = complete_validated_detailed(router, request, ProfileFacts, routes)
     row = ProfileExtraction(
         kind=kind,

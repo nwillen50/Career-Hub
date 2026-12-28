@@ -189,6 +189,10 @@ TABS = (
 )
 #: Held while a model answers a question (the other pages don't wait for it).
 _ASKING = Lock()
+NO_NAME = (
+    "Put your own name in About you on the Profile page first, so it can be removed from what a "
+    "model reads. Nothing was sent."
+)
 PAGES = {
     "/today": ("Today", "Your top jobs, follow-ups, and deadlines will appear here."),
     "/browse": ("Browse", "Every open job will appear here."),
@@ -1139,7 +1143,9 @@ def create_app(
                     question,
                 )
             doc = load_profile_doc()
-            name, aliases = (doc.name, doc.aliases) if doc else ("", [])
+            if doc is None or not doc.has_real_name:
+                return conversation_page(request, session, job_id, NO_NAME, question)
+            name, aliases = doc.name, doc.aliases
             context = build_context(session, load_rubric(), name, aliases, job_id)
             answer = ask(session, router, routes, question, context, name, aliases, job_id)
             if answer.ok:
@@ -1217,10 +1223,12 @@ def create_app(
                 return effect_page(request, session, proposal_id, problem=str(error))
             if open_eval is None or not labels or old is None or new is None or doc is None:
                 return effect_page(request, session, proposal_id)
+            if not doc.has_real_name:
+                return effect_page(request, session, proposal_id, problem=NO_NAME)
             try:
                 router, extract_routes, score_routes = open_eval()
                 report = check_effect(
-                    router, labels, with_confirmed(session, doc), old, new,
+                    session, router, labels, with_confirmed(session, doc), old, new,
                     preferences.hard_constraints if preferences else HardConstraints(),
                     extract_routes, score_routes, preferences, accepted_facts(session),
                 )  # fmt: skip

@@ -348,7 +348,7 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
     return job
 
 
-def _without_people(session: Session, text: str) -> str:
+def without_people(session: Session, text: str) -> str:
     """Remove your name, your contacts' names, and any email and phone from a pasted page.
 
     LinkedIn and Handshake print them for someone signed in ("People you know"), and a posting may
@@ -377,7 +377,7 @@ def clean_pasted_again(session: Session) -> int:
     for job in session.scalars(query):
         if job.raw_payload != PASTED or not job.raw_text:
             continue  # a public posting from the company's board
-        cleaned = _without_people(session, job.raw_text)
+        cleaned = without_people(session, job.raw_text)
         if cleaned != job.raw_text:
             job.raw_text = cleaned
             changed += 1
@@ -431,7 +431,7 @@ def add_job(
             )
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
-        pasted = _without_people(session, text.strip())
+        pasted = without_people(session, text.strip())
         item = NormalizedJob(company, digest, title, url, None, pasted, PASTED)
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [

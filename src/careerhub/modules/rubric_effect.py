@@ -136,6 +136,7 @@ class EffectReport:
 
 
 def check_effect(
+    session: Session,
     router: Router,
     labels: Sequence[LabeledPosting],
     doc: ProfileDoc,
@@ -152,6 +153,7 @@ def check_effect(
         raise EvalError("There are no labeled postings to check against.")
     before, after = (
         _run(
+            session,
             router,
             labels,
             doc,

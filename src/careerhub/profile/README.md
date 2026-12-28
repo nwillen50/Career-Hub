@@ -119,10 +119,13 @@ nicknames and handles in `profile.md` front matter under `aliases:` (for example
 Two more rules hold for everything personal (CH-319):
 
 - **No name in `profile.md`, nothing is sent.** With the name blank or still "YOUR NAME", there is
-  nothing to look for, so the nightly run reads no resume or transcript, and scores nothing.
+  nothing to look for, so the nightly run reads no resume or transcript, and scores nothing. `hub eval`
+  skips the ranking and the pairs, and a question or "Check the effect" asks for your name first (CH-324).
 - **Your contacts' full names are removed from the whole prompt** (`request_without_contacts`), also
   where they stand in About, a rubric line, or your resume's references. Pasted pages are cleaned
   again each night, because contacts are often imported after the first jobs are pasted.
+  Contacts go before your own name, or "Maya Lindqvist" would be left as "[name] Lindqvist". The evals
+  score in a scratch database, so they take the contacts from yours, and clean every posting they read (CH-324).
 
 `redact.transcript_text` is for transcripts: it also removes student ID numbers, birth dates,
 SSN-shaped numbers, and street addresses before contacts and the name. `hub profile show` reports

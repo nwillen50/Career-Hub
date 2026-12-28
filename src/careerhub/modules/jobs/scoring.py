@@ -293,16 +293,18 @@ def build_request(
 
 
 def _criteria_without_contacts(session: Session, rubric: Rubric) -> Rubric:
-    """Return `rubric` with contacts' names out of the criterion names, each still different."""
+    """Return `rubric` with contacts' names out of it, and each criterion's name still different."""
     between = "\n|\n"  # one look at the contacts for all of them
-    cleaned = without_contacts(
-        session, between.join(c.name for c in rubric.criteria), firsts=False
-    ).split(between)
+    written = [text for c in rubric.criteria for text in (c.name, c.description)]
+    cleaned = without_contacts(session, between.join(written), firsts=False).split(between)
+    names = cleaned[::2]
     criteria = []
-    for number, (criterion, name) in enumerate(zip(rubric.criteria, cleaned, strict=True), start=1):
-        if cleaned.count(name) > 1:  # "Near Priya Raman" and "Near Omar Haddad"
+    for number, (criterion, name, description) in enumerate(
+        zip(rubric.criteria, names, cleaned[1::2], strict=True), start=1
+    ):
+        if names.count(name) > 1:  # "Near Priya Raman" and "Near Omar Haddad"
             name = f"{name} {number}"
-        criteria.append(criterion.model_copy(update={"name": name}))
+        criteria.append(criterion.model_copy(update={"name": name, "description": description}))
     return rubric.model_copy(update={"criteria": criteria})
 
 
@@ -334,8 +336,10 @@ def score_job(
         and assessment.input_hash == digest
     ):
         return None
-    safe = safe_rubric(rubric, doc.name, doc.aliases)  # what the model sees, and answers by name
-    safe = _criteria_without_contacts(session, safe)
+    # Contacts first: once your own name is gone, "Maya Lindqvist" is "[name] Lindqvist" (CH-324).
+    doc = doc.model_copy(update={"about": without_contacts(session, doc.about, firsts=False)})
+    known = _criteria_without_contacts(session, rubric)
+    safe = safe_rubric(known, doc.name, doc.aliases)  # what the model sees, and answers by name
     question = (digest, PROMPT_VERSION, rubric.version, list(routes))
     with limited_tries(session, job, "scoring", *question):
         answer, response = complete_validated_detailed(

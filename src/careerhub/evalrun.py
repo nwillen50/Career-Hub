@@ -42,10 +42,12 @@ from careerhub.llm.providers import ProviderError
 from careerhub.llm.setup import NoRoute, build_router, routes_for
 from careerhub.modules.jobs.evals import EvalError, load_cases, run_extraction_eval
 from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.manual import without_people
 from careerhub.modules.jobs.rank_evals import load_labeled, run_ranking_eval
 from careerhub.modules.jobs.rank_pairs import load_pairs, run_pair_eval
 from careerhub.modules.rubric_effect import MEANINGFUL_LABELS, labels_path
 from careerhub.profile import evals as profile_evals
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
@@ -55,6 +57,7 @@ from careerhub.profile.rubric import load_rubric
 REPO_EVALS = Path(__file__).resolve().parents[2] / "evals"
 RESULTS_FILENAME = "results.json"
 RUN_STEP = "eval"
+_NO_NAME = "profile.md has no name in it, so your name could not be removed"
 
 
 @dataclass
@@ -103,7 +106,8 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     cases, routes = load_cases(path), routes_for(settings, "extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:
-        report = run_extraction_eval(router, cases, routes)
+        safe = [c.model_copy(update={"text": without_people(session, c.text)}) for c in cases]
+        report = run_extraction_eval(router, safe, routes)
         numbers = {name: report.accuracy(name) for name in report.measured()}
         return EvalPart("extraction", report.summary() + _origin(path), numbers)
 
@@ -117,6 +121,8 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     doc, rubric = load_profile_doc(), load_rubric()
     if doc is None or rubric is None:
         return "profile.md or rubric.yaml is missing"
+    if not doc.has_real_name:
+        return _NO_NAME
     cases = load_labeled(path)
     if not cases:
         return "label some postings first (Browse, Label postings)"
@@ -126,6 +132,7 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
 
     def run(router: Router, session: Session) -> EvalPart:
         report = run_ranking_eval(
+            session,
             router,
             cases,
             with_confirmed(session, doc),
@@ -159,12 +166,15 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "no eval file"
     if doc is None or rubric is None:
         return "profile.md or rubric.yaml is missing"
+    if not doc.has_real_name:
+        return _NO_NAME
     pairs = load_pairs(path)
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
     def run(router: Router, session: Session) -> EvalPart:
         # No hard limits: a pair tests scoring, and the user's places would filter it out.
-        report = run_pair_eval(router, pairs, doc, rubric, HardConstraints(), extract, score)
+        nowhere = HardConstraints()
+        report = run_pair_eval(session, router, pairs, doc, rubric, nowhere, extract, score)
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
         return EvalPart("pairs", report.summary() + _origin(path), numbers, report.passed)
 
@@ -177,13 +187,15 @@ def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "no eval file"
     doc = load_profile_doc()
     if not (doc and doc.has_real_name) and not path.is_relative_to(REPO_EVALS):
-        return (
-            "profile.md is missing" if doc is None else "profile.md has no name in it"
-        ) + ", so your name could not be removed from your documents"
+        return _NO_NAME if doc else "profile.md is missing, so your name could not be removed"
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:
-        report = profile_evals.run_profile_eval(router, cases, routes, doc)
+        safe = [
+            c.model_copy(update={"text": without_contacts(session, c.text, firsts=False)})
+            for c in cases
+        ]
+        report = profile_evals.run_profile_eval(router, safe, routes, doc)
         text = f"Profile eval: {len(cases)} documents\n  " + report.summary().replace("\n", "\n  ")
         return EvalPart("profile", text + _origin(path), dict(report.accuracy))
 

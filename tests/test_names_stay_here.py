@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 import test_pipeline
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from careerhub import evalrun
 from careerhub.core.models import Assessment, Job, Person
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
@@ -18,14 +21,19 @@ from careerhub.core.storage import session_factory
 from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
 from careerhub.modules.conversation import ask, build_context
+from careerhub.modules.jobs.labeling import save_label
 from careerhub.modules.jobs.manual import add_job, clean_pasted_again
+from careerhub.modules.jobs.rank_evals import LabeledPosting, run_ranking_eval
+from careerhub.modules.jobs.rank_pairs import Pair, run_pair_eval
 from careerhub.modules.jobs.scoring import score_job
 from careerhub.modules.jobs.tailoring import tailor_job
+from careerhub.modules.rubric_effect import load_labels
 from careerhub.pipeline import run_nightly
 from careerhub.profile.extract import extract_and_save
-from careerhub.profile.models import ProfileDoc
+from careerhub.profile.models import HardConstraints, ProfileDoc
 from careerhub.profile.redact import personal_text, transcript_text
 from careerhub.profile.rubric import Rubric
+from careerhub.web.app import create_app
 
 env = test_pipeline.env
 RESUME = """Maya Elise Thornton
@@ -197,3 +205,99 @@ def test_a_typo_in_the_profile_still_lets_the_boards_be_saved(env: Any) -> None:
     report = run_nightly(engine, InMemoryKeyStore(), SETTINGS, client, test_pipeline.NOW)
     assert (report.sources_ok, report.new_jobs) == (1, 2)
     assert any("profile.md" in problem for problem in report.problems)
+
+
+def _rubric(description: str) -> Rubric:
+    criteria = [{"name": "field", "weight": 1, "description": description}]
+    return Rubric.model_validate({"version": 1, "criteria": criteria})
+
+
+SCORE = json.dumps({"criteria": [{"name": "field", "score": 8}], "explanation": "Fits."})
+
+
+def test_the_evals_remove_your_contacts_too(session: Session) -> None:
+    """They score in a scratch database, which has no contacts of its own (CH-324)."""
+    session.add(Person(full_name="Priya Raman"))
+    session.commit()
+    doc = ProfileDoc(name="Maya Thornton", about="My friend Priya Raman can refer me.")
+    rubric = _rubric("10 if Priya Raman is there")
+    posting = {"company": "Acme", "title": "Engineer", "text": "Ask Priya Raman."}
+    model = FakeProvider("m", replies=["{}", SCORE] * 3)
+    case = LabeledPosting(id="a", label="great", reason="x", **posting)
+    rest = (HardConstraints(), ["m"], ["m"])
+    report = run_ranking_eval(session, Router([model]), [case], doc, rubric, *rest)
+    assert report.unscored == []
+    pair = Pair.model_validate(
+        {"id": "p", "expect": "close", "reason": "r", "a": posting, "b": posting}
+    )
+    assert run_pair_eval(session, Router([model]), [pair], doc, rubric, *rest).passed
+    assert len(model.requests) == 6
+    assert not any("Raman" in request.prompt for request in model.requests)
+    assert session.query(Job).count() == 0  # nothing of the eval is saved
+
+
+def test_a_labeled_copy_of_a_page_is_cleaned_of_people_you_added_since(session: Session) -> None:
+    job = _paste(session, "Build models.\nPeople you know: Omar Haddad")
+    save_label(job, "great", "good")
+    session.add(Person(full_name="Omar Haddad"))
+    session.commit()
+    labels = load_labels()
+    assert labels and "Omar Haddad" in labels[0].text
+    free = FakeProvider("free", replies=["{}"])
+    router = Router([free, FakeProvider("s", replies=[SCORE])])
+    rest = (HardConstraints(), ["free"], ["s"])
+    run_ranking_eval(session, router, labels, ProfileDoc(name="Maya"), _rubric("d"), *rest)
+    assert "People you know: [contact]" in free.requests[0].prompt
+
+
+@pytest.mark.parametrize("contact", ["Maya Lindqvist", "Carlos Thornton"])
+def test_a_contact_who_shares_your_name_is_removed_whole(
+    session: Session, tmp_path: Path, contact: str
+) -> None:
+    session.add(Person(full_name=contact))
+    job = _paste(session, "Build models.")
+    session.add(Assessment(job_id=job.id, filter_passed=True, filter_results={}))
+    session.commit()
+    doc = ProfileDoc(name="Maya Thornton", about=f"My cousin {contact} can refer me.")
+    notes = json.dumps({"lead_with": ["x"], "gaps": [], "resume_suggestions": []})
+    model = FakeProvider("m", replies=[SCORE, notes, json.dumps({"skills": ["Python"]})])
+    router = Router([model])
+    resume = RESUME.replace("Priya Raman", contact)
+    score_job(session, router, job, doc, _rubric(f"10 if {contact} is there"), ["m"])
+    tailor_job(session, router, job, doc, resume, ["m"])
+    path = tmp_path / "resume.txt"
+    path.write_text(resume)
+    extract_and_save(session, router, "resume", path, doc, ["m"])
+    assert len(model.requests) == 3
+    for request in model.requests:
+        assert not any(word in request.prompt for word in ("Lindqvist", "Carlos", "Thornton"))
+
+
+def test_no_eval_or_question_sends_your_words_while_your_name_is_not_known(
+    env: Any, session: Session
+) -> None:
+    (env[1] / "profile" / "profile.md").write_text(
+        "---\nname: YOUR NAME\nskills: [Python]\n---\nI am Maya Thornton.\n"
+    )
+    (env[1] / "evals").mkdir(exist_ok=True)
+    (env[1] / "evals" / "ranking.yaml").write_text(
+        "cases:\n- {id: a, company: Acme, title: E, text: B, label: great, reason: x}\n"
+    )
+    for plan_for in (evalrun.PLANS["ranking"], evalrun.PLANS["pairs"]):
+        plan = plan_for(SETTINGS, ("local",))
+        assert isinstance(plan, str) and "no name in it" in plan
+    model = FakeProvider("m", replies=[json.dumps({"answer": "Yes."})])
+    app = create_app(
+        "t",
+        8765,
+        lambda: True,
+        session_factory(env[0]),
+        open_router=lambda: (Router([model]), ["m"]),
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:8765")
+    client.get("/?t=t")
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get("/conversation").text)
+    assert token is not None
+    form = {"csrf": token[1], "question": "What fits?"}
+    answer = client.post("/conversation", data=form, headers={"origin": "http://127.0.0.1:8765"})
+    assert "Put your own name in About you" in answer.text and model.requests == []

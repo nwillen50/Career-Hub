@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, Base, Job, Source
+from careerhub.core.models import Assessment, Base, Job, Person, Source
 from careerhub.llm import Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.router import blames_request
@@ -34,6 +34,7 @@ from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters
+from careerhub.modules.jobs.manual import without_people
 from careerhub.modules.jobs.scoring import ScoringError, score_job
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.profile.eligibility import eligibility_from
@@ -129,7 +130,13 @@ def require_unique_ids(path: Path, ids: Sequence[str]) -> None:
         raise EvalError(f"{path.name} uses an id more than once: {', '.join(repeated)}.")
 
 
+def people_in(known: Session) -> list[Person]:
+    """Return the user's contacts, names only, to add to an eval's scratch database."""
+    return [Person(full_name=name) for name in known.scalars(select(Person.full_name))]
+
+
 def run_ranking_eval(
+    known: Session,
     router: Router,
     cases: Sequence[LabeledPosting],
     doc: ProfileDoc,
@@ -144,19 +151,29 @@ def run_ranking_eval(
 
     With the user's `preferences` and accepted `facts` it is what the nightly run does: work
     authorization, degree and company aliases count too (CH-318).
+
+    `known` is the user's own database: the scratch one the eval runs in has no contacts, so their
+    names are taken from there, and removed from the postings, the profile and the rubric (CH-324).
     """
     engine = create_engine("sqlite://")  # in memory: this data never reaches the user's database
     Base.metadata.create_all(engine)
     report = RankingReport(total=len(cases))
     with Session(engine) as session:
         source = Source(kind="eval", name="eval", url="eval://ranking", status="approved")
-        session.add(source)
+        session.add_all([source, *people_in(known)])
         session.commit()
         store_jobs(
             session,
             source,
             [
-                NormalizedJob(c.company, c.id, c.title, f"eval://{c.id}", c.location, c.text)
+                NormalizedJob(
+                    c.company,
+                    c.id,
+                    c.title,
+                    f"eval://{c.id}",
+                    c.location,
+                    without_people(known, c.text),
+                )
                 for c in cases
             ],
         )

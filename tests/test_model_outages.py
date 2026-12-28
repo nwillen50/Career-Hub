@@ -9,8 +9,11 @@ import httpx
 import pytest
 import test_pipeline
 from pydantic import BaseModel
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
 from careerhub import pipeline
+from careerhub.core.models import Base
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.llm import LLMRequest, LLMResponse, PrivacyTier, Router
@@ -195,8 +198,18 @@ def test_the_ranking_eval_uses_your_rules_as_the_night_does() -> None:
     def report(preferences: Preferences | None) -> Any:
         model = FakeProvider("m", replies=[fields, score])
         doc = ProfileDoc(name="Jane Sample")
+        engine = create_engine("sqlite://")
+        Base.metadata.create_all(engine)
         return run_ranking_eval(
-            Router([model]), [case], doc, rubric, HardConstraints(), ["m"], ["m"], preferences
+            Session(engine),
+            Router([model]),
+            [case],
+            doc,
+            rubric,
+            HardConstraints(),
+            ["m"],
+            ["m"],
+            preferences,
         )
 
     assert report(Preferences(work_authorization="needs_sponsorship")).great_filtered_out == ["1"]

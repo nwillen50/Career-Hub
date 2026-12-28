@@ -26,7 +26,7 @@ from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.scoring import profile_text
 from careerhub.modules.jobs.tries import limited_tries
-from careerhub.profile.contact_names import request_without_contacts
+from careerhub.profile.contact_names import request_without_contacts, without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.models import ProfileDoc
@@ -108,6 +108,11 @@ def tailor_job(
     saved = assessment.tailoring or {}
     if saved.get("prompt_version") == PROMPT_VERSION and saved.get("resume_sha256") == digest:
         return None
+    # Contacts go before your own name, or one who shares it is only half removed (CH-324).
+    resume = resume_for_model(
+        without_contacts(session, resume_text, firsts=False), doc.name, doc.aliases
+    )
+    doc = doc.model_copy(update={"about": without_contacts(session, doc.about, firsts=False)})
     with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, list(routes)):
         notes, response = complete_validated_detailed(
             router,
