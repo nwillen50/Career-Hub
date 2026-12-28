@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from careerhub.profile.addresses_abroad import redact_address_abroad
 
@@ -194,6 +194,10 @@ _STATE_NAME_ZIP = re.compile(  # but not "University of Texas, 52000 students"
 )
 
 
+#: Removes other people's names from a text (see `contact_names.contact_remover`).
+Hide = Callable[[str], str]
+
+
 def normalize(text: str) -> str:
     """Make text comparable: NFKC, no invisible characters, one kind of dash."""
     text = unicodedata.normalize("NFKC", text)
@@ -360,9 +364,11 @@ def _redact_birth_and_ssn(text: str) -> str:
     return _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
 
 
-def transcript_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
+def transcript_text(
+    text: str, name: str, aliases: Sequence[str] = (), hide: Hide | None = None
+) -> str:
     """Prepare a transcript for a model: identity numbers and address, then contacts and name."""
-    return personal_text(redact_identity_numbers(text[:MAX_INPUT_CHARS]), name, aliases)
+    return personal_text(redact_identity_numbers(text[:MAX_INPUT_CHARS]), name, aliases, hide)
 
 
 def redact_contacts(text: str, own: Sequence[str] = ()) -> str:
@@ -631,16 +637,21 @@ _EVERYDAY = frozenset(
 )
 
 
-def personal_text(text: str, name: str, aliases: Sequence[str] = ()) -> str:
+def personal_text(
+    text: str, name: str, aliases: Sequence[str] = (), hide: Hide | None = None
+) -> str:
     """Prepare the user's own text for a Personal-tier prompt.
 
     Order: normalize and cut to a safe length, then birth dates and SSNs, addresses and contacts,
-    then the name.
+    then the name. `hide` removes the names of the user's contacts. It goes after the user's whole
+    name and address, which may hold one ("48 Grace Hill Road"), and before the single parts of the
+    user's name, or "Maya Lindqvist" would be left as "[name] Lindqvist" (CH-324).
     """
     text = _redact_birth_and_ssn(normalize(text)[:MAX_INPUT_CHARS])
     own = [p for p in map(plain_word, [*name.split(), *aliases]) if len(p) > 2]
     text = redact_contacts(redact_address(text), own)
-    return remove_name(_remove_with_middle_name(text, name), name, aliases)
+    text = _remove_with_middle_name(text, name)
+    return remove_name(hide(text) if hide else text, name, aliases)
 
 
 #: What a transcript may print after "Last, First" that is no middle name.

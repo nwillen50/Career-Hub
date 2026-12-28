@@ -10,10 +10,10 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Company, Job, Person
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import open_database, session_factory
-from careerhub.modules.conversation import without_contacts
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.visa import visa_flag
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.eligibility import Eligibility
 from careerhub.profile.models import HardConstraints
 from careerhub.profile.redact import personal_text

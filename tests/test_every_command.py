@@ -11,9 +11,9 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Person
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import open_database, session_factory
-from careerhub.modules.conversation import without_contacts
 from careerhub.modules.jobs import list_sources
 from careerhub.modules.jobs.targets import Target, load_targets, save_targets
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.redact import personal_text, transcript_text
 
 MUSE = "https://www.themuse.com"

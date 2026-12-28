@@ -26,11 +26,11 @@ from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.scoring import profile_text
 from careerhub.modules.jobs.tries import limited_tries
-from careerhub.profile.contact_names import request_without_contacts, without_contacts
+from careerhub.profile.contact_names import contact_remover, request_without_contacts
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.models import ProfileDoc
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import Hide, personal_text
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "tailor_job"
@@ -47,12 +47,14 @@ class TailoringNotes(LenientAnswer):
     resume_suggestions: list[str] = Field(default_factory=list, max_length=5)
 
 
-def resume_for_model(resume_text: str, name: str = "", aliases: Sequence[str] = ()) -> str:
+def resume_for_model(
+    resume_text: str, name: str = "", aliases: Sequence[str] = (), hide: Hide | None = None
+) -> str:
     """Return the resume text with contact details and the name removed, cut to length.
 
     `resume_text` is plain text from any format (see `careerhub.profile.documents`).
     """
-    return personal_text(resume_text, name, aliases)[:MAX_RESUME_CHARS]
+    return personal_text(resume_text, name, aliases, hide)[:MAX_RESUME_CHARS]
 
 
 def preferred_skills(job: Job) -> list[str]:
@@ -63,12 +65,16 @@ def preferred_skills(job: Job) -> list[str]:
 
 
 def build_request(
-    job: Job, doc: ProfileDoc, resume_text: str, facts: ProfileFacts | None = None
+    job: Job,
+    doc: ProfileDoc,
+    resume_text: str,
+    facts: ProfileFacts | None = None,
+    hide: Hide | None = None,
 ) -> LLMRequest:
     """Build the (PERSONAL tier, non-essential) request for one job."""
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
-        profile=profile_text(doc, facts),
+        profile=profile_text(doc, facts, hide),
         resume=resume_text,
         company=job.company.name,
         title=job.title,
@@ -108,15 +114,13 @@ def tailor_job(
     saved = assessment.tailoring or {}
     if saved.get("prompt_version") == PROMPT_VERSION and saved.get("resume_sha256") == digest:
         return None
-    # Contacts go before your own name, or one who shares it is only half removed (CH-324).
-    resume = resume_for_model(
-        without_contacts(session, resume_text, firsts=False), doc.name, doc.aliases
-    )
-    doc = doc.model_copy(update={"about": without_contacts(session, doc.about, firsts=False)})
+    # Only what is sent, not the digest: adding a contact must not pay for new notes (CH-324).
+    hide = contact_remover(session)
+    resume = resume_for_model(resume_text, doc.name, doc.aliases, hide)
     with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, list(routes)):
         notes, response = complete_validated_detailed(
             router,
-            request_without_contacts(session, build_request(job, doc, resume, facts)),
+            request_without_contacts(session, build_request(job, doc, resume, facts, hide)),
             TailoringNotes,
             routes,
         )

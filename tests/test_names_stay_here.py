@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from careerhub import evalrun
-from careerhub.core.models import Assessment, Job, Person
+from careerhub.core.models import Assessment, Job, Person, ProfileExtraction
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.settings import Settings
 from careerhub.core.storage import session_factory
@@ -29,7 +29,7 @@ from careerhub.modules.jobs.scoring import score_job
 from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.rubric_effect import load_labels
 from careerhub.pipeline import run_nightly
-from careerhub.profile.extract import extract_and_save
+from careerhub.profile.extract import ProfileFacts, extract_and_save
 from careerhub.profile.models import HardConstraints, ProfileDoc
 from careerhub.profile.redact import personal_text, transcript_text
 from careerhub.profile.rubric import Rubric
@@ -271,6 +271,71 @@ def test_a_contact_who_shares_your_name_is_removed_whole(
     assert len(model.requests) == 3
     for request in model.requests:
         assert not any(word in request.prompt for word in ("Lindqvist", "Carlos", "Thornton"))
+
+
+def test_a_contact_who_shares_your_name_is_removed_from_accepted_facts(session: Session) -> None:
+    session.add(Person(full_name="Maya Lindqvist"))
+    job = _paste(session, "Build models.")
+    session.add(Assessment(job_id=job.id, filter_passed=True, filter_results={}))
+    session.commit()
+    project = {"name": "Parser", "description": "Built with Maya Lindqvist"}
+    facts = ProfileFacts.model_validate({"projects": [project]})
+    session.add(
+        ProfileExtraction(
+            kind="resume",
+            file_sha256="f",
+            prompt_version=1,
+            facts=facts.model_dump(mode="json"),
+            status="accepted",
+            model_used="m",
+        )
+    )
+    session.commit()
+    notes = json.dumps({"lead_with": ["x"], "gaps": [], "resume_suggestions": []})
+    model = FakeProvider("m", replies=[SCORE, notes])
+    doc = ProfileDoc(name="Maya Thornton", interests=["work with Maya Lindqvist"])
+    score_job(session, Router([model]), job, doc, _rubric("d"), ["m"])
+    tailor_job(session, Router([model]), job, doc, RESUME, ["m"])
+    assert len(model.requests) == 2
+    for request in model.requests:
+        assert "Built with [contact]" in request.prompt and "Lindqvist" not in request.prompt
+
+
+@pytest.mark.parametrize(
+    ("contact", "text", "sent"),
+    [
+        # A club's list often has you in it.
+        ("Maya Thornton", "Name: Thornton, Maya Elise\nMajor: CS", "Name: [name]\nMajor: CS"),
+        ("Grace Hill", "Maya Thornton\n48 Grace Hill Road Apt 3\nCS", "[name]\n[address]\nCS"),
+        ("Thornton Reed", "Maya Thornton\nReed College", "[name]\nReed College"),
+    ],
+)
+def test_removing_contacts_leaves_the_other_rules_working(
+    session: Session, tmp_path: Path, contact: str, text: str, sent: str
+) -> None:
+    session.add(Person(full_name=contact))
+    session.commit()
+    path = tmp_path / "transcript.txt"
+    path.write_text(text)
+    model = FakeProvider("m", replies=[json.dumps({"skills": ["Python"]})])
+    doc = ProfileDoc(name="Maya Thornton")
+    extract_and_save(session, Router([model]), "transcript", path, doc, ["m"])
+    assert sent in model.requests[0].prompt
+
+
+def test_a_new_contact_does_not_pay_for_another_score_or_notes(session: Session) -> None:
+    job = _paste(session, "Build models.")
+    session.add(Assessment(job_id=job.id, filter_passed=True, filter_results={}))
+    session.commit()
+    doc = ProfileDoc(name="Maya Thornton", about="Priya Raman can refer me.")
+    notes = json.dumps({"lead_with": ["x"], "gaps": [], "resume_suggestions": []})
+    router = Router([FakeProvider("m", replies=[SCORE, notes])])
+    assert score_job(session, router, job, doc, _rubric("d"), ["m"])
+    assert tailor_job(session, router, job, doc, RESUME, ["m"])
+    session.add(Person(full_name="Priya Raman"))
+    session.commit()
+    assert score_job(session, router, job, doc, _rubric("d"), ["m"]) is None
+    assert tailor_job(session, router, job, doc, RESUME, ["m"]) is None
 
 
 def test_no_eval_or_question_sends_your_words_while_your_name_is_not_known(
