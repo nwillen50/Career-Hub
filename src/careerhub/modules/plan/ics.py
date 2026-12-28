@@ -158,7 +158,7 @@ def _blocks(text: str) -> tuple[list[str], list[str]]:
     around: list[str] = []
     blocks: list[list[str]] = []
     inside: list[str] = []  # the parts we are in, below the calendar itself
-    # A long line goes on in the next one, after a space. `splitlines` would also cut at marks inside
+    # A long line goes on in the next one, after a space. `splitlines` also cuts at marks inside
     # an event's text, and what follows them would be read as a line of its own.
     whole = re.sub(r"(?:\r?\n)+[ \t]", "", text)
     for line in re.split(r"\r?\n", whole):
