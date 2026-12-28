@@ -9,11 +9,13 @@ descriptions, places, and attendees are never touched, and not kept. Rules:
   such as holidays do not count as busy.
 - All-day events that are marked busy block the whole local day.
 - Times with no timezone are read in the user's timezone.
+- An entry that can't be read is left out, and `unread` says so; the others still count (CH-326).
 """
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from math import prod
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,14 @@ _ANY_ZONE = timedelta(days=1)
 _LONGEST = timedelta(days=5 * 366)
 
 
+#: What the libraries raise for an entry they can't read.
+_UNREADABLE = (KeyError, ValueError, TypeError, AttributeError, OverflowError)
+#: Parts that say nothing about when the user is busy: to-dos, notes, and an event's alarms.
+_NOT_BUSY = frozenset(("VTODO", "VJOURNAL", "VALARM", "VFREEBUSY"))
+#: A repeat rule with more times a day than this is not a real one.
+_MOST_TIMES_A_DAY = 100
+
+
 class IcsError(Exception):
     """The calendar file can't be read. The message never includes its contents."""
 
@@ -38,13 +48,25 @@ class IcsCalendar:
 
     def __init__(self, text: str | bytes, zone: tzinfo) -> None:
         """Parse `text`; naive times are interpreted in `zone`. Raises `IcsError` if unreadable."""
+        #: True when an event could not be read, so the user may be busy when it isn't known.
+        self.unread = False
         try:
             decoded = text.decode("utf-8-sig") if isinstance(text, bytes) else text
-            self._calendar = icalendar.Calendar.from_ical(decoded)
-        except ValueError:
+            around, blocks = _blocks(decoded)
+            try:
+                self._calendar = _parse(around, blocks)
+            except _UNREADABLE:  # find the ones at fault
+                kept = [block for block in blocks if _is_readable(block)]
+                if not any(_is_event(block) for block in kept):
+                    raise
+                self.unread = sum(map(_is_event, kept)) < sum(map(_is_event, blocks))
+                self._calendar = _parse(around, kept)
+        except _UNREADABLE:
             raise IcsError("The calendar file is not valid iCalendar data.") from None
         self._zone = zone
         # One event without a usable start must not make the whole calendar unreadable.
+        events = self._calendar.walk("VEVENT")
+        self.unread = self.unread or not all(map(_has_usable_start, events))
         self._calendar.subcomponents = [
             part
             for part in self._calendar.subcomponents
@@ -66,28 +88,43 @@ class IcsCalendar:
 
     def busy(self, start: datetime, end: datetime) -> list[Interval]:
         """Return merged busy intervals overlapping [start, end), clipped to it."""
-        try:
-            # The library compares all-day and zone-less events with `start` as if they were UTC, so
-            # it would drop today's in the evening (CH-268). Extra ones are clipped below.
-            events = recurring_ical_events.of(self._calendar).between(
-                start - _ANY_ZONE, end + _ANY_ZONE
-            )
-        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
-            raise IcsError("The calendar file has events that can't be read.") from None
+        # The library compares all-day and zone-less events with `start` as if they were UTC, so
+        # it would drop today's in the evening (CH-268). Extra ones are clipped below.
         found: list[Interval] = []
-        for event in events:
+        for event in self._expand(start - _ANY_ZONE, end + _ANY_ZONE):
             if str(event.get("TRANSP", "OPAQUE")).upper() == "TRANSPARENT":
                 continue
             if str(event.get("STATUS", "")).upper() == "CANCELLED":
                 continue
             try:
                 span = self._span(event.start, event.end)
-            except (KeyError, ValueError, TypeError, AttributeError):
+            except _UNREADABLE:
+                self.unread = True
                 continue  # one malformed event must not hide the rest of the calendar
             low, high = max(span.start, start), min(span.end, end)
             if high > low:  # the library can return events that only touch the range
                 found.append(Interval(low, high))
         return merge(found)
+
+    def _expand(self, start: datetime, end: datetime) -> list[Any]:
+        """Return every event in the range, each repeat on its own, without the unreadable ones."""
+        try:
+            return list(recurring_ical_events.of(self._calendar).between(start, end))
+        except _UNREADABLE:
+            self.unread = True
+        # One is at fault. A series and its changed dates share a UID, so they stay together.
+        series: dict[str, list[Any]] = {}
+        for event in self._calendar.walk("VEVENT"):
+            series.setdefault(str(event.get("UID", id(event))), []).append(event)
+        found: list[Any] = []
+        for events in series.values():
+            one = icalendar.Calendar()
+            one.subcomponents = events
+            try:
+                found += recurring_ical_events.of(one).between(start, end)
+            except _UNREADABLE:
+                continue
+        return found
 
     def _span(self, begin: date | datetime, finish: date | datetime) -> Interval:
         """Convert an event's start and end (dates or datetimes) to a UTC interval."""
@@ -101,6 +138,45 @@ class IcsCalendar:
                 else value.replace(tzinfo=self._zone).astimezone(UTC)
             )
         return datetime.combine(value, time(0, 0), self._zone).astimezone(UTC)
+
+
+def _blocks(text: str) -> tuple[list[str], list[str]]:
+    """Split a calendar into its own lines and its entries, without the `_NOT_BUSY` parts."""
+    around: list[str] = []
+    blocks: list[list[str]] = []
+    inside: list[str] = []  # the parts we are in, below the calendar itself
+    for line in text.splitlines():
+        word, _, name = line.strip().upper().partition(":")
+        if word == "BEGIN" and name != "VCALENDAR":
+            if not inside:
+                blocks.append([])
+            inside.append(name)
+        if not inside:
+            around.append(line)
+        elif not _NOT_BUSY & set(inside):
+            blocks[-1].append(line)
+        if word == "END" and inside:
+            inside.pop()
+    return around, ["\r\n".join(block) for block in blocks if block]
+
+
+def _is_event(block: str) -> bool:
+    return block.strip().upper().startswith("BEGIN:VEVENT")
+
+
+def _parse(around: list[str], blocks: list[str]) -> Any:
+    """Read a calendar from the parts `_blocks` gave: the entries go before its last line."""
+    last = max((i for i, line in enumerate(around) if line.strip()), default=0)
+    lines = [*around[:last], *blocks, *around[last:]]
+    return icalendar.Calendar.from_ical("\r\n".join(lines) + "\r\n")
+
+
+def _is_readable(block: str) -> bool:
+    try:
+        _parse(["BEGIN:VCALENDAR", "END:VCALENDAR"], [block])
+    except _UNREADABLE:
+        return False
+    return True
 
 
 def _has_usable_start(event: icalendar.Event) -> bool:
@@ -164,6 +240,9 @@ def _repeats_sensibly(event: icalendar.cal.Component) -> bool:
         if any(int(step) < 1 for step in _values(rule, "INTERVAL")):
             return False
         if any(str(f).upper() in ("SECONDLY", "MINUTELY") for f in _values(rule, "FREQ")):
+            return False
+        times = [max(1, len(_values(rule, f"BY{unit}"))) for unit in ("HOUR", "MINUTE", "SECOND")]
+        if prod(times) > _MOST_TIMES_A_DAY:
             return False
     return True
 

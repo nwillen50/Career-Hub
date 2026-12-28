@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Job, utcnow
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated
+from careerhub.modules.jobs.age import EARLIEST
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "extract_job"
@@ -193,7 +194,7 @@ def _deadline_year(job: Job, deadline: date | None, read_on: date | None = None)
     text = " ".join((job.raw_text or "").split())
     if deadline is None or _states_day(text, deadline):
         return deadline
-    if job.posted_on:
+    if job.posted_on and job.posted_on >= EARLIEST:
         # A deadline read back then isn't moved by a later edit of the posting date.
         earliest = min(job.posted_on, read_on or job.posted_on) - _JUST_PASSED
     else:

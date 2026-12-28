@@ -15,19 +15,25 @@ from typing import Any
 #: Less than this is not full-time yearly pay in US dollars (the federal minimum wage is about
 #: $15,000 a year): it is an hourly or monthly rate, or thousands.
 LOWEST_YEARLY_PAY = 20_000
+#: More than this is another currency, or a zero too many, and so is a top this many times the
+#: minimum: "$120,000 to $1,500,000".
+HIGHEST_YEARLY_PAY = 2_000_000
+WIDEST_PAY_RANGE = 10
 
 
 def believable_pay(low: int | None, high: int | None) -> bool:
     """Say whether a stated pay range can be yearly dollars. No pay at all is believable.
 
     A minimum of 0 only means the posting gave no minimum, and a top of 0 with a real minimum means
-    it gave no top. A top of 0 alone is a misreading.
+    it gave no top. A top of 0 alone is a misreading, and so is pay in the millions.
     """
     if low and not high:
         high = None
     if any(pay is not None and pay < LOWEST_YEARLY_PAY for pay in (low or None, high)):
         return False
-    return not low or high is None or low <= high
+    if any(pay is not None and pay > HIGHEST_YEARLY_PAY for pay in (low, high)):
+        return False
+    return not low or high is None or low <= high <= low * WIDEST_PAY_RANGE
 
 
 def believable_window(earliest: date | None, latest: date | None) -> bool:

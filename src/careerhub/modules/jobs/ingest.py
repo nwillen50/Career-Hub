@@ -74,11 +74,16 @@ class Listing(list[NormalizedJob]):
         self.unread_ids: set[str] = set()
 
 
+#: Longer than any real title or list of offices: a broken feed must not fill a prompt (CH-326).
+MAX_TITLE, MAX_LOCATION = 500, 2_000
+
+
 def clean_posting(job: NormalizedJob) -> NormalizedJob:
     """Return `job` ready to store, or raise `TypeError` if it lacks what every job needs.
 
     Sources sometimes send null or a number where text belongs, or half an emoji (a lone
-    surrogate), which the database can't store and which used to end the whole run (CH-229).
+    surrogate), which the database can't store and which used to end the whole run (CH-229). A title
+    is one line, so it can't pass for a part of a prompt, and a location one line of places.
     """
 
     def text(value: object) -> str:
@@ -89,15 +94,19 @@ def clean_posting(job: NormalizedJob) -> NormalizedJob:
     def optional(value: object) -> str | None:
         return text(value) if isinstance(value, str) and value.strip() else None
 
+    def places(value: str | None) -> str | None:
+        lines = [" ".join(line.split()) for line in (value or "").splitlines()]
+        return "; ".join(line for line in lines if line)[:MAX_LOCATION] or None
+
     if job.external_id == "None":  # str(None): the record's id was null
         raise TypeError("a posting has no id")
     return replace(
         job,
-        company_name=text(job.company_name),
+        company_name=" ".join(text(job.company_name).split())[:MAX_TITLE],
         external_id=text(job.external_id),
-        title=text(job.title),
+        title=" ".join(text(job.title).split())[:MAX_TITLE],
         url=text(job.url),
-        location=optional(job.location),
+        location=places(optional(job.location)),
         raw_text=optional(job.raw_text),
     )
 

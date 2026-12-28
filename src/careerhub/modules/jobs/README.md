@@ -124,6 +124,11 @@ validates the answer, and saves it in `job.structured_fields` with the prompt ve
 extracted with this version is skipped. See
 [ADR-0014](../../../../docs/decisions/0014-job-extraction.md).
 
+A posting is somebody else's text. `clean_posting` keeps a title on one line (at most 500 characters) and a location
+to 2,000, and `render` takes the signs off a "=== POSTING END ===" inside a value, so a posting can't leave the block
+the prompt marks as data. A posting date before 2000 counts as none, and yearly pay over $2 million, or with a top over
+ten times its minimum, as misread (CH-326).
+
 ## Extraction evals
 
 An odd optional value in the model's answer ("$85,000", a deadline of "2027-05", 12 skills) is fixed, or

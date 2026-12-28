@@ -62,7 +62,7 @@ _PHRASE_BREAK = re.compile(
     r"|\s[-\u2013]|[-\u2013]\s"
     r"|[^\W\d_a-zA-Z\u00c0-\u024f\u0259\u1e00-\u1eff]+"
 )
-#: Titles are at most 500 characters in the database; anything longer is not a real title.
+#: Titles are cut at 500 characters when stored; anything longer is not a real title.
 _TITLE_LIMIT = 1000
 #: Separators between entries when someone writes a list as one entry ("senior, staff").
 _ENTRY_BREAK = re.compile(r"[,;|\n\u3001]|\s/\s")

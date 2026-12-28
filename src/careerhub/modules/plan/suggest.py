@@ -49,10 +49,14 @@ def suggest_week(
         return WeekPlan(int(budget_hours * 60))
     horizon_start, horizon_end = windows[0].start, windows[-1].end
     busy: list[Interval] = []
+    problems: list[str] = []
     for name in settings.calendar_files:
         calendar = IcsCalendar.from_file(Path(name).expanduser(), zone)
         busy += calendar.busy(horizon_start, horizon_end)
-    problems: list[str] = []
+        if calendar.unread:
+            problems.append(
+                f"Some events in {Path(name).name} can't be read, so this plan may double-book you."
+            )
     if settings.use_apple_calendar:
         try:
             apple = AppleCalendar(open_event_kit_store(), settings.apple_calendars)

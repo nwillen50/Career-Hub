@@ -200,7 +200,7 @@ def parse_place(text: str) -> Place:
         return Place(original)
     remote = bool(_REMOTE.search(original))
     rest = _NOT_A_PLACE.sub(" ", _REMOTE.sub(" ", original))
-    rest = re.sub(r"[()\[\]]|\s[-–—]\s|^[-–—\s,]+|[-–—\s,]+$", ",", rest)
+    rest = re.sub(r"[()\[\]]|\s[-–—]\s", ",", rest).strip("-–—, ")
     parts = [p.strip() for p in re.split(r",", rest) if p.strip()]
     if remote:
         return _parse_remote(original, parts)
@@ -279,7 +279,8 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
     """Read several location strings; a string listing several places ("A; B") is split first."""
     places = []
     for text in texts:
-        for piece in _SPLIT_PLACES.split(text or ""):
+        lines = "\n".join(" ".join(line.split()) for line in (text or "").splitlines())
+        for piece in _SPLIT_PLACES.split(lines):
             if piece.strip():
                 places.append(parse_place(piece))
     return places
