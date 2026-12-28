@@ -110,7 +110,7 @@ _PART = re.compile(
 )
 #: The same with nothing before it: "School of Law", "Law School".
 _PLAIN_PART = re.compile(
-    r"(?:school|college|faculty) of [a-z ]+"
+    r"(?:graduate )?(?:school|college|faculty) of [a-z ]+"
     r"|(?:business|law|medical|graduate|extension|divinity) school"
 )
 #: Short names that no other school starts with. After a place it could be another one: "Albany Law
