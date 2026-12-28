@@ -19,7 +19,9 @@ from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
 from careerhub.modules.jobs.believable import believable_pay
 from careerhub.modules.jobs.extract import build_request, extract_and_save
+from careerhub.modules.jobs.ingest import clean_posting
 from careerhub.modules.jobs.places import parse_places
+from careerhub.modules.jobs.store import NormalizedJob
 from careerhub.modules.plan.ics import IcsCalendar, IcsError
 from careerhub.modules.plan.suggest import suggest_week
 from careerhub.prompts import render
@@ -70,6 +72,21 @@ def test_a_huge_title_or_location_is_cut(env: Any) -> None:  # noqa: F811
     _one(env, "greenhouse", title="Engineer " * 50_000, location={"name": "Boston, MA; " * 50_000})
     with env.sessions() as session:
         assert len(build_request(session.scalars(select(Job)).one(), "Acme").prompt) < 20_000
+
+
+@pytest.mark.parametrize(
+    ("listed", "stored"),
+    [
+        ("Paris, France,\nLondon, UK", "Paris, France; London, UK"),
+        ("Boston, MA,\r\nNew York, NY,\r\nAustin, TX", "Boston, MA; New York, NY; Austin, TX"),
+        ("Boston,\nNew York,\nAustin", "Boston; New York; Austin"),
+        ("Boston,\r\nMA\r\n", "Boston, MA"),
+        ("Boston, MA", "Boston, MA"),
+    ],
+)
+def test_a_list_of_places_with_commas_at_line_ends_stays_a_list(listed: str, stored: str) -> None:
+    job = clean_posting(NormalizedJob("Acme", "1", "Engineer", "https://x.example", listed, "x"))
+    assert job.location == stored
 
 
 def test_places_on_separate_lines_stay_separate(env: Any) -> None:  # noqa: F811
