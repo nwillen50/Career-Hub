@@ -21,6 +21,8 @@ from careerhub.core.settings import Settings, save_settings
 from careerhub.modules.jobs.applications import mark_ghosted, set_follow_up, track, tracker_rows
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.models import Preferences, WorkingHours
+from careerhub.web.plan_view import gather_plan
+from careerhub.web.shortlist import score_tier
 from careerhub.web.today import gather_today
 from careerhub.web.tracker_view import follow_up_from_text
 
@@ -133,6 +135,31 @@ def test_hours_of_one_day_are_filled_in_from_every_day() -> None:
         day("noon")
 
 
-def test_eu_is_no_country() -> None:
-    with pytest.raises(ValidationError, match="not EU"):
-        Preferences(work_rights=["EU"])
+def test_the_right_to_work_in_the_eu_covers_its_countries() -> None:
+    rights = Preferences(work_rights=["US", "EU", "de"]).work_rights
+    assert len(rights) == 28 and len(set(rights)) == 28
+    assert visa_flag(None, "Berlin, Germany", rights) is None
+    assert visa_flag(None, "London, UK", rights) is not None
+
+
+def test_a_day_that_starts_after_the_usual_end_still_loads() -> None:
+    hours = {"start": "09:00", "end": "18:00", "weekdays": {"sat": {"start": "19:00"}}}
+    assert WorkingHours.model_validate(hours).for_day("sat") == (time(19), time(21))
+
+
+def test_a_working_day_that_has_passed_is_not_a_day_off(session: Session) -> None:
+    add_job(session, 1, 90)
+    (data_dir() / "profile").mkdir()
+    off = {day: "off" for day in ("tue", "wed", "thu", "fri", "sat", "sun")}
+    (data_dir() / "profile" / "preferences.yaml").write_text(
+        json.dumps({"plan": {"working_hours": {"weekdays": off}}})
+    )
+    view = gather_plan(session, datetime(2026, 10, 20, 2, tzinfo=UTC))  # Monday 22:00
+    assert "no working hours are left" in view.unplaced[0]
+
+
+@pytest.mark.parametrize(
+    ("score", "tier"), [(74.6, "high"), (74.4, "mid"), (54.7, "mid"), (54.4, "low")]
+)
+def test_the_color_matches_the_number_shown(score: float, tier: str) -> None:
+    assert score_tier(score) == tier

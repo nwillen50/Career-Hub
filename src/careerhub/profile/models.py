@@ -86,6 +86,11 @@ class Timeline(_Strict):
     latest_start: date | None = None
 
 
+#: Where a citizen of the European Union can work without a visa.
+EU_COUNTRIES = tuple(
+    "AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK".split()
+)
+
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAYS: tuple[Weekday, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -131,10 +136,16 @@ class WorkingHours(_Strict):
         if not isinstance(data, dict) or not isinstance(data.get("weekdays"), dict):
             return data
         usual = {name: data[name] for name in ("start", "end") if name in data}
-        days = {
-            day: {**usual, **hours} if isinstance(hours, dict) else hours
-            for day, hours in data["weekdays"].items()
-        }
+
+        def filled(hours: object) -> object:
+            if not isinstance(hours, dict):
+                return hours
+            whole = {**usual, **hours}
+            if str(whole.get("start", "09:00")) < str(whole.get("end", "21:00")):
+                return whole
+            return hours  # "from 19:00", with usual hours to 18:00: until the default end
+
+        days = {day: filled(hours) for day, hours in data["weekdays"].items()}
         return {**data, "weekdays": days}
 
     @field_validator("weekdays", mode="before")
@@ -205,9 +216,9 @@ class Preferences(_Strict):
     def _check_work_rights(cls, value: list[str]) -> list[str]:
         """Accept two-letter country codes only, stored in capitals."""
         codes = [item.strip().upper() for item in value]
-        if "EU" in codes:
-            raise ValueError("work_rights takes countries, so list yours: DE, FR, not EU")
-        codes = ["GB" if code == "UK" else code for code in codes]  # its code is GB (CH-330)
+        # UK is written GB, and a right to work in the EU holds in each of its countries (CH-330).
+        meant = {"UK": ("GB",), "EU": EU_COUNTRIES}
+        codes = list(dict.fromkeys(c for code in codes for c in meant.get(code, (code,))))
         bad = [c for c in codes if not (len(c) == 2 and c.isalpha())]
         if bad:
             raise ValueError("work_rights takes two-letter country codes such as US, CA, DE")

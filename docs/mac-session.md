@@ -12,6 +12,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
   menu-bar library again). Stop any `hub web` that was running before the update. If the schedule was
   installed before, run `uv run hub schedule install` again and paste the commands it prints.
+- [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
+  name it gives: before #270 a misspelled task or model name was ignored.
 - [ ] CH-264: the first command after an update upgrades your database. Run `uv run hub backup list`, then
   `uv run hub web`. Success: a recent backup is listed, and Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.

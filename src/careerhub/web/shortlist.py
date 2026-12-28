@@ -407,6 +407,7 @@ def _render_grouped(data: ShortlistData) -> str:
 
 
 def _tier(score: float, high: int, mid: int) -> str:
+    score = round(score)  # as it is shown: a "75" must not be brass beside a green one
     return "high" if score >= high else "mid" if score >= mid else "low"
 
 
