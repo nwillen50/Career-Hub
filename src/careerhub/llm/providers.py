@@ -36,11 +36,12 @@ class ProviderError(Exception):
 
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
     provider's name; it defaults to the message. `status` is the HTTP status code when the
-    provider replied at all (the router waits and retries once on 429). `out_of_credit` marks a
-    429 that no waiting will help.
+    provider replied at all (the router waits and retries once on 429). `out_of_credit` marks an
+    empty account, which no waiting will help, and `day_used_up` one whose daily quota is gone.
     """
 
     out_of_credit = False
+    day_used_up = False
 
     def __init__(self, message: str, reason: str | None = None, status: int | None = None) -> None:
         """Keep the message, the short `reason` (the message itself if none) and the `status`."""
@@ -78,6 +79,7 @@ def _tokens(usage: object, *names: str) -> int:
 _STATUS_HINTS = {
     400: "often no credit",
     401: "key rejected",
+    402: "no credit",
     403: "key rejected",
     404: "model id unknown",
     429: "busy",
@@ -112,10 +114,31 @@ def load_api_key(store: KeyStore, provider_name: str) -> str:
 
 
 def _says_no_credit(reply: httpx.Response) -> bool:
-    """Say whether a 429 means an empty account, as OpenAI's does (only its code is read)."""
+    """Say whether a failed reply means an empty account.
+
+    OpenAI answers 429 with a code of its own. Anthropic answers 400, as for a request it can't
+    read, and only the words tell them apart (CH-328). Nothing of the body is kept.
+    """
+    if reply.status_code == 402:
+        return True
     try:
         error = reply.json()["error"]
-        return "insufficient_quota" in (error.get("code"), error.get("type"))
+        if reply.status_code == 429:
+            return "insufficient_quota" in (error.get("code"), error.get("type"))
+        return reply.status_code == 400 and "credit balance is too low" in error["message"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _says_day_used_up(reply: httpx.Response) -> bool:
+    """Say whether a 429 means that today's quota is gone, as Google's does (CH-328).
+
+    It names the quota: "GenerateRequestsPerDayPerProjectPerModel-FreeTier". One per minute passes.
+    """
+    try:
+        details = reply.json()["error"]["details"]
+        names = [v.get("quotaId") for d in details for v in d.get("violations", [])]
+        return any("PerDay" in str(name) for name in names)
     except (ValueError, KeyError, TypeError, AttributeError):
         return False
 
@@ -156,19 +179,26 @@ class _HttpProvider:
 
     def _post(self, path: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         """POST `body` as JSON and return the decoded reply."""
+        if not (self._api_key or "").isascii():  # copied from where it is shown as "sk-…abc"
+            reason = "the saved key has a character no key has; add it again"
+            raise ProviderError(f"{self.name}: {reason}", reason, 401)
         try:
             reply = self._client.post(f"{self._base_url}{path}", json=body, headers=headers)
         except httpx.HTTPError as error:
             reason = f"request failed ({type(error).__name__})"
             raise ProviderError(f"{self.name}: {reason}", reason) from None
+        except UnicodeError:  # half an emoji in the text
+            reason = "the request could not be written"
+            raise ProviderError(f"{self.name}: {reason}", reason, 400) from None
         if reply.status_code != 200:
-            no_credit = reply.status_code == 429 and _says_no_credit(reply)
+            no_credit = _says_no_credit(reply)
             status = reply.status_code
             if status == 400 and _says_bad_key(reply):
                 status = 401  # so it is told, and treated, as any other rejected key
-            reason = "HTTP 429 (no credit)" if no_credit else describe_status(status)
+            reason = f"HTTP {status} (no credit)" if no_credit else describe_status(status)
             problem = ProviderError(f"{self.name}: {reason}", reason, status)
             problem.out_of_credit = no_credit
+            problem.day_used_up = status == 429 and _says_day_used_up(reply)
             raise problem
         try:
             data: dict[str, Any] = reply.json()

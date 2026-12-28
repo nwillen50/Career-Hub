@@ -81,6 +81,8 @@ _REQUEST_SPECIFIC = frozenset({400, 413, 422})
 
 def blames_request(error: ProviderError) -> bool:
     """Say whether `error` is probably about this one request (too long, blocked, no text)."""
+    if error.out_of_credit:  # Anthropic says so with a 400
+        return False
     return isinstance(error, UnusableReply) or error.status in _REQUEST_SPECIFIC
 
 
@@ -106,6 +108,14 @@ def check_allowed(tier: PrivacyTier, provider: Provider) -> None:
             'For a model of your own that does not train on your data, set "trains_on_data": false '
             "for it in settings.json."
         )
+
+
+def _day_used_up(name: str) -> DailyLimitReached:
+    """Return the error for a provider that itself said its quota for today is gone (CH-328)."""
+    return DailyLimitReached(
+        f"{name}: daily limit",
+        "the provider says today's requests are used up; the rest waits for tomorrow",
+    )
 
 
 class Router:
@@ -142,7 +152,8 @@ class Router:
         #: Only the nightly run may wait minutes for a model; a person at a page or a terminal is
         #: told at once (CH-318).
         self.patient = False
-        self._seeded: set[str] = set()
+        #: The quota day on which a provider said that its daily quota is gone.
+        self._used_up: dict[str, datetime] = {}
         self._quota_day: dict[str, datetime] = {}
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
         self.skipped: list[str] = []
@@ -193,6 +204,8 @@ class Router:
     def _call(self, provider: Provider, request: LLMRequest) -> LLMResponse:
         """Call `provider`, retrying once after a 429 and benching it after repeated failures."""
         name = provider.name
+        if self._used_up.get(name) == quota_day_start(self._now()):
+            raise _day_used_up(name)
         before = self._failures.get(name, 0)
         probing = before >= BENCH_AFTER
         if probing and (left := BENCH_SECONDS - (self._clock() - self._benched_at[name])) > 0:
@@ -207,8 +220,10 @@ class Router:
                 response = self._send(provider, request)
             except ProviderError as error:
                 busy = error.status == 429
-                if error.out_of_credit or (
-                    not busy and (error.status is None or error.status < 500)
+                if (
+                    error.out_of_credit
+                    or error.day_used_up
+                    or (not busy and (error.status is None or error.status < 500))
                 ):
                     raise
                 self._sleep(RATE_LIMIT_WAIT_SECONDS if busy else SERVER_WAIT_SECONDS)
@@ -219,6 +234,11 @@ class Router:
                 self._failures[name] = before  # the test call never finished; keep the bench
             raise  # running out of quota says nothing about whether the model is healthy
         except ProviderError as error:
+            if error.day_used_up:
+                if probing:
+                    self._failures[name] = before
+                self._used_up[name] = quota_day_start(self._now())
+                raise _day_used_up(name) from None
             if blames_request(error):
                 self._refusals[name] = self._refusals.get(name, 0) + 1
                 if self._refusals[name] >= BENCH_AFTER_REFUSALS:
@@ -284,9 +304,9 @@ class Router:
     def _pace(self, name: str) -> None:
         """Keep to the provider's limits: space calls out, and stop at the daily cap.
 
-        The daily count starts from the calls already logged today (earlier runs count), so a
-        second run the same day does not spend the quota again. A run that passes midnight Pacific,
-        when the quota resets, starts counting the new day (CH-227).
+        The calls logged today count, also those of an earlier run or of another one at work now
+        (CH-328), so a second run the same day does not spend the quota again. A run that passes
+        midnight Pacific, when the quota resets, starts counting the new day (CH-227).
         """
         limit = self._limits.get(name)
         if limit is None:
@@ -296,22 +316,16 @@ class Router:
         if self._quota_day.setdefault(name, today) != today:
             self._quota_day[name] = today
             self._sent[name] = 0
-            self._seeded.discard(name)
-        if name not in self._seeded:
-            if self._costs is not None:
-                try:
-                    self._sent[name] = self._costs.calls_today(name, now)
-                except Exception:  # a locked database must not stop the run, but must be seen
-                    logging.getLogger("careerhub.llm").warning(
-                        "could not read today's request count for %s; will try again",
-                        name,
-                        exc_info=True,
-                    )
-                    self._seeded.discard(name)
-                else:
-                    self._seeded.add(name)
-            else:
-                self._seeded.add(name)
+        if self._costs is not None and limit.per_day is not None:
+            try:
+                logged = self._costs.calls_today(name, now)
+                self._sent[name] = max(self._sent.get(name, 0), logged)
+            except Exception:  # a locked database must not stop the run, but must be seen
+                logging.getLogger("careerhub.llm").warning(
+                    "could not read today's request count for %s; will try again",
+                    name,
+                    exc_info=True,
+                )
         if limit.per_day is not None and self._sent.get(name, 0) >= limit.per_day:
             raise DailyLimitReached(
                 f"{name}: daily limit",

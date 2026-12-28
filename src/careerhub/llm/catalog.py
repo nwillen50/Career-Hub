@@ -113,6 +113,21 @@ def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
         "requests_per_day": preset.requests_per_day,
     }
     if override is not None:
+        priced = override.input_per_mtok is not None or override.output_per_mtok is not None
+        changed = override.model not in (None, preset.model) and not priced
+        if changed and (preset.input_per_mtok or 0) > 0:
+            # Another model has another price: the catalog's if it lists it, else unknown, which is
+            # said and stops at the budget. A free tier is free for any model (CH-328).
+            twin = next(
+                (
+                    p
+                    for p in load_catalog().presets
+                    if p.model == override.model and p.input_per_mtok
+                ),
+                None,
+            )
+            values["input_per_mtok"] = twin.input_per_mtok if twin else None
+            values["output_per_mtok"] = twin.output_per_mtok if twin else None
         values.update(override.model_dump(exclude_none=True))
     try:
         return ProviderSetting.model_validate(values)
@@ -156,12 +171,25 @@ def without_key(settings: Settings, store: KeyStore) -> frozenset[str]:
     )
 
 
+def _refused(setup: CatalogSetup, task: str) -> frozenset[str]:
+    """Return the models that may not see the data of `task`, because they may train on it."""
+    if task not in PERSONAL_TASKS:
+        return frozenset()
+    return frozenset(
+        p.name for p in setup.settings.providers if p.kind != "local" and p.trains_on_data
+    )
+
+
 def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
     """Describe the models `task` tries, in order, marking those that can't answer yet."""
     known = {p.name for p in setup.settings.providers}
     local = {preset.name for preset in load_catalog().presets if preset.kind == "local"}
 
+    refused = _refused(setup, task)
+
     def mark(name: str) -> str:
+        if name in refused:
+            return f"{name} (may train on your data, so it isn't used here)"
         if name in known and name not in keyless:
             return name
         return f"{name} (not running)" if name in local else f"{name} (no key)"
@@ -171,8 +199,8 @@ def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
 
 
 def can_answer(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> bool:
-    """Say whether any model on the route of `task` is set up, with a key if it needs one."""
-    ready = {p.name for p in setup.settings.providers} - keyless
+    """Say whether any model on the route of `task` is set up, has its key and may see the data."""
+    ready = {p.name for p in setup.settings.providers} - keyless - _refused(setup, task)
     return any(name in ready for name in setup.settings.model_routes.get(task, ()))
 
 

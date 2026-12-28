@@ -490,7 +490,8 @@ def _understand_and_rank(
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
     if tomorrow:
-        when = "the nightly run" if light else "tomorrow"
+        # The quota starts again at midnight Pacific, which is after a night at 02:00 in the East.
+        when = "a later run" if light else "tomorrow"
         report.notes.append(f"{tomorrow} jobs wait for {when}: a model's daily limit was reached")
     if postponed:
         report.problems.append(
@@ -541,6 +542,9 @@ def _extract_profile_facts(
             if extract_profile_and_save(session, setup.router, kind, path, doc, routes):  # type: ignore[arg-type]
                 report.profile_facts += 1
         except BudgetExceeded:
+            if any(_costs_nothing(settings, route) for route in routes):
+                report.problems.append(f"the {kind} could not be read into facts")
+                continue  # the free model failed this once (CH-328)
             report.problems.append("monthly budget reached: profile reading paused")
             return
         except PrivacyViolation:
@@ -605,6 +609,9 @@ def _tailor_top_jobs(
             if tailor_job(session, setup.router, job, doc, source, routes, epoch):
                 report.tailored += 1
         except BudgetExceeded:
+            if any(_costs_nothing(settings, route) for route in routes):
+                failures += 1  # the free model failed this once; it can still do the next job
+                continue
             report.problems.append("monthly budget reached: tailoring paused")
             return
         except PrivacyViolation:

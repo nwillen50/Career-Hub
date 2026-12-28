@@ -315,7 +315,7 @@ def test_jobs_past_a_daily_limit_wait_for_tomorrow_and_are_no_failures(env: Any)
     assert report.extracted == 2
     assert any(note.startswith("3 jobs wait for tomorrow") for note in report.notes)
     refreshed = run_refresh(env[0], InMemoryKeyStore(), settings, client, test_pipeline.NOW)
-    assert any(note.startswith("3 jobs wait for the nightly run") for note in refreshed.notes)
+    assert any(note.startswith("3 jobs wait for a later run") for note in refreshed.notes)
     assert not any("could not be" in problem for problem in report.problems)
 
 
