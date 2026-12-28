@@ -72,7 +72,7 @@ def test_every_part_of_a_scored_job_is_shown(session: Session) -> None:
     react(session, job.id, "interested")
     html = web(session).get(f"/jobs/{job.id}").text
     assert "<h1>Role 1</h1>" in html and "Fit score <strong>82</strong> out of 100" in html
-    assert "$100,000 to $120,000" in html and "status: new" in html
+    assert "$100,000 to $120,000" in html and "in your Tracker: Interested" in html
     assert "Builds perception software" in html and "applied ML, computer vision" in html
     assert "Strong match. It fits." in html and "9/10" in html and "Right field" in html
     assert "requires a security clearance" in html
