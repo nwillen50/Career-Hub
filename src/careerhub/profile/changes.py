@@ -96,8 +96,8 @@ def same_item(a: str, b: str, typo_distance: int) -> bool:
 
     Short items must match exactly ("R" and "Go", "AWS" and "iOS" are different skills), the allowed
     edits grow with length (about one per four letters, at most `typo_distance`), and any change in
-    the numbers (a salary, a year, a date) makes it a different item. The same
-    goes for each word of a longer item: "BS Physics" and "MS Physics" are different degrees (CH-329).
+    the numbers (a salary, a year, a date) makes it a different item. The same goes
+    for each word of a longer item: "BS Physics" and "MS Physics" are different degrees (CH-329).
     """
     if a == b:
         return True
