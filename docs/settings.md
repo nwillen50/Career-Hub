@@ -90,5 +90,5 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `monthly_budget_usd` | `20.0` | Most to spend on cloud models in a calendar month; past it, only reading and scoring postings go on, to a ceiling ([ADR-0020](decisions/0020-nightly-run.md)) |
 | `cache_ttl_days` | `30` | Days a saved model answer is kept after its last use |
 | `providers` | `[]` | Your own models, beyond the built-in ones |
-| `preset_overrides` | `{}` | Changes to a built-in model: its id, address, prices, or request limits |
+| `preset_overrides` | `{}` | Changes to a built-in model: its id, address, prices, or request limits. With another model and no prices, the catalog's price for that model is used, or none (CH-328) |
 | `model_routes` | `{}` | Which models each task tries, in order |

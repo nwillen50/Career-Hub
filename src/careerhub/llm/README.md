@@ -39,6 +39,8 @@ See [ADR-0003](../../../docs/decisions/0003-router-contract.md).
   A refusal of one request (HTTP 400, 413, 422) or a reply with no text counts apart: only 10 in a
   row, with no answer between them, bench the provider (CH-227). Providers with
   `requests_per_minute` / `requests_per_day` (the Gemini free preset has both) are paced to them.
+  When Google itself says that today's requests are used up, it is not asked again until the quota resets, and
+  the rest waits for tomorrow (CH-328).
   The daily count includes the calls logged earlier today (the quota day starts at midnight
   Pacific, also in the middle of a run), so a second run does not spend the quota again;
   at the cap a provider raises "the rest waits for tomorrow". Failed requests (429, timeout) are logged as zero-cost rows, because
@@ -136,6 +138,9 @@ just stored is removed again.
 Keys go only into the Keychain: never printed, logged, or written to `settings.json`.
 
 ### Why a model failed (CH-209)
+
+An empty account (OpenAI's 429, Anthropic's 400 about the credit balance, or a 402) is told as `(no credit)`.
+It is never taken for a refused posting, so an eval stops instead of counting wrong answers (CH-328).
 
 A failed call raises `ProviderError` with a short `reason`: `HTTP 401 (key rejected)`, `HTTP 400 (often
 no credit)`, `HTTP 404 (model id unknown)`, `HTTP 429/529 (busy)`, or `request failed (ConnectError)`.
