@@ -14,6 +14,7 @@ descriptions, places, and attendees are never touched, and not kept. Rules:
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from math import prod
 from pathlib import Path
@@ -145,7 +146,7 @@ def _blocks(text: str) -> tuple[list[str], list[str]]:
     around: list[str] = []
     blocks: list[list[str]] = []
     inside: list[str] = []  # the parts we are in, below the calendar itself
-    for line in text.splitlines():
+    for line in re.split(r"\r?\n", text):  # `splitlines` also cuts at marks inside an event's text
         word, _, name = line.strip().upper().partition(":")
         if word == "BEGIN" and name != "VCALENDAR":
             if not inside:

@@ -171,3 +171,11 @@ def test_the_plan_says_that_an_event_could_not_be_read(env: Any, tmp_path: Path)
     with env.sessions() as session:
         plan = suggest_week(session, settings, 5.0, DAY)
     assert any("school.ics can't be read" in problem for problem in plan.problems)
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\x0b", "\x0c", "\x85"])
+@pytest.mark.parametrize("line_end", ["\r\n", "\n"])
+def test_a_line_mark_inside_an_event_is_only_text(mark: str, line_end: str) -> None:
+    text = GOOD_EVENT.replace("END:VEVENT", f"DESCRIPTION:Join{mark}END:VEVENT\r\nEND:VEVENT")
+    calendar = IcsCalendar(_calendar(text).replace("\r\n", line_end), UTC)
+    assert len(calendar.busy(DAY, DAY + timedelta(days=1))) == 1 and not calendar.unread
