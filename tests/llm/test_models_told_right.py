@@ -145,7 +145,14 @@ def test_a_preset_with_another_model_has_that_models_price() -> None:
         sonnet.input_per_mtok,
         sonnet.output_per_mtok,
     )
-    assert price("claude-haiku", model="claude-new-9") == (None, None)
+    assert price("claude-haiku", model=f"{sonnet.model}-20261201") == (
+        sonnet.input_per_mtok,
+        sonnet.output_per_mtok,
+    )
+    # One the catalog doesn't know counts as the dearest, or the budget would never stop it.
+    claudes = [p for p in presets.values() if p.kind == "anthropic"]
+    dearest = max((p.input_per_mtok or 0, p.output_per_mtok or 0) for p in claudes)
+    assert price("claude-haiku", model="claude-new-9") == dearest
     assert price("claude-haiku", model="claude-new-9", input_per_mtok=7, output_per_mtok=8) == (
         7,
         8,

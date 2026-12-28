@@ -99,6 +99,23 @@ class CatalogSetup:
     reasons: dict[str, str]
 
 
+def _price_of(model: str, preset: Preset) -> dict[str, float | None]:
+    """Return what to count for `model`, put in place of the one `preset` names (CH-328).
+
+    The catalog's price if it lists the model, also with a date at its end. Otherwise the dearest of
+    the same company: with none, the budget would not count it, and never stop it. The user can give
+    the real one. A free tier is free for any model, so its price is left alone.
+    """
+    same_kind = [p for p in load_catalog().presets if p.kind == preset.kind and p.input_per_mtok]
+    listed = [p for p in same_kind if model == p.model or model.startswith(f"{p.model}-")]
+    dearest = max(listed or same_kind, key=lambda p: (len(p.model) if listed else 0, _sum(p)))
+    return {"input_per_mtok": dearest.input_per_mtok, "output_per_mtok": dearest.output_per_mtok}
+
+
+def _sum(preset: Preset) -> float:
+    return (preset.input_per_mtok or 0) + (preset.output_per_mtok or 0)
+
+
 def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
     """Turn a preset into a provider setting, with the user's overrides applied."""
     override = settings.preset_overrides.get(preset.name)
@@ -116,18 +133,7 @@ def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
         priced = override.input_per_mtok is not None or override.output_per_mtok is not None
         changed = override.model not in (None, preset.model) and not priced
         if changed and (preset.input_per_mtok or 0) > 0:
-            # Another model has another price: the catalog's if it lists it, else unknown, which is
-            # said and stops at the budget. A free tier is free for any model (CH-328).
-            twin = next(
-                (
-                    p
-                    for p in load_catalog().presets
-                    if p.model == override.model and p.input_per_mtok
-                ),
-                None,
-            )
-            values["input_per_mtok"] = twin.input_per_mtok if twin else None
-            values["output_per_mtok"] = twin.output_per_mtok if twin else None
+            values |= _price_of(override.model or "", preset)
         values.update(override.model_dump(exclude_none=True))
     try:
         return ProviderSetting.model_validate(values)
