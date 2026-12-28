@@ -36,3 +36,7 @@ arrived since stay, because nothing says which name they came under.
 **Changed Dec 27, 2026 (CH-321).** A copy whose original moves back with it stays linked to it. The link
 was cleared and only made again for equal keys, so the board's copy of a job added by hand, and applied
 to, came back as a new job.
+
+**Changed Dec 28, 2026 (CH-329).** The log also keeps each posting's link to its original before and after the
+merge (`links`). A split puts back the ones the merge changed and nothing has changed since. Only postings whose
+original went to the other company are matched by key again; what was separate before the merge stays separate.

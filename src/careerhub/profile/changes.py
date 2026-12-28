@@ -24,6 +24,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -81,14 +82,25 @@ def build_snapshot(
 
 
 def edit_distance(a: str, b: str) -> int:
-    """Return the number of single-letter edits that turn `a` into `b` (Levenshtein)."""
+    """Return the number of single-letter edits that turn `a` into `b` (Levenshtein).
+
+    Two neighbouring letters the wrong way round ("Leanring") are one edit.
+    """
+    earlier: list[int] = []
     previous = list(range(len(b) + 1))
     for i, ch_a in enumerate(a, start=1):
         row = [i]
         for j, ch_b in enumerate(b, start=1):
             row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (ch_a != ch_b)))
-        previous = row
+            if i > 1 and j > 1 and (ch_a, a[i - 2]) == (b[j - 2], ch_b):
+                row[j] = min(row[j], earlier[j - 2] + 1)
+        earlier, previous = previous, row
     return previous[-1]
+
+
+def _without_accents(text: str) -> str:
+    split = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in split if not unicodedata.combining(ch))
 
 
 def same_item(a: str, b: str, typo_distance: int) -> bool:
@@ -99,6 +111,7 @@ def same_item(a: str, b: str, typo_distance: int) -> bool:
     the numbers (a salary, a year, a date) makes it a different item. The same goes
     for each word of a longer item: "BS Physics" and "MS Physics" are different degrees (CH-329).
     """
+    a, b = _without_accents(a), _without_accents(b)  # "São Paulo" typed as "Sao Paulo"
     if a == b:
         return True
     if re.findall(r"\d+", a) != re.findall(r"\d+", b):

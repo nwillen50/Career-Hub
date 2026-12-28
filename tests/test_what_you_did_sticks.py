@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 from datetime import timedelta
 from pathlib import Path
 
@@ -9,15 +10,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.companies import decide_merge, pending_merges
+from careerhub.core.companies import decide_merge, pending_merges, split_company
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, ExplorationPick, Job, Source, utcnow
+from careerhub.core.models import Assessment, Company, ExplorationPick, Job, Source, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.labeling import labels_path, save_label
 from careerhub.modules.jobs.rank_evals import load_labeled
 from careerhub.modules.jobs.scoring import profile_snapshot, ranked_jobs
-from careerhub.modules.jobs.store import NormalizedJob, store_jobs
+from careerhub.modules.jobs.store import NormalizedJob, only_visible_copies, store_jobs
 from careerhub.modules.proposals import PreferenceChange, ProposalError, accept, propose
 from careerhub.profile.changes import meaningful_changes
 from careerhub.profile.files import preferences_path
@@ -150,6 +151,9 @@ def test_openings_on_two_boards_pair_up_after_a_merge(session: Session) -> None:
         ("Machine Learnng", "Machine Learning", False),
         ("Boston Univrsity", "Boston University", False),
         ("Data Science", "Data-Science", False),
+        ("Machine Leanring", "Machine Learning", False),
+        ("Desgin of Machines", "Design of Machines", False),
+        ("S\u00e3o Paulo, Brazil", "Sao Paulo, Brazil", False),
     ],
 )
 def test_a_short_word_is_no_typo_and_a_typo_still_is(old: str, new: str, again: bool) -> None:
@@ -157,3 +161,112 @@ def test_a_short_word_is_no_typo_and_a_typo_still_is(old: str, new: str, again: 
         return profile_snapshot(ProfileDoc(name="Jane Sample", interests=[interest]), None, None)
 
     assert bool(meaningful_changes(snap(old), snap(new), 2, 5)) is again
+
+
+def put(
+    session: Session, source: Source, company: str, key: str, title: str, day: int,
+    place: str | None = "Boston",
+) -> None:  # fmt: skip
+    """List one posting at `source`, which names its company as the real boards do."""
+    job = NormalizedJob(
+        company, key, title, f"https://x.example/{key}", place,
+        raw_payload={"company_name": company},
+    )  # fmt: skip
+    store_jobs(
+        session, source, [job], now=START + timedelta(days=day),
+        partial=source.kind == "themuse", close_missing=source.kind != "manual",
+    )  # fmt: skip
+
+
+def undo(session: Session) -> None:
+    acme = session.scalars(select(Company).where(Company.name == "Acme")).one()
+    split_company(session, acme, "Acme Robotics")
+
+
+def state(session: Session) -> tuple[list[str], dict[str, int | None]]:
+    cards = session.scalars(only_visible_copies(select(Job).where(Job.status != "closed")))
+    links = {job.external_id: job.duplicate_of_id for job in session.scalars(select(Job))}
+    return sorted(job.external_id for job in cards), links
+
+
+def test_undoing_a_merge_puts_back_a_copy_whose_title_was_edited(session: Session) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    muse = board(session, "muse", "themuse")
+    put(session, acme, "Acme", "a1", "Engineer II", 0)
+    put(session, robotics, "Acme Robotics", "r1", "Engineer", 1)
+    put(session, muse, "Acme Robotics", "m1", "Engineer", 2)
+    put(session, robotics, "Acme Robotics", "r1", "Engineer II", 3)
+    before = state(session)
+    merge(session)
+    assert state(session)[0] == ["a1"]
+    undo(session)
+    assert state(session) == before and before[0] == ["a1", "r1"]
+
+
+def test_undoing_a_merge_puts_back_a_copy_of_a_job_you_added(session: Session) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    put(session, acme, "Acme", "a1", "Engineer", 0, None)
+    put(session, board(session, "hand", "manual"), "Acme Robotics", "h1", "Engineer", 1, None)
+    put(session, robotics, "Acme Robotics", "r1", "Engineer", 2)
+    before = state(session)
+    merge(session)
+    undo(session)
+    assert state(session) == before
+
+
+def test_undoing_a_merge_puts_a_search_sites_copy_back_with_the_open_repost(
+    session: Session,
+) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    put(session, acme, "Acme", "a1", "Engineer", 0)
+    put(session, robotics, "Acme Robotics", "r1", "Engineer", 1)
+    put(session, robotics, "Acme Robotics", "r2", "Engineer", 2)
+    put(session, board(session, "muse", "themuse"), "Acme Robotics", "m1", "Engineer", 3)
+    before = state(session)
+    merge(session)
+    assert state(session)[0] == ["a1"]
+    undo(session)
+    assert state(session) == before and before[0] == ["a1", "r2"]
+
+
+def test_a_merge_joins_a_repost_whose_first_posting_has_ended(session: Session) -> None:
+    acme, robotics = board(session, "acme"), board(session, "robotics")
+    put(session, acme, "Acme", "a1", "Engineer", 0)
+    put(session, robotics, "Acme Robotics", "r1", "Engineer", 1)
+    put(session, acme, "Acme", "a2", "Engineer", 3)
+    merge(session)
+    assert len(state(session)[0]) == 1
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_undoing_any_merge_restores_every_link(session: Session, seed: int) -> None:
+    """Random weeks of listings at two boards and a search site; the same ones on each run."""
+    chance = random.Random(seed)
+    sources = {
+        "a": (board(session, "acme"), "Acme"),
+        "r": (board(session, "robotics"), "Acme Robotics"),
+        "m": (board(session, "muse", "themuse"), "Acme Robotics"),
+    }
+    listing: dict[str, dict[str, str]] = {name: {} for name in sources}
+    for day in range(8):
+        for name, (source, company) in sources.items():
+            jobs = {k: t for k, t in listing[name].items() if chance.random() > 0.25}
+            if day == 0 or chance.random() < 0.6:
+                jobs[f"{name}{day}"] = chance.choice(["Engineer", "Engineer", "Engineer II"])
+            listing[name] = jobs
+            found = [
+                NormalizedJob(
+                    company, key, title, f"https://x.example/{key}", "Boston",
+                    raw_payload={"company_name": company},
+                )
+                for key, title in jobs.items()
+            ]  # fmt: skip
+            now = START + timedelta(days=day)
+            store_jobs(session, source, found, now=now, partial=source.kind == "themuse")
+    before = state(session)
+    merge(session)
+    links = state(session)[1]
+    by_id = {job.id: job.external_id for job in session.scalars(select(Job))}
+    assert all(links[by_id[link]] is None for link in links.values() if link)
+    undo(session)
+    assert state(session) == before

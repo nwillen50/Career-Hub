@@ -91,33 +91,59 @@ def dedupe_key(
     return hashlib.sha256(parts.encode()).hexdigest()
 
 
-def link_duplicates(session: Session, keys: Sequence[str]) -> None:
+@dataclass
+class _Kept:
+    """A job that stays one card: its original, and the boards with an open posting of it."""
+
+    original: Job
+    boards: set[int]
+    is_open: bool
+
+
+def link_duplicates(
+    session: Session, keys: Sequence[str], only: Collection[int] | None = None
+) -> dict[int, tuple[int | None, int]]:
     """Link postings that share a duplicate key across sources to the earliest one (CH-154).
 
     Used after a company merge, when postings that were different companies' become one job.
     A posting already linked is left alone. As in `_original`, each open posting of a board takes a
     different original, so two openings there stay two (CH-329); a search site repeats itself.
+    A board's own later posting joins its earlier one only when that has ended and another source's
+    copy stands in for it. With `only`, no other posting gets a link. Returns, for each posting it
+    linked anew, the link before and after.
     """
     searches = set(session.scalars(select(Source.id).where(Source.kind.in_(SEARCH_KINDS))))
+    changed: dict[int, tuple[int | None, int]] = {}
     for key in set(keys):
         rows = list(
             session.scalars(
                 select(Job).where(Job.dedupe_key == key).order_by(Job.first_seen_at, Job.id)
             )
         )
-        # Each job we keep, with the boards that have an open posting of it.
-        kept: list[tuple[Job, set[int]]] = []
-        for job in (row for row in rows if row.duplicate_of_id is None):
-            group = [job, *(row for row in rows if row.duplicate_of_id == job.id)]
-            boards = {j.source_id for j in group if j.status != "closed"} - searches
-            for original, taken in kept:
-                if job.source_id != original.source_id and not boards & taken:
-                    _join(session, job, original)
-                    taken |= boards
-                    break
+        kept: list[_Kept] = []
+        apart = [row for row in rows if row.duplicate_of_id is None]
+        if only is not None:
+            apart.sort(key=lambda job: job.id in only)  # the ones to link come last
+        for job in apart:
+            copies = list(session.scalars(select(Job).where(Job.duplicate_of_id == job.id)))
+            still = [posting for posting in (job, *copies) if posting.status != "closed"]
+            boards = {posting.source_id for posting in still} - searches
+            # A search site's copy belongs with an open posting, if there is one.
+            order = sorted(kept, key=lambda k: not k.is_open) if job.source_id in searches else kept
+            for home in order if only is None or job.id in only else []:
+                again = job.source_id == home.original.source_id
+                stood_in = home.original.status == "closed" and home.is_open and still
+                if (again and not stood_in) or boards & home.boards:
+                    continue
+                changed |= {p.id: (p.duplicate_of_id, home.original.id) for p in (job, *copies)}
+                _join(session, job, home.original)
+                home.boards |= boards
+                home.is_open = home.is_open or bool(still)
+                break
             else:
-                kept.append((job, boards))
+                kept.append(_Kept(job, boards, bool(still)))
     session.flush()
+    return changed
 
 
 #: Sources that search many companies. A job missing there says nothing about the company's board.
