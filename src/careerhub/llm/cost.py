@@ -28,6 +28,9 @@ ESSENTIAL_CEILING = 2.0
 class BudgetExceeded(Exception):
     """The month's model spending has reached the budget and the call isn't essential."""
 
+    #: True when a free model on the same route had also reached its daily limit.
+    limit_reached_too = False
+
 
 @dataclass(frozen=True)
 class Price:

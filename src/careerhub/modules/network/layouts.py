@@ -104,6 +104,8 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
             raise ProfileFileError(f"{path.name} has no sheet named {sheet!r}.")
         worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
         rows: list[list[str]] = []
+        if hasattr(worksheet, "reset_dimensions"):
+            worksheet.reset_dimensions()  # some exporters write a wrong size, which hid every row
         for values in worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS):
             row = ["" if cell is None else str(cell) for cell in values]
             while row and not row[-1].strip():

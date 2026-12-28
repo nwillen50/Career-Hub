@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <p class="muted">A log of who you contacted and when to follow up. Career Hub never sends anything: a follow-up is a reminder, and Done is you saying you dealt with it.</p>
-{% if note %}<section class="card error" role="alert"><p>{{ note }}</p></section>{% endif %}
+<div id="note">{% if note %}<section class="card error" role="alert"><p>{{ note }}</p></section>{% endif %}</div>
 <section aria-labelledby="log-h" id="log"><h2 id="log-h">Log a contact</h2>
 {% if people %}
 <form method="post" action="/interactions" class="ask">
@@ -29,7 +29,7 @@
   <thead><tr><th scope="col">Date</th><th scope="col">Person</th><th scope="col">How</th><th scope="col">What happened</th><th scope="col">Follow-up</th></tr></thead>
   <tbody>
   {% for i in interactions %}
-  <tr{% if i.overdue %} class="overdue"{% endif %}>
+  <tr id="contact-{{ i.id }}"{% if i.overdue %} class="overdue"{% endif %}>
     <td>{{ i.when }}</td>
     <td>{{ i.person }}{% if i.company %}<br><span class="muted">{{ i.company }}</span>{% endif %}</td>
     <td>{{ i.channel }}</td>
@@ -37,10 +37,10 @@
     <td>
       {% if i.follow_up %}
         {{ i.follow_up }}{% if i.overdue %} <span class="overdue-note">due</span>{% endif %}
-        <form method="post" action="/interactions/{{ i.id }}/done" class="inline-form">
+        <form method="post" action="/interactions/{{ i.id }}/done" class="inline-form" hx-post="/interactions/{{ i.id }}/done" hx-target="closest tr" hx-select="#contact-{{ i.id }}" hx-select-oob="#note" hx-swap="outerHTML">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="done" value="{{ "0" if i.done else "1" }}">
-          <button type="submit" aria-label="{{ "Reopen" if i.done else "Mark done" }}: follow up with {{ i.person }} on {{ i.follow_up }}">{{ "Reopen" if i.done else "Done" }}</button>
+          <button type="submit" id="done-{{ i.id }}" aria-label="{{ "Reopen" if i.done else "Mark done" }}: follow up with {{ i.person }} on {{ i.follow_up }}">{{ "Reopen" if i.done else "Done" }}</button>
         </form>
         {% if i.done %}<span class="muted">done</span>{% endif %}
       {% else %}—{% endif %}

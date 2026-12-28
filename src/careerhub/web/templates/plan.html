@@ -13,7 +13,7 @@
 </section>
 {% else %}
 <section aria-labelledby="budget-h"><h2 id="budget-h">Time this week</h2>
-  <p class="card"><strong>{{ plan.used }}</strong> of your weekly time budget.</p>
+  <p class="card"><strong>{{ plan.used }}</strong>.</p>
   <p class="muted">Free time comes from: {{ plan.sources|join("; ") }}.</p>
 </section>
 {% endif %}
