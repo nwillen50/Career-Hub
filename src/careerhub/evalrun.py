@@ -173,8 +173,8 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
 
     def run(router: Router, session: Session) -> EvalPart:
         # No hard limits: a pair tests scoring, and the user's places would filter it out.
-        nowhere = HardConstraints()
-        report = run_pair_eval(session, router, pairs, doc, rubric, nowhere, extract, score)
+        no_limits = HardConstraints()
+        report = run_pair_eval(session, router, pairs, doc, rubric, no_limits, extract, score)
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
         return EvalPart("pairs", report.summary() + _origin(path), numbers, report.passed)
 
