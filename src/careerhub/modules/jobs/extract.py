@@ -183,7 +183,9 @@ def _states_day(text: str, day: date) -> bool:
     return re.search(stated, re.sub(figures, " ", text, flags=re.I), re.I) is not None
 
 
-def _deadline_year(job: Job, deadline: date | None) -> date | None:
+def _deadline_year(
+    job: Job, deadline: date | None, read_on: date | None = None, before: date | None = None
+) -> date | None:
     """Return the deadline in the right year when the posting gives none (CH-296).
 
     "Apply by February 1" leaves the year to the model, which doesn't know today's date. Read as
@@ -195,11 +197,14 @@ def _deadline_year(job: Job, deadline: date | None) -> date | None:
     if deadline is None or _states_day(text, deadline):
         return deadline
     if job.posted_on and job.posted_on >= EARLIEST:
-        # An edit moves the posting date on many boards, long after the deadline: the day the job
-        # was first seen counts too. One posted long ago and still open means its next such day.
-        seen = job.first_seen_at.date()
-        first, last = min(job.posted_on, seen), max(job.posted_on, seen)
-        earliest = max(first - _JUST_PASSED, last - _LONG_PAST)
+        # An edit moves the posting date on many boards, long after the deadline. A deadline read
+        # back then isn't moved by it, and nor is one the posting still gives (`before`).
+        same = before and (before.month, before.day) == (deadline.month, deadline.day)
+        if before and same and before >= job.posted_on - _LONG_PAST:
+            return before
+        posted = min(job.posted_on, read_on or job.posted_on)
+        # One posted long ago and still open means its next such day (CH-327).
+        earliest = max(posted - _JUST_PASSED, job.first_seen_at.date() - _LONG_PAST)
     else:
         earliest = job.first_seen_at.date() - _LONG_PAST
     if deadline.year < earliest.year - _GUESS_YEARS:
@@ -256,7 +261,11 @@ def _repair_deadline(session: Session, job: Job) -> None:
         deadline = date.fromisoformat(str(saved["fields"].get("deadline")))
     except ValueError:  # there is none
         deadline = None
-    right = _deadline_year(job, deadline)
+    try:
+        read_on = date.fromisoformat(str(saved.get("extracted_at"))[:10])
+    except ValueError:
+        read_on = None
+    right = _deadline_year(job, deadline, read_on)
     fields = {**saved["fields"], "deadline": right.isoformat() if right else None}
     job.structured_fields = {**saved, "fields": fields, "deadline_checked": True}
     session.commit()
@@ -276,7 +285,13 @@ def extract_and_save(
         _repair_deadline(session, job)
         return None
     fields = extract_fields(router, job, routes)
-    fields = fields.model_copy(update={"deadline": _deadline_year(job, fields.deadline)})
+    try:  # what the posting said the last time, if its year was looked at then
+        known = saved["fields"]["deadline"] if saved.get("deadline_checked") else None
+        before = date.fromisoformat(str(known))
+    except (KeyError, ValueError):
+        before = None
+    deadline = _deadline_year(job, fields.deadline, before=before)
+    fields = fields.model_copy(update={"deadline": deadline})
     job.structured_fields = {
         "fields": fields.model_dump(mode="json"),
         "prompt_version": PROMPT_VERSION,

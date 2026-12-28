@@ -257,9 +257,9 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
 ## Deadlines and closings (CH-296)
 
 - A deadline written without a year ("by February 1") is saved as the first such day after the posting date,
-  or as one that had just passed: a board's posting date can be an edit made after the deadline (CH-303), so the
-  day the job was first seen counts too. A day more than 180 days before that is not meant: a job posted last
-  fall and still open in December closes next January (CH-327). A start year the text doesn't give isn't used.
+  or as one that had just passed: a board's posting date can be an edit made after the deadline (CH-303). When an
+  edited posting still gives the same day, its year stays too, for 180 days. A day more than 180 days before the
+  job was first seen is not meant: one posted last fall and still open in December closes next January (CH-327). A start year the text doesn't give isn't used.
   A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
   list. Deadlines saved with that guess are corrected once, on the next run, without a model.
 - A posting too long for a model keeps its last lines, where a source's pay and work mode are.
