@@ -16,21 +16,23 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from careerhub.core.people import first_name_first
 from careerhub.core.textfile import decode_text
 from careerhub.profile.files import ProfileFileError
 
 #: Field -> the column names that mean it (already normalized: lowercase letters and digits only).
+#: The most exact name comes first: "Job Title" wins over "Title", which may hold "Dr." (CH-337).
 SYNONYMS: dict[str, tuple[str, ...]] = {
-    "name": ("name", "fullname", "alumniname", "contact", "contactname", "person"),
+    "name": ("fullname", "alumniname", "name", "contactname", "person", "contact"),
     "first": ("first", "firstname", "givenname", "forename"),
     "last": ("last", "lastname", "surname", "familyname"),
     "company": (
-        "company", "employer", "currentemployer", "organization", "organisation", "firm",
-        "currentcompany", "workplace", "companyname", "employername",
+        "currentemployer", "currentcompany", "employer", "employername", "company",
+        "companyname", "workplace", "firm", "organization", "organisation",
     ),
-    "title": ("title", "jobtitle", "position", "role", "currenttitle", "currentposition"),
+    "title": ("jobtitle", "currenttitle", "currentposition", "position", "role", "title"),
     "email": ("email", "emailaddress", "mail", "primaryemail"),
-    "url": ("url", "linkedin", "linkedinurl", "profile", "profileurl", "linkedinprofile"),
+    "url": ("linkedinurl", "linkedinprofile", "linkedin", "profileurl", "profile", "url"),
     "group": ("group", "club", "program", "programme", "organizationtype", "affiliation"),
     "school": ("school", "college", "university", "almamater", "institution", "alumniof"),
     "class_year": ("classyear", "graduationyear", "gradyear", "class", "year", "cohort"),
@@ -39,6 +41,10 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 EXTRA_FIELDS = ("class_year", "major", "location")  # kept in a new person's notes
 HEADER_SEARCH_ROWS = 30
+#: Name columns that often hold an email or a phone number when there are first and last names too.
+_VAGUE_NAMES = ("contact", "contactname", "person")
+#: Spreadsheets that are not read, and would look like text without a header.
+_OTHER_SPREADSHEETS = (".xls", ".numbers", ".ods")
 MAX_ROWS = 50_000
 #: A spreadsheet row is read only this far to the right (a sheet can declare thousands of columns).
 MAX_COLUMNS = 200
@@ -72,7 +78,7 @@ class Table:
 
     def person_name(self, row: list[str]) -> str:
         """Return the person's full name from the name column or first and last."""
-        full = self.get(row, "name")
+        full = first_name_first(self.get(row, "name"))
         return full or " ".join(f"{self.get(row, 'first')} {self.get(row, 'last')}".split())
 
 
@@ -104,6 +110,8 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
             raise ProfileFileError(f"{path.name} has no sheet named {sheet!r}.")
         worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
         rows: list[list[str]] = []
+        if hasattr(worksheet, "reset_dimensions"):
+            worksheet.reset_dimensions()  # some exporters write a wrong size, which hid every row
         for values in worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS):
             row = ["" if cell is None else str(cell) for cell in values]
             while row and not row[-1].strip():
@@ -116,6 +124,28 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         return rows, False
     finally:
         workbook.close()
+
+
+def _is_binary(path: Path) -> bool:
+    """Say whether a file is a real old Excel, Numbers or ODS file, not text with that ending."""
+    with path.open("rb") as file:
+        return file.read(4) in (b"\xd0\xcf\x11\xe0", b"PK\x03\x04")
+
+
+def _other_sheets(path: Path) -> str:
+    """Say how to read another sheet, if an Excel file has more than one."""
+    if path.suffix.lower() not in (".xlsx", ".xlsm"):
+        return ""
+    import openpyxl
+
+    workbook = openpyxl.load_workbook(path, read_only=True)
+    try:
+        names = workbook.sheetnames
+    finally:
+        workbook.close()
+    if len(names) < 2:
+        return ""
+    return f" It has several sheets ({', '.join(names)}): name the right one with --sheet."
 
 
 def _score(row: list[str]) -> int:
@@ -134,6 +164,8 @@ def read_table(
     """
     if not path.exists():
         raise ProfileFileError(f"{path.name} does not exist.")
+    if path.suffix.lower() in _OTHER_SPREADSHEETS and _is_binary(path):
+        raise ProfileFileError(f"{path.name} can't be read: save it as .xlsx or CSV and use that.")
     try:
         if path.suffix.lower() in (".xlsx", ".xlsm"):
             cells, truncated = _read_excel(path, sheet)
@@ -151,6 +183,7 @@ def read_table(
     if best is None:
         raise ProfileFileError(
             f"{path.name}: no header row was found (looked at the first 30 rows)."
+            f"{_other_sheets(path)}"
         )
     index = best[1]
     header = [cell.strip() for cell in cells[index]]
@@ -161,7 +194,10 @@ def read_table(
 
 
 def _map_columns(table: Table, overrides: dict[str, str]) -> None:
-    """Match each header to a field by synonym (first match wins), honoring `overrides`."""
+    """Match each field to its most exact column by synonym, honoring `overrides`.
+
+    With a first and a last name, a vague name column ("Contact") is not needed.
+    """
     by_header = {normalize(h): i for i, h in reversed(list(enumerate(table.header))) if h}
     for field_name, header in overrides.items():
         if field_name not in SYNONYMS:
@@ -172,12 +208,15 @@ def _map_columns(table: Table, overrides: dict[str, str]) -> None:
             raise ProfileFileError(f"There is no column called {header!r} in the file.")
         table.mapping[field_name] = by_header[normalize(header)]
     taken = set(table.mapping.values())
-    for index, header in enumerate(table.header):
-        if index in taken or not header:
-            continue
-        for field_name, names in SYNONYMS.items():
-            if field_name not in table.mapping and normalize(header) in names:
+    for field_name, names in SYNONYMS.items():
+        if field_name not in table.mapping:
+            columns = (by_header[name] for name in names if name in by_header)
+            index = next((i for i in columns if i not in taken), None)
+            if index is not None:
                 table.mapping[field_name] = index
-                break
-        else:
-            table.ignored.append(header)
+    if "name" not in overrides and {"first", "last"} <= table.mapping.keys():
+        index = table.mapping.get("name")
+        if index is not None and normalize(table.header[index]) in _VAGUE_NAMES:
+            del table.mapping["name"]
+    used = set(table.mapping.values())
+    table.ignored += [h for i, h in enumerate(table.header) if h and i not in used]

@@ -109,7 +109,7 @@ def to_rows(rows: list[TrackerRow], query: TrackerQuery, now: datetime) -> list[
             _day(r.follow_up_due, zone),
             r.next_step or "",
             r.follow_up_due is not None
-            and r.follow_up_due <= now
+            and r.follow_up_due.astimezone(zone).date() <= now.astimezone(zone).date()
             and r.status not in CLOSED_STATUSES,
             r.location or "",
             r.posting_closed,
@@ -142,15 +142,22 @@ def csv_for(session: Session, query: TrackerQuery, now: datetime) -> str:
 
 
 def follow_up_from_text(text: str) -> datetime | None:
-    """Read a date typed as YYYY-MM-DD (empty clears it) as the start of that day, user time.
+    """Read a date typed as YYYY-MM-DD (empty clears it) as the morning of that day, user time.
 
-    Raises `ValueError` for anything else.
+    A follow-up is due all day. The time is 08:00, not midnight, so that it stays on its day when
+    the user changes the timezone: up to 8 hours west, or 15 east (CH-330).
+
+    Raises `ValueError` for anything else, also for a year before 2000: a browser sends "0027" when
+    only "27" is typed (CH-334).
     """
     text = text.strip()
     if not text:
         return None
+    day = date.fromisoformat(text)
+    if day.year < 2000:
+        raise ValueError("the year is not written in full")
     zone = ZoneInfo(load_settings().timezone)
-    return datetime.combine(date.fromisoformat(text), time.min, tzinfo=zone).astimezone(UTC)
+    return datetime.combine(day, time(8), tzinfo=zone).astimezone(UTC)
 
 
 STATUS_CHOICES = [(s, STATUS_LABELS[s]) for s in APPLICATION_STATUSES]
