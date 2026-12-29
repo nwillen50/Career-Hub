@@ -16,6 +16,8 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from careerhub.core.files import free_backup_name, write_private
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.proposals import (
@@ -23,11 +25,9 @@ from careerhub.modules.proposals import (
     ProposalError,
     RubricChange,
     declined_recently,
-    free_backup_name,
     same_pending,
-    write_whole,
 )
-from careerhub.profile.files import ProfileFileError, parse_yaml
+from careerhub.profile.files import ProfileFileError, parse_yaml, read_profile_text
 from careerhub.profile.rubric import Rubric, rubric_path
 
 ALREADY = "Your rubric already says that, so there is nothing to change."
@@ -37,7 +37,7 @@ def _current() -> dict[str, Any]:
     path = rubric_path()
     if not path.exists():
         raise ProposalError("There is no rubric yet, so there is nothing to change.")
-    return parse_yaml(path.read_text(encoding="utf-8"), path.name)
+    return parse_yaml(read_profile_text(path), path.name)
 
 
 def _criteria(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -182,14 +182,14 @@ def accept_rubric(session: Session, proposal: Proposal, when: datetime) -> Propo
     path = rubric_path()
     original_text = path.read_text(encoding="utf-8")
     try:
-        backup = free_backup_name(path, when)
+        backup = free_backup_name(path, local_time(when))
         with open(backup, "x", encoding="utf-8") as handle:
             os.chmod(backup, 0o600)
             handle.write(path.read_text(encoding="utf-8"))
         proposal.status = "accepted"
         proposal.decided_at = when
         session.flush()
-        write_whole(path, edit_yaml_text(original_text, new))
+        write_private(path, edit_yaml_text(original_text, new))
         session.commit()
     except OSError:
         session.rollback()

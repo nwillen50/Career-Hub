@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
+from careerhub.core.models import Base
 from careerhub.llm import LLMRequest, LLMResponse, Router
 from careerhub.llm.provider import Destination
 from careerhub.modules.jobs.evals import EvalError
@@ -45,8 +48,16 @@ class Scripted:
         return LLMResponse(text=text, provider=self.name, model=self.model)
 
 
+def no_contacts() -> Session:
+    """The user's own database, with nobody in it."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    return Session(engine)
+
+
 def run(by_phrase: dict[str, int]):  # type: ignore[no-untyped-def]
     return run_pair_eval(
+        no_contacts(),
         Router([Scripted(by_phrase)]),
         load_pairs(PAIRS),
         DOC,

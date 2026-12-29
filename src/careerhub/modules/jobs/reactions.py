@@ -143,11 +143,20 @@ def settled_job_ids(session: Session) -> set[int]:
     still want to apply. Other postings of a settled job are settled too, reposts included (CH-260).
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
-    declined = select(Feedback.job_id).where(
-        Feedback.id.in_(newest), Feedback.reaction == "not_interested"
-    )
+    # Turned down, and then set to a status that still needs applying: wanted again (CH-317).
+    status = {row.job_id: row.status for row in session.scalars(select(Application))}
+    declined = {
+        row.job_id
+        for row in session.scalars(
+            select(Feedback).where(Feedback.id.in_(newest), Feedback.reaction == "not_interested")
+        )
+        if not (
+            status.get(row.job_id) in TO_APPLY_STATUSES
+            and (row.tracker_change or {}).get("revived")
+        )
+    }
     over = select(Application.job_id).where(Application.status.not_in(TO_APPLY_STATUSES))
-    settled = _applied(session) | set(session.scalars(over)) | set(session.scalars(declined))
+    settled = _applied(session) | set(session.scalars(over)) | declined
     return with_other_postings(session, settled, reposts=True)
 
 

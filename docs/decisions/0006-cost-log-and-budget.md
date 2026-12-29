@@ -39,3 +39,5 @@ exceptions, month boundary, run cost.
 
 - Callers must mark the calls the shortlist can't do without as `essential=True`.
 - The $20 default and the "non-essential by default" choice are guesses for Nicholas to change.
+
+**Changed since (noted Dec 29, 2026, CH-335):** essential cloud calls no longer always proceed: they stop at twice the budget (ADR-0020).
