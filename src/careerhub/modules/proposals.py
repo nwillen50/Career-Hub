@@ -34,7 +34,7 @@ from careerhub.core.names import company_key
 from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.jobs.find_boards import BOARD_URLS
-from careerhub.modules.jobs.places import parse_place, place_key
+from careerhub.modules.jobs.places import parse_place, place_key, state_code
 from careerhub.modules.jobs.several import looks_like_several
 from careerhub.profile.files import (
     ProfileFileError,
@@ -169,6 +169,13 @@ class RubricChange(BaseModel):
         return f"{verbs[self.action]} the rubric criterion {self.name!r}"
 
 
+def _says_nothing(value: Any) -> bool:
+    """Say whether a model wrote "no suggestion" in its own way: null, "none", {}, all nulls."""
+    if isinstance(value, dict):
+        return all(item is None for item in value.values())
+    return not value or str(value).strip().lower() in ("null", "none")
+
+
 class ConversationProposal(BaseModel):
     """What the model may attach to an answer (the schema the conversation prompt asks for)."""
 
@@ -194,10 +201,13 @@ class ConversationProposal(BaseModel):
         }
         kept, dropped = dict(data), False
         for name, model in models.items():
+            value, kept[name] = data.get(name), None
+            if _says_nothing(value):
+                continue
             try:
-                kept[name] = data.get(name) and model.model_validate(data[name])
+                kept[name] = model.model_validate(value)
             except ValidationError:
-                kept[name], dropped = None, True
+                dropped = True
         return {**kept, "dropped": dropped}
 
 
@@ -273,23 +283,41 @@ def _known_as(data: dict[str, Any], change: PreferenceChange) -> PreferenceChang
     wanted = str(change.value)
     if wanted.casefold() in {str(item).casefold() for item in items}:
         return change
-
-    def short(text: str) -> str | None:
-        if change.key == "excluded_companies":
-            return company_key(text)
-        return place_key(parse_place(text).city or text) if change.key == "locations" else None
-
-    # "Portland, ME" is not the "Portland, OR" on the list.
-    alike = [
-        str(item)
-        for item in items
-        if short(wanted) is not None
-        and short(str(item)) == short(wanted)
-        and ("," not in wanted or change.key != "locations")
-    ]
+    alike = [str(item) for item in items if _alike(change.key, str(item), wanted)]
     if len(alike) > 1:
         raise ProposalError(f"several entries fit; say which one: {'; '.join(alike)}.")
     return change.model_copy(update={"value": alike[0]}) if alike else change
+
+
+#: Short names of cities, to find "New York, NY" when "NYC" is asked for.
+_SHORT_CITIES = {
+    "nyc": "new york", "new york city": "new york", "sf": "san francisco", "la": "los angeles",
+    "dc": "washington", "washington dc": "washington",
+}  # fmt: skip
+
+
+def _alike(key: str, saved: str, wanted: str) -> bool:
+    """Say whether two texts name one company, or one place as far as both say."""
+    if key == "excluded_companies":
+        return company_key(saved) == company_key(wanted)
+    if key != "locations":
+        return False
+    one, two = parse_place(saved), parse_place(wanted)
+    cities = [place_key(place.city or place.text) for place in (one, two)]
+    if _SHORT_CITIES.get(cities[0], cities[0]) != _SHORT_CITIES.get(cities[1], cities[1]):
+        return False
+    regions = [state_code(place.region) or place.region for place in (one, two)]
+    # "Portland, ME" is not the "Portland, OR" on the list.
+    return None in regions or regions[0] == regions[1]
+
+
+def _check_one(change: PreferenceChange) -> None:
+    """Raise `ProposalError` if one item to add holds several places or companies."""
+    if change.action == "add" and looks_like_several(change.key, str(change.value)):
+        raise ProposalError(
+            "that looks like several. Ask for one at a time, or add it on the Profile page if it "
+            "is one."
+        )
 
 
 def _check_modes(new: dict[str, Any], change: PreferenceChange) -> None:
@@ -364,8 +392,7 @@ def _diff_now(proposal: Proposal) -> str | None:
 def propose(session: Session, change: PreferenceChange, now: datetime | None = None) -> Proposal:
     """Save a pending proposal for `change`, with its diff. Raises `ProposalError` if pointless."""
     now = now or utcnow()
-    if change.action == "add" and looks_like_several(change.key, str(change.value)):
-        raise ProposalError("that looks like several; ask for one at a time.")
+    _check_one(change)
     current = _current()
     change = _known_as(current, change)
     new = apply_change(current, change)
@@ -442,6 +469,7 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
         raise ProposalError(
             "preferences.yaml has changed or has a problem, so the change was not applied."
         ) from None
+    _check_one(change)  # also one that waited since before this was checked
     _check_modes(new, change)
     if render_diff(current, new, change.key) != proposal.diff:
         proposal.diff = render_diff(current, new, change.key)

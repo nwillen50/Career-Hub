@@ -261,10 +261,11 @@ def _notes(assessment: Assessment) -> dict[str, list[str]] | None:
     saved = (assessment.tailoring or {}).get("notes")
     if not isinstance(saved, dict):
         return None
-    return {
+    notes = {
         key: [str(item) for item in saved.get(key, [])]
         for key in ("lead_with", "gaps", "resume_suggestions")
     }
+    return notes if any(notes.values()) else None  # empty ones were saved before CH-338
 
 
 def _safe_link(url: str) -> str | None:

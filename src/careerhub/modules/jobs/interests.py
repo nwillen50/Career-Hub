@@ -62,7 +62,8 @@ def _covers(stated: str, topic: str) -> bool:
     """
     words = topic_words(stated)
     if words == {"science"}:
-        return f" {phrase(stated)} " in f" {phrase(topic)} "
+        ours, theirs = f" {phrase(stated)} ", f" {phrase(topic)} "
+        return ours in theirs or theirs in ours  # "applied data science"
     return bool(words) and words <= topic_words(topic)
 
 
