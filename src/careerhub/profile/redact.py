@@ -261,9 +261,12 @@ def _address_or_keep(match: re.Match[str]) -> str:
         r"\s+(?:system|train|team|coach)", after, re.I
     ):
         return found
-    if _YEAR_FIRST.match(found) and (
-        "\n" in found or found.endswith(("Wall Street", "Jane Street"))
-    ):
+    if _YEAR_FIRST.match(found) and "\n" in found:
+        return found
+    # "2025 Jane Street, Intern" is a job there; "2040 Jane Street, Pittsburgh, PA 15203" is a home.
+    home = re.match(r",[^\n]{1,40}\b\d{5}\b", match.string[match.end() :][:50])
+    home = home or re.search(r"\bat\s$", before)  # "I live at 2040 Jane Street"
+    if _YEAR_FIRST.match(found) and found.endswith(("Wall Street", "Jane Street")) and not home:
         return found
     return "[address]"
 
@@ -313,7 +316,7 @@ _DATE = (
 _LABELLED_DOB = re.compile(
     # Not the "[birth date]" that stands for one already: the next date is another ("Graduation").
     r"(?i)(?<!\[)\b(?!(?:date\s+of\s+birth|birth\s*date|birthday|d\.?o\.?b\.?|born)\s*:\s*"
-    r"\[birth date\])(?:(date\s+of\s+birth|birth\s*date)\b\.?[^\d.!?]{0,30}?"
+    r"\[birth date\])(?:(date\s+of\s+birth|birth\s*date)\b\.?(?:(?!\[birth date\])[^\d.!?]){0,30}?"
     r"|(birthday|d\.?o\.?b\.?|born)\b\.?(?:\s{0,3}[(\[][^)\]\d]{0,20}[)\]])?"
     r"(?:(?:[^\w.!?]|\b(?:mm?|dd?|yy(?:yy)?)\b){0,30}"
     r"|\s{0,9}:[^\d.!?]{0,30}?"
@@ -358,6 +361,16 @@ _BIRTH_HEADING = re.compile(r"(?i)\b(?:date of birth|birth\s*date|d\.?o\.?b\.?)(
 _PRIVATE_HEADING = re.compile(rf"(?i)(?:{_ID_LABEL}|{_BIRTH_HEADING.pattern[4:]})")
 
 
+#: What stands in a private column: an ID of four digits or more, or a date. Not "4.00" or "120",
+#: which belong to the next table when nothing in the text says that one began.
+_PRIVATE_CELL = re.compile(
+    rf"(?i)(?=(?:.*\d){{4}})(?=\S*\d)[\w*\u2022-]+(?: \d+)*|{_DATE}"
+    r"|\d{1,2}[/-]\w{2,3}|[a-z]{3}-\d{1,2}"
+)
+#: The user was born before 2020: a later date in the line is of a degree or a term.
+_AFTER_BIRTH = re.compile(r"20[2-9]\d$")
+
+
 def _under_headings(text: str) -> str:
     """Remove what stands under "Student ID" and "Date of Birth" in a table (CH-342).
 
@@ -365,6 +378,7 @@ def _under_headings(text: str) -> str:
     looked for in the line below the headings.
     """
     lines = text.split("\n")
+    original = tuple(lines)
     private: set[int] = set()  # the columns under a private heading, `width` cells to a row
     width = 0
     for number, line in enumerate(lines):
@@ -373,23 +387,25 @@ def _under_headings(text: str) -> str:
         has_digit = re.search(r"\d", line) is not None
         if private and len(cells) == width and has_digit:
             lines[number] = " | ".join(
-                "[id]" if i in private and re.search(r"\d", cell) else cell
+                "[id]" if i in private and _PRIVATE_CELL.fullmatch(cell.strip()) else cell
                 for i, cell in enumerate(cells)
             )
             continue
         # A row without a digit is a heading, also that of the next table ("Course | Grade").
         private = headings if len(cells) > 1 and not has_digit else set()
         width = len(cells)
-        above = lines[number - 1] if number else ""
+        above = original[number - 1] if number else ""
         if _BIRTH_HEADING.search(above) and not re.search(r"[\d:|]", above):
-            lines[number] = re.sub(_DATE, "[birth date]", line)
+            lines[number] = re.sub(
+                _DATE, lambda m: m[0] if _AFTER_BIRTH.search(m[0]) else "[birth date]", line
+            )
     return "\n".join(lines)
 
 
 def _id_or_keep(match: re.Match[str]) -> str:
     """Return the placeholder, or the words for Idaho and course codes ("Boise, ID 2019")."""
     label = match.group(1).strip()
-    if label == "ID" and re.fullmatch(r"ID\s+\d{1,4}", match.group(0)):
+    if label == "ID" and re.fullmatch(r"ID[\s|]+\d{1,4}", match.group(0)):
         return match.group(0)
     return f"{label}: [id]"
 
