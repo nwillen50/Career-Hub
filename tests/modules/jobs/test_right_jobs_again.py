@@ -45,3 +45,9 @@ def test_a_window_that_really_ends_in_january_still_rules_out() -> None:
 @pytest.mark.parametrize("title", ["Software Engineer (Not Remote)", "Engineer, Non-Remote"])
 def test_not_remote_is_not_remote(title: str) -> None:
     assert not check("Austin, TX", JobFields(locations=["Austin, TX"]), title=title).passed
+
+
+@pytest.mark.parametrize("place", ["Astoria, OR", "Flushing, MI"])
+def test_towns_in_other_states_are_not_new_york(place: str) -> None:
+    job = Job(title="Engineer", location=place, company=Company(name="Acme", name_key="acme"))
+    assert not apply_filters(job, None, HardConstraints(locations=["New York"])).passed

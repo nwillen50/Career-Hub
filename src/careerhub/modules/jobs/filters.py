@@ -102,7 +102,7 @@ ABBREVIATIONS = {
 #: Names for the same metro area. A wanted place in a group matches a job in any of its names.
 BUILT_IN_PLACES = (
     ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
-     "staten island", "long island city", "astoria", "flushing", "jamaica ny", "ny ny"),
+     "staten island", "long island city", "astoria ny", "flushing ny", "jamaica ny", "ny ny"),
     ("san francisco", "sf", "bay area", "south san francisco", "san francisco bay area",
      "sf bay area"),
     ("bangalore", "bengaluru"), ("munich", "munchen", "muenchen"), ("zurich", "zuerich"),
