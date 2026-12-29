@@ -43,7 +43,7 @@ from a relative `fonts/` folder, never from the internet.
 
 **Score bubbles.** 44 px circle, bold number, with an `aria-label` ("Fit score 86 out of 100"). Tiers:
 75 and up green, 55 to 74 brass, under 55 red; the cutoffs are the settings `score_tier_high` and
-`score_tier_mid`.
+`score_tier_mid`. In the web app the number stands in the sentence "Fit score 86 out of 100", on the same color.
 
 **Section chips** on Today show counts (Top jobs 5, Exploration 1, Follow-ups 3, Deadlines 1; All has
 no count; zero shows 0, never a hidden chip).
@@ -53,7 +53,7 @@ Schools as a module switcher.
 
 ## Keyboard, focus, motion
 
-Everything is reachable by keyboard; focus shows a 3 px outline in `--focus`. Motion is minimal: short
+Everything is reachable by keyboard; focus shows a 3 px outline in `--focus` (in `--header-text` on the dark header, CH-334). Motion is minimal: short
 fades only (`--fade`), and none under `prefers-reduced-motion`.
 
 ## Accessibility

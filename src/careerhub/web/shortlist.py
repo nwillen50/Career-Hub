@@ -38,6 +38,7 @@ from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
+from careerhub.profile.eligibility import work_rights_of
 from careerhub.profile.files import load_preferences
 from careerhub.profile.readiness import current_readiness
 from careerhub.web.assets import copy_fonts, tokens_css
@@ -148,7 +149,7 @@ def build_entries(
     slug = load_settings().linkedin_school_slug
     schools = my_schools(session) if slug else []
     preferences = load_preferences()
-    rights = preferences.work_rights if preferences else []
+    rights = work_rights_of(preferences)
     entries = [
         ShortlistEntry(
             title=job.title,
@@ -241,7 +242,7 @@ def _deadline(job: Job) -> date | None:
         return None
 
 
-def _visa_note(job: Job, work_rights: list[str]) -> str | None:
+def _visa_note(job: Job, work_rights: Collection[str] | None) -> str | None:
     """Return the work-visa flag for a job abroad, or None."""
     saved = (job.structured_fields or {}).get("fields")
     fields = JobFields.model_validate(saved) if saved else None
@@ -405,9 +406,20 @@ def _render_grouped(data: ShortlistData) -> str:
     return "".join(out)
 
 
+def _tier(score: float, high: int, mid: int) -> str:
+    score = round(score)  # as it is shown: a "75" must not be brass beside a green one
+    return "high" if score >= high else "mid" if score >= mid else "low"
+
+
+def score_tier(score: float) -> str:
+    """Return a score's tier by the user's cutoffs, for the web app's pages."""
+    settings = load_settings()
+    return _tier(score, settings.score_tier_high, settings.score_tier_mid)
+
+
 def _bubble(score: float, high: int, mid: int) -> str:
     """Render the 44 px score circle: its tier decides the colors, and it has a text label."""
-    tier = "high" if score >= high else "mid" if score >= mid else "low"
+    tier = _tier(score, high, mid)
     return (
         f'<div class="bubble tier-{tier}" role="img" '
         f'aria-label="Fit score {score:.0f} out of 100">{score:.0f}</div>'

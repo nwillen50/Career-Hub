@@ -13,7 +13,8 @@ out, and the top 10 contains at most one "no". Reactions and labels come from th
 ## Decision
 
 1. **Labeled postings run through the real code**: extraction, hard filters, scoring (with the
-   user's profile, rubric, and constraints), then are measured. One definition of "ranking".
+   user's profile, rubric, constraints, and since CH-318 work authorization, preferences, company
+   aliases and accepted resume facts), then are measured. One definition of "ranking".
 2. **In a scratch in-memory SQLite database** created from the models, never the user's database,
    so an eval run changes nothing real and needs no Keychain.
 3. **Measures:** great postings filtered out (must be none); "no" postings in the top 10 (at most
