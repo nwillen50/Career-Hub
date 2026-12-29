@@ -14,11 +14,13 @@ from datetime import date, datetime, timedelta, tzinfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from careerhub.core.localtime import user_day
 from careerhub.core.models import (
     APPLICATION_STATUSES,
     Application,
+    Feedback,
     Interaction,
     Job,
     Person,
@@ -114,13 +116,16 @@ def track(
     if application is None:
         application = Application(job_id=job_id, status=status)
         session.add(application)
-    was = application.status
+        was = None
+    else:
+        was = application.status
+    if not forward_only and was != status:
+        _note_revival(session, job_id, status)
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
     stamped = application.applied_at
-    if stamped and was == "interested" and application.status == "applied":
-        if now - application.updated_at > SLIP_TIME:
-            application.applied_at = None
+    if was == "interested" and application.status in ("applied", "reached_out"):
+        _forget_old_date(application, now)
     elif stamped and application.status == "interested" and now - stamped < CORRECTION_TIME:
         application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
@@ -128,6 +133,35 @@ def track(
     if commit:
         session.commit()
     return application
+
+
+def _forget_old_date(application: Application, now: datetime) -> None:
+    """Drop the date of a mistaken "Applied" once the job has been Interested beyond a slip."""
+    if application.applied_at and now - application.updated_at > SLIP_TIME:
+        application.applied_at = None
+
+
+def _keep_the_clock(application: Application) -> None:
+    """Let a note leave alone how long the job has been Interested (`updated_at`), see `track`.
+
+    The old date is judged only when the user says "Applied" again. A note must not remove it: going
+    back to Interested may have been the slip (CH-333).
+    """
+    if application.status == "interested":
+        flag_modified(application, "updated_at")  # saved as it is, instead of set to now
+
+
+def _note_revival(session: Session, job_id: int, status: str) -> None:
+    """Remember that a job turned down on its card was set to `status` in the Tracker since.
+
+    Its status alone can't say so: it may go back to what it was when it was turned down (CH-318).
+    """
+    newest = session.scalars(
+        select(Feedback).where(Feedback.job_id == job_id).order_by(Feedback.id.desc()).limit(1)
+    ).first()
+    if newest is not None and newest.reaction == "not_interested" and newest.tracker_change:
+        change = {**newest.tracker_change, "revived": status in TO_APPLY_STATUSES}
+        newest.tracker_change = change
 
 
 def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> int:
@@ -149,8 +183,9 @@ def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> in
     ).all():
         if application.applied_at is not None and application.applied_at >= cutoff:
             continue
-        if application.follow_up_due is not None and application.follow_up_due >= now:
-            continue  # the user scheduled a follow-up: not silent
+        due = application.follow_up_due
+        if due is not None and user_day(due) >= user_day(now):
+            continue  # the user scheduled a follow-up, perhaps for today: not silent
         last_contact = session.scalar(
             select(func.max(Interaction.occurred_at))
             .join(Person, Person.id == Interaction.person_id)
@@ -259,6 +294,7 @@ def set_follow_up(session: Session, application_id: int, due: datetime | None) -
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    _keep_the_clock(application)
     application.follow_up_due = due
     session.commit()
     return application
@@ -269,6 +305,7 @@ def set_next_step(session: Session, application_id: int, text: str) -> Applicati
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    _keep_the_clock(application)
     application.next_step = " ".join(text.split())[:500] or None
     session.commit()
     return application
@@ -342,7 +379,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "followups_due":
         return (
             a.follow_up_due is not None
-            and a.follow_up_due <= now
+            and user_day(a.follow_up_due) <= user_day(now)
             and a.status not in CLOSED_STATUSES
         )
     if view == "applied_no_reply":

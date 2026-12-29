@@ -29,8 +29,9 @@ def add_plan_routes(
 ) -> None:
     """Add the POST routes; each one answers with the Plan tab again."""
 
-    def back() -> Response:
-        return RedirectResponse("/plan", status_code=303)
+    def back(place: str = "blocks-h") -> Response:
+        """Return to `place` on the page, so that the keyboard goes on from there (CH-334)."""
+        return RedirectResponse(f"/plan#{place}", status_code=303)
 
     @app.post("/plan/keep")
     def keep() -> Response:
@@ -62,4 +63,8 @@ def add_plan_routes(
         with open_session() as session:
             saved = set_done(session, block_id, answer == "done", utcnow())
         # from a page left open: that plan is over, and the press must not be lost without a word
-        return back() if saved else RedirectResponse("/plan?over=1", status_code=303)
+        return (
+            back(f"block-{block_id}")
+            if saved
+            else RedirectResponse("/plan?over=1", status_code=303)
+        )
