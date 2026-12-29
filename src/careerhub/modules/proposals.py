@@ -170,9 +170,9 @@ class RubricChange(BaseModel):
 
 
 def _says_nothing(value: Any) -> bool:
-    """Say whether a model wrote "no suggestion" in its own way: null, "none", {}, all nulls."""
+    """Say whether a model wrote "no suggestion" in its own way: null, "none", {}, a blank form."""
     if isinstance(value, dict):
-        return all(item is None for item in value.values())
+        return all(_says_nothing(item) for item in value.values())
     return not value or str(value).strip().lower() in ("null", "none")
 
 

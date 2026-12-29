@@ -159,7 +159,7 @@ def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
         plan = suggest(session, now)
     except IcsError as error:
         return PlanView(
-            budget_minutes=int(budget * 60),
+            budget_minutes=round(budget * 60),
             sources=sources,
             problems=[f"A calendar file could not be read, so no plan was made: {error}"],
         )
@@ -168,7 +168,7 @@ def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
         days=_by_day(blocks),
         unplaced=[f"{item.task.title} ({item.reason})" for item in plan.unplaced],
         planned_minutes=plan.planned_minutes,
-        budget_minutes=int(budget * 60),
+        budget_minutes=round(budget * 60),
         done_minutes=minutes_done_this_week(session, now),
         sources=sources,
         problems=list(plan.problems),

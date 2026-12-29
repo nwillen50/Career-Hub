@@ -33,6 +33,12 @@ _MANY_OF_THAT_NAME = frozenset({"portland", "cambridge", "columbus", "richmond",
 _SHORT = frozenset({"nyc", "sf", "la", "dc"})
 
 
+def _states_named(item: str) -> int:
+    """Count the towns that each name their state: two in "Waltham, MA and Burlington, MA"."""
+    codes = re.findall(r"\w{3,}[\s,]+([A-Z]{2})\b", item)
+    return sum(state_code(code) is not None for code in codes)
+
+
 def _joined(item: str) -> bool:
     """Say whether words or signs join places: "Boston & Austin", "California and Texas"."""
     parts = [p.strip() for p in re.split(r"\s+(?:and|or)\s+|\s*[&/|+]\s*", item, flags=re.I)]
@@ -56,6 +62,8 @@ def looks_like_several(name: str, item: str) -> bool:
     "Trinidad and Tobago" and "Smith and Sons" are one.
     """
     if name in ("locations", "excluded_companies") and ";" in item:
+        return True
+    if name == "locations" and _states_named(item) > 1:
         return True
     if name == "locations" and _joined(item):
         return True

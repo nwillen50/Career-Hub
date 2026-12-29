@@ -193,6 +193,32 @@ def _province_code(part: str) -> str | None:
     return None
 
 
+#: Words before a state's name that make a part of it, or a town called after it: no city.
+_PART_OF = frozenset(
+    "north south east west northern southern eastern western central upstate downstate downtown "
+    "greater metro rural coastal mid upper lower fort port mount lake new".split()
+)
+
+
+def _city_and_state(text: str) -> tuple[str, str] | None:
+    """Read a place typed without its comma: "Boston MA", "Boston Massachusetts" (CH-341).
+
+    Taken for one long city name, it matched no job, and every job in Boston was hidden.
+    """
+    words = text.split()
+    for count in (2, 1):  # "Durham North Carolina" before "Durham Carolina"
+        city, last = " ".join(words[:-count]), " ".join(words[-count:])
+        # "de" in "Praia de" is no Delaware, but "boston ma" is all in small letters.
+        written = last.upper() if len(last) == 2 and text.islower() else last
+        code = _state_code(written) if len(last) > 2 or written.isupper() else None
+        if not city or code is None or FOREIGN_CITIES.get(city.lower()) == code:
+            continue
+        if len(last) > 2 and (words[0].lower() in _PART_OF or code in ("NY", "WA")):
+            continue  # "Northern California", "Port Washington"
+        return city, code
+    return None
+
+
 def parse_place(text: str) -> Place:
     """Read one location string. Unreadable parts are left out, never guessed."""
     original = _clean(text)
@@ -218,6 +244,8 @@ def parse_place(text: str) -> Place:
             return Place(original, country=country)
         if (state := _state_code(only)) is not None and len(only) > 2:
             return Place(original, region=state, country="US")
+        if (found := _city_and_state(only)) is not None:
+            return Place(original, city=found[0], region=found[1], country="US")
         return Place(original, city=only if only.lower() not in REGIONS else None)
     city, last = parts[0], parts[-1]
     ambiguous = len(last) == 2 and last.upper() in COUNTRIES and last.upper() != "US"
