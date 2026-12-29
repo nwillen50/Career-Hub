@@ -26,6 +26,8 @@ from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 KIND = "lever"
+#: Where companies on Lever's European site show their jobs.
+EU_HOST = "jobs.eu.lever.co"
 API_BASES = {"us": "https://api.lever.co/v0/postings", "eu": "https://api.eu.lever.co/v0/postings"}
 TIMEOUT_SECONDS = 30.0
 _REGION = re.compile(r"^(us|eu)$")

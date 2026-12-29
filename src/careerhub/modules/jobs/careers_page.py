@@ -157,13 +157,20 @@ def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx
 
 
 def _same_site_https(url: str, location: str) -> str | None:
-    """Return the redirect target if it is https on the same host as `url`, else None."""
+    """Return the redirect target if it is https on the same site as `url`, else None."""
     try:
         target = str(httpx.URL(url).join(location))
     except (httpx.InvalidURL, ValueError):  # "javascript:...", or a host that can't be one
         return None
     here, there = urlsplit(url), urlsplit(target)
-    return target if there.scheme == "https" and there.netloc == here.netloc else None
+    # "acme.com" and "www.acme.com" are one site (CH-340); the caller checks a new name.
+    same = there.netloc.removeprefix("www.") == here.netloc.removeprefix("www.")
+    return target if there.scheme == "https" and same else None
+
+
+def _new_host(url: str, moved: str) -> bool:
+    """Say whether a redirect leads to another host name, whose address must be checked too."""
+    return urlsplit(url).netloc != urlsplit(moved).netloc
 
 
 def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser | str:
@@ -179,7 +186,7 @@ def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser 
             return unreadable
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
-            if moved is None:
+            if moved is None or (_new_host(current, moved) and allowed_address(moved)):
                 return unreadable
             current = moved
             continue
@@ -222,6 +229,12 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
                 return PageResult(
                     problem="The page redirected somewhere not allowed, so it was skipped."
                 )
+            if _new_host(current, moved):
+                if why := allowed_address(moved):
+                    return PageResult(problem=why)
+                robots = _load_robots(moved, client)
+                if isinstance(robots, str):
+                    return PageResult(problem=robots)
             current = moved
             continue
         if status != 200:

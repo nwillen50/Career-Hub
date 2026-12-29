@@ -223,11 +223,17 @@ def posting_hash(job: Job) -> str:
     return hashlib.sha256(material.encode()).hexdigest()
 
 
+def fitted(text: str) -> str:
+    """Cut a long posting's middle: job boards state pay and work mode at the end (CH-296)."""
+    if len(text) <= MAX_POSTING_CHARS:
+        return text
+    gap = "\n...\n"
+    return f"{text[: MAX_POSTING_CHARS - _KEPT_END - len(gap)]}{gap}{text[-_KEPT_END:]}"
+
+
 def build_request(job: Job, company_name: str) -> LLMRequest:
     """Build the model request for one posting (tier PUBLIC; essential for the shortlist)."""
-    text = job.raw_text or ""
-    if len(text) > MAX_POSTING_CHARS:
-        text = f"{text[: MAX_POSTING_CHARS - _KEPT_END]}\n...\n{text[-_KEPT_END:]}"
+    text = fitted(job.raw_text or "")
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
         company=company_name,

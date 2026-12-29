@@ -20,7 +20,7 @@ import hashlib
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 from sqlalchemy import ColumnElement, and_, select
@@ -74,6 +74,8 @@ class PostingRef:
     kind: str
     board: str
     posting_id: str
+    #: Lever keeps some companies on a European site of its own.
+    region: str = "us"
 
 
 @dataclass(frozen=True)
@@ -111,21 +113,28 @@ def classify(url: str) -> PostingRef | None:
     except ValueError:
         return None
     parts = [p for p in parsed.path.split("/") if p]
+    region = "us"
     if parsed.scheme not in ("http", "https") or is_never_requested(url):
         return None
-    if host in ("boards.greenhouse.io", "job-boards.greenhouse.io") and len(parts) >= 3:
+    greenhouse_host = host in ("boards.greenhouse.io", "job-boards.greenhouse.io")
+    if greenhouse_host and parts == ["embed", "job_app"]:  # inside a company's own page
+        query = parse_qs(parsed.query)
+        board, posting_id = (query.get(name, [""])[0] for name in ("for", "token"))
+        ok, kind = True, "greenhouse"
+    elif greenhouse_host and len(parts) >= 3:
         board, marker, posting_id = parts[0], parts[1], parts[2]
         ok = marker == "jobs"
         kind = "greenhouse"
-    elif host == "jobs.lever.co" and len(parts) >= 2:
+    elif host in ("jobs.lever.co", lever.EU_HOST) and len(parts) >= 2:
         board, posting_id, ok, kind = parts[0], parts[1], True, "lever"
+        region = "eu" if host == lever.EU_HOST else "us"
     elif host == "jobs.ashbyhq.com" and len(parts) >= 2:
         board, posting_id, ok, kind = parts[0], parts[1], True, "ashby"
     else:
         return None
     if not (ok and _ID.match(board) and _ID.match(posting_id)):
         return None
-    return PostingRef(kind, board, posting_id)
+    return PostingRef(kind, board, posting_id, region)
 
 
 def guess_from_link(url: str) -> tuple[str, str] | None:
@@ -170,7 +179,7 @@ def fetch_posting(
             record = _get(http, f"{greenhouse.API_BASE}/{ref.board}/jobs/{ref.posting_id}").json()
             return greenhouse.normalize(record, name)
         if ref.kind == "lever":
-            base = lever.API_BASES["us"]
+            base = lever.API_BASES[ref.region]
             return lever.normalize(_get(http, f"{base}/{ref.board}/{ref.posting_id}").json(), name)
         reply = _get(http, f"{ashby.API_BASE}/{ref.board}", {"includeCompensation": "true"})
         for record in reply.json()["jobs"]:
@@ -209,6 +218,30 @@ def _position_of(city: str, text: str) -> int | None:
     return None
 
 
+#: "Denver, CO" in a pasted page.
+_CITY_STATE = re.compile(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b")
+#: Parts of a link that say where it was clicked, and nothing about the job.
+_TRACKING = re.compile(r"(?:utm_\w+|gh_src|lever-(?:source|origin)\w*|fbclid|gclid)", re.IGNORECASE)
+
+
+def _without_tracking(url: str) -> str:
+    """Return `url` without its tracking parts, to compare two links to one page."""
+    address, _, query = url.partition("#")[0].partition("?")
+    kept = [
+        part for part in query.split("&") if part and not _TRACKING.fullmatch(part.split("=")[0])
+    ]
+    return "?".join((address.rstrip("/"), "&".join(kept)))
+
+
+def _shown_as(session: Session, job: Job) -> Job:
+    """Return the posting that stands for `job` in the lists: the one it is a copy of, if open."""
+    original = session.get(Job, job.duplicate_of_id) if job.duplicate_of_id else None
+    if original is None or original.source_id == job.source_id:
+        return job
+    listed = session.scalar(select(Job.id).where(Job.id == original.id, _listed()))
+    return original if listed else job
+
+
 def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
     """Return the job whose city a pasted page names first, or None if another city comes before.
 
@@ -226,10 +259,19 @@ def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
     if not found:
         return None
     start, _, job = min(found, key=lambda one: one[:2])
-    for other in re.finditer(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b", top[:start]):
+    for other in _CITY_STATE.finditer(top[:start]):
         if state_code(other[2]):
             return None  # "Denver, CO. Our headquarters are in Austin."
     return job
+
+
+def _is_elsewhere(jobs: list[Job], text: str, company: str) -> bool:
+    """Say whether the top of a pasted page names a "City, ST" and not the city of `jobs`."""
+    if not any(place.city for job in jobs for place in parse_places([job.location or ""])):
+        return False
+    if _named_first(jobs, text, company) is not None:
+        return False
+    return any(state_code(found[2]) for found in _CITY_STATE.finditer(text[:MAX_PLACE_TEXT]))
 
 
 def find_known(
@@ -256,6 +298,8 @@ def find_known(
     same = [job for job in same if job.duplicate_of_id not in ids]  # one job at two sources
     places = {place for job in same if (place := first_place(job.location))}
     if len(places) < 2:
+        if same and text and _is_elsewhere(same, text, company):
+            return None  # an opening in another city than the one in the list (CH-340)
         return same[0] if same else None
     if text and text.strip():
         return _named_first(same, text, company)
@@ -267,10 +311,15 @@ def find_known(
 
 
 def find_by_link(session: Session, url: str) -> Job | None:
-    """Return a stored, open job with exactly this link."""
-    return session.scalars(
-        select(Job).where(Job.url == url, _listed()).order_by(Job.id).limit(1)
-    ).first()
+    """Return a stored, open job with this link, whatever tracking either of them carries."""
+    wanted, address = _without_tracking(url), url.partition("#")[0].partition("?")[0].rstrip("/")
+    rows = session.scalars(
+        select(Job)
+        .where(Job.url.startswith(address, autoescape=True), _listed())
+        .order_by(Job.url != url, Job.id)
+    )
+    found = next((job for job in rows if _without_tracking(job.url or "") == wanted), None)
+    return _shown_as(session, found) if found else None
 
 
 def find_posting(session: Session, ref: PostingRef) -> Job | None:
@@ -284,7 +333,7 @@ def find_posting(session: Session, ref: PostingRef) -> Job | None:
     for job, source in rows:
         board = str((source.config or {}).get("board", "")).lower()
         if source.url == MANUAL_URL or (source.kind == ref.kind and board == ref.board.lower()):
-            return job
+            return _shown_as(session, job)
     return None
 
 

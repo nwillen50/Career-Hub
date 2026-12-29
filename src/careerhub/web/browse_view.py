@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, String, case, func, or_, select
 from sqlalchemy import cast as cast_type
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
 from careerhub.core.search import contains
@@ -215,9 +215,9 @@ def _filtered(
             )
         )
     if q.min_score is not None:
-        query = query.where(Assessment.fit_score >= q.min_score)
+        query = query.where(func.round(Assessment.fit_score) >= q.min_score)
     if q.max_score is not None:
-        query = query.where(Assessment.fit_score <= q.max_score)
+        query = query.where(func.round(Assessment.fit_score) <= q.max_score)
     if q.company:
         query = query.where(contains(Company.name, q.company))
     if q.place:
@@ -231,7 +231,11 @@ def _filtered(
         today = now.astimezone(ZoneInfo(load_settings().timezone)).date()
         query = query.where(_posted(now) >= (today - timedelta(days=days)).isoformat())
     if q.source is not None:
-        query = query.where(Job.source_id == q.source)
+        copy = aliased(Job)  # The Muse may have had it first; its own board lists it too
+        also_there = select(copy.id).where(
+            copy.duplicate_of_id == Job.id, copy.source_id == q.source, copy.status != "closed"
+        )
+        query = query.where(or_(Job.source_id == q.source, also_there.exists()))
     if q.reacted:
         query = query.where(Job.id.not_in(handled) if q.reacted == "hide" else Job.id.in_(handled))
     return cast("Select[tuple[Any, ...]]", query)

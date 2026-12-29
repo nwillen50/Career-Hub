@@ -273,7 +273,12 @@ def compare(now: SavedPart, last: SavedPart | None) -> list[str]:
         for name, value in last.numbers.items()
         if name not in now.numbers
     ]
-    return changed or ["  same as the last run"]
+    new = [
+        f"  {name}: could not be measured last time, {_shown(name, value)} now"
+        for name, value in now.numbers.items()
+        if name not in last.numbers
+    ]
+    return changed or new or ["  same as the last run"]
 
 
 def run_evals(

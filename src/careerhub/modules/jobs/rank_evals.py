@@ -82,13 +82,17 @@ class RankingReport:
     total: int = 0
     great_filtered_out: list[str] = field(default_factory=list)
     no_in_top: list[str] = field(default_factory=list)
+    top: int = TOP_N  # how many places were looked at
     unscored: list[str] = field(default_factory=list)
     pair_accuracy: float | None = None
     mean_score: dict[str, float] = field(default_factory=dict)
 
     @property
     def passed(self) -> bool:
-        """The PRD's rule: no `great` filtered out and at most one `no` in the top 10."""
+        """The PRD's rule: no `great` filtered out and at most one `no` in the top 10.
+
+        With fewer than ten good postings only that many places count, or no rubric could pass.
+        """
         return not self.great_filtered_out and len(self.no_in_top) <= 1
 
     def summary(self) -> str:
@@ -98,7 +102,7 @@ class RankingReport:
             f"Ranking eval: {self.total} postings, {'PASS' if self.passed else 'FAIL'}",
             f"  great postings filtered out: {len(self.great_filtered_out)}"
             f" {self.great_filtered_out or ''}".rstrip(),
-            f"  'no' postings in the top {TOP_N}: {len(self.no_in_top)}"
+            f"  'no' postings in the top {self.top}: {len(self.no_in_top)}"
             f" {self.no_in_top or ''}".rstrip(),
             f"  label pairs in the right order: {pairs}",
         ]
@@ -248,7 +252,9 @@ def _measure(
     nothing about the rubric (CH-282). One the filters removed counts as last, because it is.
     """
     ranked = sorted(cases, key=lambda c: (scores[c.id] is None, -(scores[c.id] or 0.0)))
-    top = [c for c in ranked[:TOP_N] if scores[c.id] is not None]
+    good = sum(case.label != "no" for case in cases)
+    report.top = min(TOP_N, good) or TOP_N
+    top = [c for c in ranked[: report.top] if scores[c.id] is not None]
     report.no_in_top = [c.id for c in top if c.label == "no"]
     right = total = 0
     counted = [case for case in cases if case.id not in report.unscored]

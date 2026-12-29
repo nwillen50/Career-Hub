@@ -108,7 +108,7 @@ class EffectReport:
                 str(len(self.after.great_filtered_out)),
             ),
             (
-                "Postings labeled no among the top 10 (1 or fewer passes)",
+                f"Postings labeled no among the top {self.before.top} (1 or fewer passes)",
                 str(len(self.before.no_in_top)),
                 str(len(self.after.no_in_top)),
             ),

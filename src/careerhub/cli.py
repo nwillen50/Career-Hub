@@ -75,6 +75,7 @@ from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import track_company
 from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
 from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
@@ -1400,6 +1401,8 @@ def _sources_add(
         return 2
     # A board's name is the last part of its address (jobs.lever.co/acme, jobs.ashbyhq.com/acme).
     config = {"board": urlparse(url).path.strip("/").split("/")[-1]} if kind in BOARD_KINDS else {}
+    if kind == "lever" and urlparse(url).hostname == EU_HOST:
+        config["region"] = "eu"
     pairs = options or []
     for flag, value in zip(pairs[::2], pairs[1::2], strict=True):
         if kind != "themuse" or flag not in ("--category", "--level", "--location", "--pages"):

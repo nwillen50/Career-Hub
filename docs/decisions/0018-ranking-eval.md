@@ -43,3 +43,6 @@ postings are listed; bad files and bare `no` handled.
 - Each run makes real model calls (cost) when run for real; the response cache keeps reruns cheap.
 - `hub eval` (one command for all evals, with comparison to the last run and cost) was left for a
   later ticket: CH-232, built in `evalrun.py`.
+
+**Changed Dec 29, 2026 (CH-340).** With fewer than ten postings labeled great or okay, only as many places are looked at
+as there are good ones. Before, the places left could only hold a "no", so even a perfect order failed.

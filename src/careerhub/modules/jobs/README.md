@@ -52,8 +52,8 @@ See [ADR-0012](../../../../docs/decisions/0012-source-approval.md).
 ## Lever
 
 `hub sources add lever Acme https://jobs.lever.co/acme`, then `hub sources approve <id>`, then
-`hub ingest lever --company acme`. Companies on Lever's European site add `"region": "eu"` to the
-source's config. Same rules as Greenhouse: a failed fetch changes nothing, and an empty listing for
+`hub ingest lever --company acme`. An address on Lever's European site
+(`https://jobs.eu.lever.co/acme`) sets `"region": "eu"` in the source's config (CH-340). Same rules as Greenhouse: a failed fetch changes nothing, and an empty listing for
 a board that had jobs is treated as a glitch. The nightly run fetches every approved source whose
 kind is in `adapters.ADAPTERS`. The response shape was built from Lever's public documentation
 (not checked against a live board from the build environment; see the PR).
