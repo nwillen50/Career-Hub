@@ -40,7 +40,9 @@ _WORDS_TOO = frozenset(
     "will mark grace chase hope faith joy rich art bill rob pat drew dawn frank ernest grant max "
     "miles page chance summer autumn rose lily ivy ray jean".split()
 )
-_MONTHS = frozenset("may june april august jan jun".split())
+_MONTHS = frozenset("may june april august".split())
+#: Months only with a day or a year after them: "Jan 15", but "ask Jan" and "is Jan nice?".
+_SHORT_MONTHS = frozenset(("jan", "jun"))
 #: What a person does. Only these also tell the name May from the month.
 _ACTS = (
     r"said|says|told|tells|referred|refers|mentioned|mentions|introduced|knows|works|worked"
@@ -175,8 +177,9 @@ class People:
             left, _, right = normalize(name).partition(",")
             if len(left.split()) > 1 and right.split() and not _is_title(right.split()[0]):
                 turned = f"{right.split(',')[0]} {left}"
-                people.pairs[:0] = name_pairs(turned)
-                people.whole.append(tuple(turned.split()))
+                # Only pairs that end in it: "Jane Smith, Software Engineer" has no Mr. Engineer.
+                lasts = set(left.split())
+                people.pairs[:0] = [pair for pair in name_pairs(turned) if pair[1] in lasts]
             if len(words) > 2:
                 people.whole.append(tuple(words))
             people.firsts |= {plain_word(w) for w in [*words[:1], *nicknames] if len(w) > 1}
@@ -219,17 +222,25 @@ def remove_people(
             return found[0]
         acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
         spoken = before and not _WEAK.match(before)  # "ask Priya", not only "is Priya"
-        if not (spoken or acts) and _inside_a_longer_name(
-            text, found.start("name"), found.end("name"), _joined(text, found, people.firsts)
+        company = re.match(r"\s+&\s+[A-Z]", text[found.end("name") :])  # "is Johnson & Johnson"
+        alone = not before or company
+        if (
+            alone
+            and not (spoken or acts)
+            and _inside_a_longer_name(
+                text, found.start("name"), found.end("name"), _joined(text, found, people.firsts)
+            )
         ):
             return found[0]
         shown = bool(after or spoken)
         # "Di" and "Bo" only where someone is spoken to: they are parts of too many other words.
-        if len(word) < 3 and not (acts or _SPOKEN_TO.match(before)):
+        if len(word) < 3 and not (name.istitle() and (acts or _SPOKEN_TO.match(before))):
             return found[0]
         if not shown and word in employers:
             return found[0]
-        if not (before or after) and word in _WORDS_TOO | _MONTHS | _PLACES_TOO:
+        if not (before or after) and word in _WORDS_TOO | _MONTHS | _SHORT_MONTHS | _PLACES_TOO:
+            return found[0]
+        if word in _SHORT_MONTHS and re.match(r"\s+\d", text[found.end("name") :]):
             return found[0]
         spoken_to = _SPOKEN_TO.match(before) is not None
         if word in _MONTHS and not (acts or after[1:] == "s"):
