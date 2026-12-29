@@ -7,11 +7,10 @@ week around the time you actually have.
 It runs on your Mac. Your data stays on your machine, encrypted. It drafts and advises, but it never
 sends, submits, or applies on your behalf.
 
-> **Status (Dec 24, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
-> shortlist) and the local web app. The first run on real data (Oct 24) reached a free model's request
-> limit; the fixes are in review. Still to do: the checks on a real Mac in
-> [`docs/mac-session.md`](docs/mac-session.md) and five real nights in a row (Milestone B). The live
-> status is on the project board.
+> **Status (Dec 25, 2026):** steps 1 to 10 are built, which covers Milestone A (a ranked nightly
+> shortlist) and the local web app. The app runs on a real Mac, and its three models answer. Still to do:
+> a first full nightly run on real data, the checks in [`docs/mac-session.md`](docs/mac-session.md), and
+> five real nights in a row (Milestone B). The live status is on the project board.
 
 ## How this project is built
 
@@ -34,7 +33,7 @@ piece of work is a ticket (`CH-1`, `CH-2`, ...) on the project board.
 
 ## Set it up
 
-[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, with starter files to copy.
+[`docs/setup.md`](docs/setup.md) goes from installing to your first shortlist, using the forms on the Profile page.
 To look around first, `uv run hub demo` opens the app on invented data.
 
 ## What it does today
@@ -91,9 +90,10 @@ You bring your own API keys, stored in the macOS Keychain. A typical low-cost se
 | --- | --- | --- |
 | Reading postings | Gemini (free tier) | Postings are public, so a free key that may train on data is fine |
 | Scoring jobs, tailoring notes | Claude Haiku | Cheap (well under $2 a month here), doesn't train on API data |
-| Fallback for everything | A local model through Ollama | Free and private; runs overnight |
+| Fallback for everything except scoring | A local model through Ollama | Free and private; runs overnight |
 
-A monthly budget setting caps spending. A built-in model catalog and `hub models` commands switch
+A monthly budget setting limits spending: at the budget, tailoring notes, resume reading and questions stop
+using paid models, and reading and scoring postings stop at twice the budget. A built-in model catalog and `hub models` commands switch
 models on with a key; the exact steps for this setup are in [`docs/model-setup.md`](docs/model-setup.md).
 If a model is down, rate limited, or paused by the budget, the next one in the route is used.
 

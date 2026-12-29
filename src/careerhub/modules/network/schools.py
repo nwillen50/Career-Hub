@@ -43,6 +43,12 @@ BUILT_IN_ALIASES = {
 _SHARED_NAMES = frozenset({"washington", "miami", "portland", "richmond", "charleston", "dayton"})
 
 
+def two_digit_years(text: str) -> set[str]:
+    """Return the last two digits of each year in a class year ("BA 1998", "'98", "05/1998")."""
+    full = re.findall(r"(?<!\d)(?:19|20)(\d\d)(?!\d)", text)
+    return set(full or re.findall(r"(?<!\d)(\d\d)(?!\d)", text))  # in "05/1998", 05 is no year
+
+
 def school_key(name: str, aliases: dict[str, list[str]] | None = None) -> str:
     """Return the key that identifies a school however its name is written."""
     raw = [w for w in re.findall(r"[a-z0-9]+", name.lower())]
