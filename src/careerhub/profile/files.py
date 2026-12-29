@@ -20,7 +20,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from careerhub.core.paths import data_dir
-from careerhub.core.yamlfile import load_yaml
+from careerhub.core.yamlfile import RepeatedField, load_yaml
 from careerhub.profile.models import Preferences, ProfileDoc
 
 PROFILE_DIRNAME = "profile"
@@ -67,7 +67,8 @@ def split_profile(text: str, filename: str = PROFILE_DOC_FILENAME) -> tuple[str,
 def parse_profile_doc(text: str, filename: str = PROFILE_DOC_FILENAME) -> ProfileDoc:
     """Read the text of `profile.md`."""
     front, body = split_profile(text, filename)
-    fields = parse_yaml(front, filename)
+    above = text[: text.find("---")].count("\n") + 1  # so a line number is the file's own
+    fields = parse_yaml("\n" * above + front, filename)
     fields["about"] = body.strip()
     return validate_model(ProfileDoc, fields, filename)
 
@@ -93,6 +94,10 @@ def parse_yaml(text: str, filename: str) -> dict[str, Any]:
     except yaml.YAMLError as error:
         line = getattr(getattr(error, "problem_mark", None), "line", None)
         where = f" (line {line + 1})" if isinstance(line, int) else ""
+        if isinstance(error, RepeatedField):
+            raise ProfileFileError(
+                f"{filename} has {error.name!r} twice{where}: put everything under one of them."
+            ) from None
         raise ProfileFileError(f"{filename} is not valid YAML{where}.") from None
     except ValueError:  # PyYAML builds dates itself, and 2027-06-31 isn't one
         raise ProfileFileError(

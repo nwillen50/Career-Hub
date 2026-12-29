@@ -78,6 +78,17 @@ class HardConstraints(_Strict):
     #: right to work there. "Not stated" is never hidden (known facts only). Off by default.
     hide_no_visa_abroad: bool = False
 
+    @field_validator("locations")
+    @classmethod
+    def _straight_quotes(cls, places: list[str]) -> list[str]:
+        """Refuse curly quotes, as pasted from Word: YAML splits “Boston, MA” at the comma.
+
+        The two halves match no job, so every job in the city would be hidden (CH-337).
+        """
+        if any(set(place) & set("\u201c\u201d\u201e") for place in places):
+            raise ValueError("use straight quotes, as in 'Boston, MA'")
+        return places
+
 
 class Timeline(_Strict):
     """When the user wants to start work."""

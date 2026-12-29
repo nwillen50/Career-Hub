@@ -454,7 +454,7 @@ def _could_include(place: Place, wanted: Place) -> bool:
         return True  # "Toronto, Canada" doesn't say its province
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
-    elif place.city is not None and place.country == "US":  # "Massachusetts, US", "MA, US"
+    elif place.city is not None and place.region is None and place.country == "US":  # "MA, US"
         code = state_code(place.city)
         place = Place(place.text, region=code, country="US") if code else parse_place(place.city)
     if place.city is not None:

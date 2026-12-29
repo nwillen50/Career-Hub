@@ -36,3 +36,7 @@ Not in this change: remembering the mapping per file name (CH-116).
 ## Consequences
 
 Excel files are read as values only (`data_only=True`), never formulas.
+
+**Changed Dec 29, 2026 (CH-337).** The most exact column wins, not the first: "Job Title" over "Title", "Employer" over
+"Organization". With a first and a last name, a vague "Contact" column is no name. "Lee, Di" is read as Di Lee.
+`.xls`, `.numbers` and `.ods` files are refused with what to do.

@@ -28,12 +28,31 @@ from ruamel.yaml.scalarstring import SingleQuotedScalarString
 from ruamel.yaml.tokens import CommentToken
 
 
+class RepeatedField(yaml.MarkedYAMLError):
+    """A field stands in the file twice, so one of the two would be lost (CH-337)."""
+
+    def __init__(self, name: str, mark: yaml.Mark) -> None:
+        """Keep the field's `name` and where it stands the second time."""
+        super().__init__(problem=f"{name!r} is there twice", problem_mark=mark)
+        self.name = name
+
+
 class _Loader(yaml.SafeLoader):
     """PyYAML's safe loader, except that a time stays text.
 
     YAML 1.1 reads 17:00 without quotes as 17 x 60 = 1020 (but leaves 09:00 alone), so one missing
     pair of quotes made preferences.yaml unreadable (CH-272).
     """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        """Refuse a field that is written twice: PyYAML keeps the last and drops the first."""
+        seen: set[str] = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode) and key.value != "<<":
+                if key.value in seen:
+                    raise RepeatedField(key.value, key.start_mark)
+                seen.add(key.value)
+        return super().construct_mapping(node, deep)
 
 
 def _number_or_time(kind: str) -> Callable[[_Loader, yaml.ScalarNode], Any]:

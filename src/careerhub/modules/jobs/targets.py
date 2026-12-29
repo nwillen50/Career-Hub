@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from careerhub.core.files import write_private
 from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
+from careerhub.profile.files import ProfileFileError, parse_yaml
 
 TARGETS_FILENAME = "targets.yaml"
 _WORDS = re.compile(r"[a-z0-9]+")
@@ -64,12 +65,12 @@ def targets_path() -> Path:
 def read_targets(path: Path) -> list[Target]:
     """Read and validate a targets file (also used for seed lists)."""
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = parse_yaml(path.read_text(encoding="utf-8"), path.name)
         return TargetsFile.model_validate(raw).targets
     except (OSError, UnicodeDecodeError):
         raise TargetsError(f"Can't read {path.name}.") from None
-    except yaml.YAMLError:
-        raise TargetsError(f"{path.name} is not valid YAML.") from None
+    except ProfileFileError as error:  # it names the line
+        raise TargetsError(str(error)) from None
     except ValidationError as error:
         fields = sorted({".".join(str(p) for p in e["loc"]) for e in error.errors()})
         raise TargetsError(
