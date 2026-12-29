@@ -11,7 +11,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
   menu-bar library again). Stop any `hub web` that was running before the update. If the schedule was
-  installed before, run `uv run hub schedule install` again and paste the commands it prints.
+  installed before, run `uv run hub schedule install` again and paste the commands it prints,
+  both lines for each job. If a second line says "Bootstrap failed: 5", wait 5 seconds and run it again. Note it
+  on CH-339 if that happens.
 - [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
   name it gives: before #270 a misspelled task or model name was ignored.
 - [ ] CH-264: the first command that opens the database after an update upgrades it, and makes no backup first. Quit
@@ -50,16 +52,19 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   stays empty when nothing went wrong.
 - [ ] The job works with the laptop locked and without a terminal open (the Keychain item allows
   the job's Python).
-- [ ] `launchctl bootout gui/$(id -u)/<label>` removes it cleanly.
+- [ ] `launchctl bootout gui/$(id -u)/<label>` removes it cleanly. Then run its `bootstrap` line again, or no night runs.
 
 ## 4. Apple Calendar through EventKit (CH-83, ADR-0040)
 
-- [ ] Set `"use_apple_calendar": true` in `settings.json`. `uv run hub plan` then shows the macOS calendar
-  permission prompt on first use. Allow it.
+- [ ] Set `"use_apple_calendar": true` in `settings.json`. In the Terminal app, not in the Claude app, run
+  `uv run hub plan`. The macOS calendar permission prompt shows on first use. Allow it, then run it again. Success:
+  both plans avoid the same busy times. To be asked again: `tccutil reset Calendar`.
 - [ ] Success: suggested blocks avoid your real busy times; event titles are never printed or
   stored (free/busy only).
-- [ ] Check whether permission granted to the terminal also works when the launchd job runs; if
-  not, note the app that needs the permission.
+- [ ] After the menu-bar icon is set up to start at login (below), with no `hub web` running, choose **Open Today** and
+  open Plan. Note on CH-339 whether it reads your calendar, says that it can't, or the page stops working
+  (`ls ~/Library/Logs/DiagnosticReports | grep -i python`). The icon's Python may not be allowed to ask. If so, open
+  Plan from `uv run hub web` in Terminal.
 - [ ] Check which EventKit access call exists on this macOS version
   (`requestFullAccessToEventsWithCompletion_` on macOS 14 and later). Record the result in
   ADR-0040.
@@ -104,6 +109,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] CH-334: in Safari, move along the main tabs with Option-Tab. Success: a light outline shows where you are. On
   Contacts, type `someone at example` as an email and press Save. Success: the reason shows under that field.
 - [ ] `uv run hub attention --json` prints the counts the menu-bar icon will show (counts only).
+- [ ] Open Script Editor, run `display notification "test"` once and allow notifications. macOS shows Career Hub's
+  banner in Script Editor's name, and hides it without a word if that isn't allowed.
 - [ ] `uv run hub attention --notify` shows one banner on this Mac and a second run the same day
   shows nothing. Check whether clicking it can open Today without a signed app (CH-33 spike); if
   not, the menu-bar icon alone is the fallback.
@@ -114,11 +121,11 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] CH-165: set `"midday_refresh_on": true` in settings.json, run `uv run hub schedule install`,
   and check it wrote both `com.careerhub.nightly.plist` and `com.careerhub.refresh.plist` and
-  started nothing. Start the refresh with the `launchctl bootstrap` line it prints. Success: at
+  started nothing. Start the refresh with the lines it prints for it. Success: at
   12:30 the System status tab shows a `refresh` run, and the shortlist page
   updates without new scores.
-- [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. Start it with the
-  `launchctl bootstrap` line it prints, then `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
+- [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. If it isn't loaded yet (section 3), paste
+  the lines it prints for it. Then run `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
   Success: one banner says what is waiting; a second kickstart the same day shows nothing. Only one is shown a day:
   if there was one today already (section 6, or at 08:15), first delete `attention-notified.json` in the CareerHub
   data folder. With nothing waiting there is no banner.
@@ -142,8 +149,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## Catch-up of a skipped night (CH-181)
 
-- [ ] Run `uv run hub schedule install`, then the printed `launchctl bootstrap` commands for the
-  nightly and the catch-up jobs. Do this check before 08:00, or first set `catchup_until` in
+- [ ] Run `uv run hub schedule install`, then paste both printed lines (`bootout`, then `bootstrap`) for the nightly and
+  the catch-up jobs. Do this check before 08:00, or first set `catchup_until` in
   `settings.json` to a time later today (and take it out again afterwards). Unplug the Mac and run `uv run hub nightly --if-plugged-in`.
   Success: it prints "Skipped: the Mac is on battery power", and System status shows
   "Skipped on battery at ...; no catch-up has run yet."
@@ -159,9 +166,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   run the text starts with "!".
 - [ ] Choose **Open Today** from its menu with no `hub web` running. Success: your browser opens
   Today. Choose it again: the same page opens and no second server starts. With `hub web` already
-  running in a terminal, it says to use that window's link.
-- [ ] Set `"menubar_on": true` in `settings.json`, run `uv run hub schedule install`, run the printed
-  `launchctl bootstrap` line for `com.careerhub.menubar`, then log out and in. Success: the icon is
+  running in a terminal, a window says to use that
+  window's link (CH-339).
+- [ ] Set `"menubar_on": true` in `settings.json`, run `uv run hub schedule install`, paste the printed
+  lines for `com.careerhub.menubar`, then log out and in. Success: the icon is
   there without a terminal. Quit from its menu: it stays quit until the next login.
 - [ ] CH-275: rest the pointer on the icon for a second, a minute after it starts. Success: the words
   appear. Quit from its menu, then open `http://127.0.0.1:8765` in a browser. Success: nothing
@@ -236,6 +244,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Set the wake time from step 7 of [`setup.md`](setup.md), leave the Mac plugged in with the lid open,
   and let it sleep. Success: in the morning, System status shows a run that started at 02:00 and
   finished. Try one night with the lid closed too, and note on CH-277 whether it ran.
+  Also run `pmset -g log | grep -E ' (Wake|DarkWake|Sleep) ' | tail -30`. There must be no Sleep between 01:58 and the
+  end of the run. If there is, note it on CH-339: the Mac fell asleep again before the run began.
 - [ ] CH-323: open the Mac on battery after 08:00, without having plugged it in. Success: the notification, the icon's
   tooltip and Today all say that last night's run was skipped on battery. Run `uv run hub nightly`: the line on Today is gone.
 - [ ] Shut the lid on battery before 02:00 and open it, plugged in, after 08:15. Success: one
