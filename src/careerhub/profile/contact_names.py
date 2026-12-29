@@ -48,9 +48,11 @@ _ACTS = (
 )
 #: What is only done to a person: "ask priya", "email Austin".
 _SPOKEN_TO = re.compile(r"(?:ask|asked|tell|told|email|message|messaged|thank)\s", re.IGNORECASE)
+#: Only a capital letter tells "Is Grace a good referral?" from "is grace period pay normal?".
+_WEAK = re.compile(r"(?:is|was|about|through|via)\s", re.IGNORECASE)
 _PERSON = re.compile(
     rf"(?P<before>\b(?:ask|asked|tell|told|email|message|messaged|call|met|meet|thank|contact"
-    rf"|with|from|know|does|did|has|can|should)\s+)?(?<![\w@])(?P<name>[^\W\d_][\w'\u2019-]*?)"
+    rf"|with|from|know|does|did|has|can|should|is|was|about|through|via)\s+)?(?<![\w@])(?P<name>[^\W\d_][\w'\u2019-]*?)"
     rf"(?P<after>['\u2019]s\b|\s+(?:{_ACTS})\b|\s+(?:is|was)\b)?(?![\w'\u2019-])",
     re.IGNORECASE,
 )
@@ -137,12 +139,20 @@ class People:
 
 
 def remove_people(
-    text: str, people: People, marker: str = "[contact]", firsts: bool = True, keep: str = ""
+    text: str,
+    people: People,
+    marker: str = "[contact]",
+    firsts: bool = True,
+    keep: str = "",
+    companies: str = "",
 ) -> str:
     """Replace the people named in `text`: in full, and with `firsts` by first name alone.
 
-    A first name counts only where the words around it show a person ("ask Priya", "Priya said",
-    "Priya's team"). `keep` lists names of companies and places, which win ("a role at Chase").
+    A first name that is also a word, a place or a month counts only where the words around it show
+    a person ("ask Grace", "Grace said"). Any other counts wherever it has a capital letter ("Is
+    Priya a good referral?"). `keep` lists names of companies and places, which win ("a role at
+    Chase"). `companies` holds every word of the saved companies' names, which win only where
+    nothing else shows a person: "How is Harvey?" may be about Harvey AI, "ask Harvey" is not.
     """
     text = normalize(text)
     # Thousands of contacts against one text: look at whole words before building a pattern.
@@ -155,12 +165,17 @@ def remove_people(
             text = remove_first_and_last(text, first, last, marker)
     if not firsts:
         return text
-    kept = plain_words(keep)
+    kept, employers = plain_words(keep), plain_words(companies)
 
     def person(found: re.Match[str]) -> str:
         name, before, after = found["name"], found["before"] or "", found["after"] or ""
         word = plain_word(name)
-        if word not in people.firsts or word in kept or not (before or after):
+        if word not in people.firsts or word in kept:
+            return found[0]
+        shown = bool(after or (before and not _WEAK.match(before)))
+        if not shown and word in employers:
+            return found[0]
+        if not (before or after) and word in _WORDS_TOO | _MONTHS | _PLACES_TOO:
             return found[0]
         acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
         spoken_to = _SPOKEN_TO.match(before) is not None
@@ -190,15 +205,15 @@ def contact_remover(session: Session, firsts: bool = False) -> Hide:
     They stay on this Mac (PRD, privacy tiers). The contacts are read once, for any number of texts.
 
     Nothing is lost: the model is never given anything about a contact it could answer from. With
-    `firsts`, a first name alone goes too where the sentence is about a person ("ask Priya").
+    `firsts`, a first name alone goes too where it can be a person's ("ask Priya").
     """
     people = _people_named(tuple(session.scalars(select(Person.full_name))))
     if not people.pairs and not people.firsts:
         return str
     # A company called by one word ("Chase") is not the contact with that first name.
-    companies = [name.split()[-1] for name in session.scalars(select(Company.name)) if name.split()]
-    keep = " ".join(companies)
-    return lambda text: remove_people(text, people, firsts=firsts, keep=keep)
+    names = [name for name in session.scalars(select(Company.name)) if name.split()]
+    keep, companies = " ".join(name.split()[-1] for name in names), " ".join(names)
+    return lambda text: remove_people(text, people, firsts=firsts, keep=keep, companies=companies)
 
 
 def without_contacts(session: Session, text: str, firsts: bool = True) -> str:
