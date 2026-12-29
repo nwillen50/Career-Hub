@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
-from careerhub.modules.jobs.lever import pay_range
+from careerhub.modules.jobs.lever import NOT_FULL_TIME, pay_range
 from careerhub.modules.jobs.places import join_places
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
@@ -68,6 +68,8 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     mode = workplace(posting)
     if mode:
         lines.append(f"Workplace: {mode}")
+    if NOT_FULL_TIME.search(kind := _text(posting.get("employmentType"))):
+        lines.append(f"Employment type: {kind}")
     text = "\n".join(line for line in lines if line)
     others = posting.get("secondaryLocations")
     offices = [posting.get("location")]

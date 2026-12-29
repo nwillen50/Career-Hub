@@ -101,7 +101,7 @@ ABBREVIATIONS = {
 #: Names for the same metro area. A wanted place in a group matches a job in any of its names.
 BUILT_IN_PLACES = (
     ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
-     "staten island", "long island city"),
+     "staten island", "long island city", "astoria", "flushing", "jamaica ny", "ny ny"),
     ("san francisco", "sf", "bay area", "south san francisco", "san francisco bay area",
      "sf bay area"),
     ("bangalore", "bengaluru"), ("munich", "munchen", "muenchen"), ("zurich", "zuerich"),
@@ -112,9 +112,18 @@ BUILT_IN_PLACES = (
         "boston", "greater boston", "greater boston area", "boston area",
         "cambridge ma", "cambridge mass", "cambridge massachusetts",
         "somerville ma", "somerville mass", "somerville massachusetts",
+        "charlestown ma", "allston ma", "dorchester ma", "brighton ma", "jamaica plain ma",
         "brookline ma", "brookline mass", "brookline massachusetts",
     ),
 )  # fmt: skip
+#: Towns that count as Boston, which other states have too.
+_BESIDE_BOSTON = ("cambridge", "somerville", "brookline")
+#: A title that says the job is remote, but not "Remote Sensing Engineer".
+_REMOTE_TITLE = re.compile(
+    r"\b(?:remote\b(?![ -](?:sens|control|monitor|operat|access|desktop|support|pilot|vehicle))"
+    r"|work from home\b)",
+    re.I,
+)
 #: Places that name no place ("Multiple locations"), so they can't be outside yours.
 _VAGUE = re.compile(r"\b(?:multiple|various|several|flexible|nationwide|distributed|tbd)\b", re.I)
 #: Cities in New York State that aren't in New York City. In "SoHo, New York" the first part isn't
@@ -451,6 +460,10 @@ def _could_include(place: Place, wanted: Place) -> bool:
     if place.city and state_code(place.region) == "NY" and _is_new_york(wanted):
         parts = [part.strip() for part in place_key(place.text).split(",")]
         return "new york" in parts[1:] and parts[0] not in _UPSTATE
+    if place_key(place.city or "") in _BESIDE_BOSTON and not place.region:
+        mine = place_key(wanted.city or "")
+        if "boston" in (mine, *_metro_names(mine)):  # "Cambridge, USA" may be the one beside it
+            return place.country in (None, "US")
     told = state_code(place.region) or state_code(place.city)
     if wanted.city is None and wanted.region and place.city and place.country == home and not told:
         return True  # "Toronto, Canada" doesn't say its province
@@ -464,7 +477,7 @@ def _could_include(place: Place, wanted: Place) -> bool:
     if home is None:
         return True  # which country the wanted city is in isn't known either
     if place.country is None:
-        return place.region is not None and may_be_in(place, home)
+        return place.region is None or may_be_in(place, home)
     here, there = state_code(place.region), state_code(wanted.region)
     return place.country == home and (here is None or there is None or here == there)
 
@@ -474,6 +487,7 @@ def _location_ok(
     job_places: list[str],
     fields: JobFields | None,
     listed: str | None = None,
+    title: str = "",
 ) -> tuple[bool | None, str]:
     """Return (True/False/None for unknown, why) for the location rules.
 
@@ -497,8 +511,11 @@ def _location_ok(
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
-    if constraints.remote_ok and mode == "unknown" and _REMOTE_LISTED.search(listed or ""):
-        return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+    if constraints.remote_ok and mode == "unknown":
+        if _REMOTE_LISTED.search(listed or ""):
+            return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+        if _REMOTE_TITLE.search(title):
+            return None, "its title says it is remote, but the posting doesn't say so"
     read_places = parse_places(job_places)
     countries = [c for wanted in constraints.locations if (c := _country_wanted(wanted))]
     if any(may_be_in(place, country) for place in read_places for country in countries):
@@ -617,7 +634,11 @@ def _eligibility(
         elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
             broken = high if high and _in_window(me.graduation, low, None) else low
-            if states_year(posting, broken):
+            # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
+            year_only = high is not None and high == date(me.graduation.year, 1, 1)
+            if broken == high and year_only:
+                uncertain.append("targets a graduation window; its last year is yours")
+            elif states_year(posting, broken):
                 reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
             else:
                 uncertain.append("targets a graduation window, but doesn't state its year")
@@ -676,7 +697,7 @@ def apply_filters(
         else:
             reasons.append(switched_off)  # one clear reason; the location rule would repeat it
     else:
-        ok, why = _location_ok(constraints, places, fields, job.location)
+        ok, why = _location_ok(constraints, places, fields, job.location, job.title or "")
         if ok is False:
             reasons.append(why)
         elif ok is None:
@@ -755,7 +776,10 @@ def prefilter(
     sure = all(
         (place.city or place.region) and place.country and "," in place.text for place in listed
     ) and all("," in wanted for wanted in constraints.locations)
-    if not listed or not sure or _REMOTE_HINTS.search(job.location or ""):
+    # A title may say more than the one place a board lists: "(Remote)", "(NYC or SF)" (CH-343).
+    names = {n for w in constraints.locations for n in (_city(w), *_metro_names(_city(w)))}
+    told = _REMOTE_TITLE.search(job.title) or _says(names, place_key(job.title))
+    if not listed or not sure or told or _REMOTE_HINTS.search(job.location or ""):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()

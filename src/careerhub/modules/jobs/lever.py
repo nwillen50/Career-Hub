@@ -49,6 +49,12 @@ def description(posting: dict[str, Any]) -> str:
     return "\n".join(part.strip() for part in parts if part.strip())
 
 
+#: The kinds of employment to tell: a full-time job is what every other posting is.
+NOT_FULL_TIME = re.compile(
+    r"contract|freelance|temp|part.?time|intern(?!al)|co-?op|season|fixed|fellow|apprentic", re.I
+)
+
+
 def pay_range(currency: object, low: object, high: object, interval: str) -> str:
     """Write a pay range in full, also with one end: "Compensation: from USD 90000 per year"."""
     ends = [
@@ -86,6 +92,9 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     text = "\n".join(part for part in (description(posting), pay_text(posting)) if part)
     if mode in ("remote", "hybrid", "onsite"):  # the text often doesn't say (CH-295)
         text = f"{text}\nWorkplace: {mode}".strip()
+    kind = _text(categories.get("commitment")) if isinstance(categories, dict) else ""
+    if NOT_FULL_TIME.search(kind):  # the text often doesn't say (CH-343)
+        text = f"{text}\nEmployment type: {kind}".strip()
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),

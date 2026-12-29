@@ -281,6 +281,10 @@ def _parse_remote(original: str, parts: list[str]) -> Place:
         if part.lower() in REGIONS:
             return Place(original, region=REGIONS[part.lower()], remote=True)
         code = _country_of(part)
+        if code and len(part) == 2 and code != "US" and _state_code(part):
+            home = city_country(parts[parts.index(part) - 1]) if parts.index(part) else None
+            if home != code:  # "Denver, CO (Remote)", "Remote (CA, NY)" (CH-343)
+                return Place(original, region=_state_code(part), remote=True)
         if code:
             return Place(original, country=code, remote=True)
         if (state := _state_code(part)) is not None and len(part) > 2:
