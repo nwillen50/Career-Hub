@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from test_suggestions_and_notes import change, chat, make_job
 
-from careerhub.core.models import Assessment, Job
+from careerhub.core.models import Assessment, Company, Job
 from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import session_factory
 from careerhub.modules.jobs.filters import apply_filters
@@ -23,6 +23,7 @@ from careerhub.modules.jobs.several import looks_like_several
 from careerhub.modules.proposals import accept, propose
 from careerhub.pipeline import run_nightly
 from careerhub.profile.files import load_preferences, preferences_path
+from careerhub.profile.models import HardConstraints
 from careerhub.web.app import create_app
 
 env = test_pipeline.env  # a data folder with one approved board
@@ -133,3 +134,35 @@ def test_a_state_is_read_without_its_comma(typed: str, city: str, region: str) -
 )  # fmt: skip
 def test_other_places_are_read_as_before(text: str) -> None:
     assert parse_place(text).region is None and parse_place(text).city == text
+
+
+@pytest.mark.parametrize("place", ["Boston Office", "Boston HQ", "Boston, MA"])
+def test_boston_ma_keeps_what_boston_comma_ma_keeps(place: str) -> None:
+    job = Job(title="Engineer", location=place, company=Company(name="Acme", name_key="acme"))
+    assert apply_filters(job, None, HardConstraints(locations=["Boston, MA"])).passed
+    assert apply_filters(job, None, HardConstraints(locations=["Boston MA"])).passed
+
+
+@pytest.mark.parametrize("place", ["New York City NY", "Manhattan NY", "Brooklyn NY"])
+def test_new_york_ny_keeps_what_new_york_comma_ny_keeps(place: str) -> None:
+    job = Job(title="Engineer", location=place, company=Company(name="Acme", name_key="acme"))
+    assert apply_filters(job, None, HardConstraints(locations=["New York, NY"])).passed
+    assert apply_filters(job, None, HardConstraints(locations=["New York NY"])).passed
+
+
+@pytest.mark.parametrize("place", ["Düsseldorf DE", "Leipzig DE"])
+def test_a_german_city_is_not_hidden_from_someone_who_wants_germany(place: str) -> None:
+    job = Job(title="Engineer", location=place, company=Company(name="Acme", name_key="acme"))
+    assert apply_filters(job, None, HardConstraints(locations=["Germany"])).passed
+
+
+@pytest.mark.parametrize(
+    "text", ["Waltham MA", "Denver CO", "Atlanta GA", "Atlanta Georgia", "San Diego CA"]
+)
+def test_towns_in_states_that_share_a_code_or_name_are_still_read(text: str) -> None:
+    assert parse_place(text).country == "US" and parse_place(text).region is not None
+
+
+@pytest.mark.parametrize("text", ["Leipzig DE", "Kochi IN", "Tbilisi Georgia", "Baja California"])
+def test_places_that_may_be_abroad_are_not_put_in_the_us(text: str) -> None:
+    assert parse_place(text).country is None

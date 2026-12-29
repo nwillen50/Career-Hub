@@ -275,8 +275,10 @@ def _metro_names(city: str) -> set[str]:
 
 
 def _city(place: str) -> str:
-    """Return the city part of "Boston, MA", spelled for comparing (see `place_key`)."""
-    return place_key(place.split(",")[0])
+    """Return the city part of "Boston, MA" or "Boston MA", spelled for comparing (`place_key`)."""
+    head = place.split(",")[0]
+    read = parse_place(head)
+    return place_key(read.city if read.city and read.region else head)
 
 
 def _names_city(city: str, place: str) -> bool:

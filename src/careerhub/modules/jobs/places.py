@@ -196,7 +196,7 @@ def _province_code(part: str) -> str | None:
 #: Words before a state's name that make a part of it, or a town called after it: no city.
 _PART_OF = frozenset(
     "north south east west northern southern eastern western central upstate downstate downtown "
-    "greater metro rural coastal mid upper lower fort port mount lake new".split()
+    "greater metro baja rural coastal mid upper lower fort port mount lake new".split()
 )
 
 
@@ -213,6 +213,9 @@ def _city_and_state(text: str) -> tuple[str, str] | None:
         code = _state_code(written) if len(last) > 2 or written.isupper() else None
         if not city or code is None or FOREIGN_CITIES.get(city.lower()) == code:
             continue
+        if (last.upper() in COUNTRIES or code == "GA") and code != "CA":
+            if city_country(city) != "US":
+                continue  # "Leipzig DE" and "Tbilisi Georgia" may not be in the US
         if len(last) > 2 and (words[0].lower() in _PART_OF or code in ("NY", "WA")):
             continue  # "Northern California", "Port Washington"
         return city, code
