@@ -31,17 +31,24 @@ def name_key(name: str) -> str:
     return " ".join(unicodedata.normalize("NFC", name).split()).casefold()
 
 
+#: What may follow a whole name after a comma. As written: "Lee, MA" has a degree, "Lee, Ma" a name.
+_CREDENTIALS = frozenset(
+    "MBA PhD PHD MD JD MPH RN CPA CFA PMP PE Esq MA MS MSc BA BS BSc LLM Jr Sr II III IV".split()
+)
 #: Small words that begin a last name: "de la Cruz, Ana".
-_BEFORE_A_LAST_NAME = frozenset("de la del der den van von da di du dos das bin al el le".split())
+_BEFORE_A_LAST_NAME = frozenset("de la del der den van von da du dos das bin al el le".split())
 
 
 def first_name_first(name: str) -> str:
-    """Turn "Lee, Di" around (CH-337). "Di Lee, MBA" stays: before its comma is a whole name."""
+    """Turn "Lee, Di" around (CH-337). "Di Lee, MBA" stays: before its comma is a whole name.
+
+    So does "Garcia Lopez, Maria", because "Di Lee, Recruiter" looks the same.
+    """
     last, *rest = (part.strip() for part in name.split(","))
     *small, _ = last.split() or [""]
-    if not last or not rest or not rest[0]:
+    if not last or not rest or not rest[0] or rest[0].replace(".", "") in _CREDENTIALS:
         return name
-    if any(word not in _BEFORE_A_LAST_NAME for word in small):  # "Di Lee": "Di" is no "di"
+    if any(word.lower() not in _BEFORE_A_LAST_NAME for word in small):
         return name
     return ", ".join((f"{rest[0]} {last}", *rest[1:]))
 

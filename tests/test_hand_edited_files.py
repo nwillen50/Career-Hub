@@ -14,6 +14,7 @@ from careerhub.core.models import Company, Job, Person
 from careerhub.core.people import first_name_first
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
+from careerhub.core.yamlfile import load_yaml
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.modules.network import import_alumni
@@ -148,6 +149,8 @@ def test_a_city_without_its_state_still_rejects_other_cities(place: str) -> None
         ("Lee, Di, MBA", "Di Lee, MBA"),
         ("Di Lee, MBA", "Di Lee, MBA"),
         ("Di Lee", "Di Lee"),
+        ("De La Cruz, Ana", "Ana De La Cruz"),
+        ("Lee, MA", "Lee, MA"),
         ("Lee,", "Lee,"),
         (", Di", ", Di"),
     ],
@@ -160,3 +163,33 @@ def test_someone_saved_last_name_first_is_still_found(session: Session, tmp_path
     session.add(Person(full_name="Lee, Di", company=Company(name="Acme", name_key="acme")))
     import_alumni(session, write(tmp_path / "a.csv", 'Name,Employer\n"Lee, Di",Acme\n'), "Tufts")
     assert len(session.scalars(select(Person)).all()) == 1
+
+
+def test_rows_with_only_a_full_name_are_kept(session: Session, tmp_path: Path) -> None:
+    text = "Full Name,First Name,Last Name,Employer\nDi Lee,Di,Lee,Acme\nBo Sample,,,Acme\n"
+    report = import_alumni(session, write(tmp_path / "a.csv", text), "Tufts")
+    assert (report.created, report.skipped) == (2, 0)
+
+
+def test_a_list_imported_by_its_full_name_is_not_imported_twice(
+    session: Session, tmp_path: Path
+) -> None:
+    acme = Company(name="Acme", name_key="acme")
+    # as the version before this change saved this very file
+    session.add(
+        Person(full_name="Di Q. Lee", company=acme, origin="alumni_list", how_known="alumni: Tufts")
+    )
+    session.commit()
+    text = "Full Name,First Name,Last Name,Employer\nDi Q. Lee,Di,Lee,Acme\n"
+    import_alumni(session, write(tmp_path / "a.csv", text), "Tufts")
+    assert [p.full_name for p in session.scalars(select(Person))] == ["Di Q. Lee"]
+
+
+def test_text_named_xls_is_still_read(session: Session, tmp_path: Path) -> None:
+    path = write(tmp_path / "alumni.xls", "Name\tEmployer\nDi Lee\tAcme\n")
+    assert import_alumni(session, path, "Tufts").created == 1
+
+
+def test_a_block_that_builds_on_a_block_with_its_own_value_still_loads() -> None:
+    text = "a: &a {x: 1}\nl:\n- - &b\n    <<: *a\n    x: 2\nc:\n  <<: *b\n  y: 3\n"
+    assert load_yaml(text)["c"] == {"x": 2, "y": 3}

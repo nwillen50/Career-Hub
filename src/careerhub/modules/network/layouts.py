@@ -41,6 +41,8 @@ SYNONYMS: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 EXTRA_FIELDS = ("class_year", "major", "location")  # kept in a new person's notes
 HEADER_SEARCH_ROWS = 30
+#: Name columns that often hold an email or a phone number when there are first and last names too.
+_VAGUE_NAMES = ("contact", "contactname", "person")
 #: Spreadsheets that are not read, and would look like text without a header.
 _OTHER_SPREADSHEETS = (".xls", ".numbers", ".ods")
 MAX_ROWS = 50_000
@@ -124,6 +126,12 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         workbook.close()
 
 
+def _is_binary(path: Path) -> bool:
+    """Say whether a file is a real old Excel, Numbers or ODS file, not text with that ending."""
+    with path.open("rb") as file:
+        return file.read(4) in (b"\xd0\xcf\x11\xe0", b"PK\x03\x04")
+
+
 def _other_sheets(path: Path) -> str:
     """Say how to read another sheet, if an Excel file has more than one."""
     if path.suffix.lower() not in (".xlsx", ".xlsm"):
@@ -156,7 +164,7 @@ def read_table(
     """
     if not path.exists():
         raise ProfileFileError(f"{path.name} does not exist.")
-    if path.suffix.lower() in _OTHER_SPREADSHEETS:
+    if path.suffix.lower() in _OTHER_SPREADSHEETS and _is_binary(path):
         raise ProfileFileError(f"{path.name} can't be read: save it as .xlsx or CSV and use that.")
     try:
         if path.suffix.lower() in (".xlsx", ".xlsm"):
@@ -207,6 +215,8 @@ def _map_columns(table: Table, overrides: dict[str, str]) -> None:
             if index is not None:
                 table.mapping[field_name] = index
     if "name" not in overrides and {"first", "last"} <= table.mapping.keys():
-        table.mapping.pop("name", None)
+        index = table.mapping.get("name")
+        if index is not None and normalize(table.header[index]) in _VAGUE_NAMES:
+            del table.mapping["name"]
     used = set(table.mapping.values())
     table.ignored += [h for i, h in enumerate(table.header) if h and i not in used]

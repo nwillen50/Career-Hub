@@ -44,15 +44,16 @@ class _Loader(yaml.SafeLoader):
     pair of quotes made preferences.yaml unreadable (CH-272).
     """
 
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
         """Refuse a field that is written twice: PyYAML keeps the last and drops the first."""
+        node: yaml.MappingNode = super().compose_mapping_node(anchor)
         seen: set[str] = set()
         for key, _ in node.value:
             if isinstance(key, yaml.ScalarNode) and key.value != "<<":
                 if key.value in seen:
                     raise RepeatedField(key.value, key.start_mark)
                 seen.add(key.value)
-        return super().construct_mapping(node, deep)
+        return node
 
 
 def _number_or_time(kind: str) -> Callable[[_Loader, yaml.ScalarNode], Any]:
