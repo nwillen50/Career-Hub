@@ -9,6 +9,7 @@ wait for the user's Accept.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -19,8 +20,7 @@ from careerhub.core.models import Assessment, ConversationMessage, Job
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
-from careerhub.modules.jobs.believable import believable_facts
-from careerhub.modules.jobs.scoring import rubric_text
+from careerhub.modules.jobs.scoring import posting_facts, rubric_text
 from careerhub.modules.jobs.todo import undecided_jobs
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
@@ -32,7 +32,7 @@ from careerhub.profile.rubric import Rubric
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "conversation"
-PROMPT_VERSION = 4
+PROMPT_VERSION = 5
 MAX_QUESTION_CHARS = 600
 MAX_ANSWER_CHARS = 1500
 TOP_JOBS_IN_CONTEXT = 5
@@ -49,13 +49,24 @@ class Answer:
     proposal_id: int | None = None
 
 
+#: A public job board's address. Links are removed from a question, and with it the board's name.
+_BOARD = re.compile(
+    r"(?:https?://)?(?:(?:job-)?boards\.(?P<greenhouse>greenhouse)\.io|jobs\.(?P<lever>lever)\.co"
+    r"|jobs\.(?P<ashby>ashby)hq\.com)/(?P<token>[\w-]{2,60})(?![\w.@-])\S*",
+    re.IGNORECASE,
+)
+
+
+def name_boards(question: str) -> str:
+    """Turn a job board's address into words, "greenhouse board acme", so the model can use it."""
+    return _BOARD.sub(
+        lambda m: f"{(m['greenhouse'] or m['lever'] or m['ashby']).lower()} board {m['token']}",
+        question,
+    )
+
+
 def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str:
-    fields = believable_facts((job.structured_fields or {}).get("fields") or {})
-    shown = {
-        k: v
-        for k, v in fields.items()
-        if k not in ("preferred_skills",) and v not in (None, [], "")
-    }
+    shown = {k: v for k, v in posting_facts(job).items() if v not in (None, [], "")}
     lines = [f"Job{f' #{rank}' if rank else ''}: {job.title} at {job.company.name}"]
     if job.location:
         lines.append(f"Location: {job.location}")
@@ -63,7 +74,11 @@ def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str
         lines.append(
             "Facts read from the posting: " + "; ".join(f"{k}={v}" for k, v in shown.items())
         )
-    if assessment is not None and assessment.fit_score is not None:
+    if assessment is not None and not assessment.filter_passed:
+        # An older score would say "a great fit" about a job the user's rules hide (CH-338).
+        reasons = (assessment.filter_results or {}).get("reasons") or ["no reason was saved"]
+        lines.append(f"Hidden by the person's own rules: {'; '.join(map(str, reasons))}")
+    elif assessment is not None and assessment.fit_score is not None:
         lines.append(f"Fit score: {assessment.fit_score:.0f} out of 100")
         if assessment.explanation:
             lines.append(f"Why: {assessment.explanation}")
@@ -124,7 +139,9 @@ def ask(
     request = LLMRequest(
         prompt=render(
             load_prompt(PROMPT_NAME, PROMPT_VERSION),
-            question=personal_text(question, name, aliases, contact_remover(session, firsts=True)),
+            question=personal_text(
+                name_boards(question), name, aliases, contact_remover(session, firsts=True)
+            ),
             context=context,
         ),
         tier=PrivacyTier.PERSONAL,
@@ -156,6 +173,11 @@ def ask(
             proposal_id = propose_source_change(session, parsed.source).id
         elif parsed.rubric is not None:
             proposal_id = propose_rubric_change(session, parsed.rubric).id
+        elif parsed.dropped:
+            raise ProposalError(
+                "the suggestion could not be read. Ask again, or change it yourself on the Profile "
+                "page."
+            )
     except (ProposalError, ProfileFileError) as problem:
         reply = f"{reply}\n\n(Not suggested: {problem})"
     session.add_all(

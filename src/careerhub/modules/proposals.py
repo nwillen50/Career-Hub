@@ -30,9 +30,12 @@ from sqlalchemy.orm import Session
 from careerhub.core.files import free_backup_name, write_private
 from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
+from careerhub.core.names import company_key
 from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.jobs.find_boards import BOARD_URLS
+from careerhub.modules.jobs.places import parse_place, place_key
+from careerhub.modules.jobs.several import looks_like_several
 from careerhub.profile.files import (
     ProfileFileError,
     parse_yaml,
@@ -80,7 +83,10 @@ class PreferenceChange(BaseModel):
             self.value = " ".join(self.value.split())
             if not self.value or len(self.value) > MAX_VALUE_CHARS:
                 raise ValueError("the value must be 1 to 100 characters")
-        elif self.action != "set" or not isinstance(self.value, bool):
+            return self
+        if self.value in ("true", "false"):  # written as a text by the model
+            self.value = self.value == "true"
+        if self.action != "set" or not isinstance(self.value, bool):
             raise ValueError("a work mode is changed with set and true or false")
         return self
 
@@ -172,23 +178,27 @@ class ConversationProposal(BaseModel):
     change: PreferenceChange | None = None
     source: SourceChange | None = None
     rubric: RubricChange | None = None
+    #: True when a suggestion came with the answer but could not be read (never set by the model).
+    dropped: bool = False
 
-    @field_validator("change", "source", "rubric", mode="before")
+    @model_validator(mode="before")
     @classmethod
-    def _drop_a_bad_suggestion(cls, value: Any, info: Any) -> Any:
+    def _drop_a_bad_suggestion(cls, data: Any) -> Any:
         """Keep the answer when the attached suggestion is malformed; only the suggestion goes."""
-        if value is None:
-            return None
+        if not isinstance(data, dict):
+            return data
         models: dict[str, type[BaseModel]] = {
             "change": PreferenceChange,
             "source": SourceChange,
             "rubric": RubricChange,
         }
-        model = models[info.field_name]
-        try:
-            return model.model_validate(value)
-        except ValidationError:
-            return None
+        kept, dropped = dict(data), False
+        for name, model in models.items():
+            try:
+                kept[name] = data.get(name) and model.model_validate(data[name])
+            except ValidationError:
+                kept[name], dropped = None, True
+        return {**kept, "dropped": dropped}
 
 
 def _current() -> dict[str, Any]:
@@ -233,14 +243,59 @@ def apply_change(data: dict[str, Any], change: PreferenceChange) -> dict[str, An
 
 
 def _show(value: Any) -> str:
-    return yaml.safe_dump(value, default_flow_style=True).strip().removesuffix("...").strip()
+    return (
+        yaml.safe_dump(value, default_flow_style=True, allow_unicode=True)
+        .strip()
+        .removesuffix("...")
+        .strip()
+    )
 
 
 def render_diff(old: dict[str, Any], new: dict[str, Any], key: str) -> str:
     """Show the one key that changes, before and after, in plain lines."""
-    before = (old.get("hard_constraints") or {}).get(key, "[]" if key in LIST_KEYS else True)
+    before: Any = (old.get("hard_constraints") or {}).get(key, [] if key in LIST_KEYS else True)
     after = (new.get("hard_constraints") or {}).get(key)
-    return f"hard_constraints.{key}\n- {_show(before)}\n+ {_show(after)}"
+    diff = f"hard_constraints.{key}\n- {_show(before)}\n+ {_show(after)}"
+    if key == "locations" and bool(before) != bool(after):
+        now = "Only jobs in these places are shown" if after else "Jobs anywhere are shown"
+        diff += f"\n{now} from then on."
+    return diff
+
+
+def _known_as(data: dict[str, Any], change: PreferenceChange) -> PreferenceChange:
+    """Name the item to remove as it is in the file: "Boston" means "Boston, MA" (CH-338).
+
+    The model doesn't see the list, so it can't know. Raises `ProposalError` when several fit.
+    """
+    items = _value(data, change.key)
+    if change.action != "remove" or not isinstance(items, list):
+        return change
+    wanted = str(change.value)
+    if wanted.casefold() in {str(item).casefold() for item in items}:
+        return change
+
+    def short(text: str) -> str | None:
+        if change.key == "excluded_companies":
+            return company_key(text)
+        return place_key(parse_place(text).city or text) if change.key == "locations" else None
+
+    # "Portland, ME" is not the "Portland, OR" on the list.
+    alike = [
+        str(item)
+        for item in items
+        if short(wanted) is not None
+        and short(str(item)) == short(wanted)
+        and ("," not in wanted or change.key != "locations")
+    ]
+    if len(alike) > 1:
+        raise ProposalError(f"several entries fit; say which one: {'; '.join(alike)}.")
+    return change.model_copy(update={"value": alike[0]}) if alike else change
+
+
+def _check_modes(new: dict[str, Any], change: PreferenceChange) -> None:
+    """Raise `ProposalError` if no way of working is left on: every job would be hidden."""
+    if change.key in MODE_KEYS and not any(_value(new, key) for key in MODE_KEYS):
+        raise ProposalError("it would turn off the last way of working, and so hide every job.")
 
 
 def _meaning(kind: str, body: str | None) -> object:
@@ -309,10 +364,14 @@ def _diff_now(proposal: Proposal) -> str | None:
 def propose(session: Session, change: PreferenceChange, now: datetime | None = None) -> Proposal:
     """Save a pending proposal for `change`, with its diff. Raises `ProposalError` if pointless."""
     now = now or utcnow()
+    if change.action == "add" and looks_like_several(change.key, str(change.value)):
+        raise ProposalError("that looks like several; ask for one at a time.")
     current = _current()
+    change = _known_as(current, change)
     new = apply_change(current, change)
     if _value(new, change.key) == _value(current, change.key):
         raise ProposalError("Your preferences already say that.")
+    _check_modes(new, change)
     try:
         Preferences.model_validate(new)
     except ValidationError:
@@ -383,6 +442,7 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
         raise ProposalError(
             "preferences.yaml has changed or has a problem, so the change was not applied."
         ) from None
+    _check_modes(new, change)
     if render_diff(current, new, change.key) != proposal.diff:
         proposal.diff = render_diff(current, new, change.key)
         session.commit()

@@ -47,6 +47,18 @@ class TailoringNotes(LenientAnswer):
     resume_suggestions: list[str] = Field(default_factory=list, max_length=5)
 
 
+class EmptyNotes(ValueError):
+    """An answer held no notes. The message never quotes the answer."""
+
+    safe_message = True
+
+
+def _has_notes(notes: TailoringNotes) -> None:
+    """Raise `EmptyNotes` for an answer with nothing to show, such as one in a wrapper (CH-338)."""
+    if not any(notes.model_dump().values()):
+        raise EmptyNotes("lead_with, gaps and resume_suggestions are all empty or missing")
+
+
 def resume_for_model(
     resume_text: str, name: str = "", aliases: Sequence[str] = (), hide: Hide | None = None
 ) -> str:
@@ -112,7 +124,12 @@ def tailor_job(
     )
     digest = hashlib.sha256(material.encode()).hexdigest()
     saved = assessment.tailoring or {}
-    if saved.get("prompt_version") == PROMPT_VERSION and saved.get("resume_sha256") == digest:
+    done = any((saved.get("notes") or {}).values())  # empty ones were saved before CH-338
+    if (
+        done
+        and saved.get("prompt_version") == PROMPT_VERSION
+        and saved.get("resume_sha256") == digest
+    ):
         return None
     # Only what is sent, not the digest: adding a contact must not pay for new notes (CH-324).
     hide = contact_remover(session)
@@ -123,6 +140,7 @@ def tailor_job(
             request_without_contacts(session, build_request(job, doc, resume, facts, hide)),
             TailoringNotes,
             routes,
+            check=_has_notes,
         )
     assessment.tailoring = {
         "notes": notes.model_dump(),

@@ -62,7 +62,7 @@ def topic_words(text: object) -> set[str]:
     }
 
 
-def _phrase(text: str) -> str:
+def phrase(text: str) -> str:
     """Return a field's name in a form that can be compared, common words included."""
     return " ".join(re.findall(r"[a-z0-9+#]+", drop_accents(text)))
 
@@ -89,7 +89,7 @@ def _reacted(session: Session) -> tuple[set[str], set[str], set[int]]:
         select(Feedback, Job).join(Job, Job.id == Feedback.job_id).where(Feedback.id.in_(newest))
     ):
         companies.add(job.company_id)
-        words = topic_words(role_focus(job)) | ({_phrase(role_focus(job))} - {""})
+        words = topic_words(role_focus(job)) | ({phrase(role_focus(job))} - {""})
         if reaction.reaction != "not_interested":
             liked |= words
         elif reaction.reason == "field":
@@ -127,7 +127,7 @@ def choose(
             continue
         if job.dedupe_key in already or (assessment.fit_score or 0) < min_score:
             continue
-        if (words | {_phrase(role_focus(job))}) & refused:
+        if (words | {phrase(role_focus(job))}) & refused:
             continue
         if words and not words & familiar:
             new_field.append((job, f"A different field from your top jobs: {role_focus(job)}."))

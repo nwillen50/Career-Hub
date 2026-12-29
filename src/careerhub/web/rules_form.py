@@ -13,7 +13,7 @@ from urllib.parse import parse_qs
 
 from sqlalchemy.orm import Session
 
-from careerhub.modules.jobs.places import city_country, parse_place, place_key, state_code
+from careerhub.modules.jobs.several import looks_like_several
 from careerhub.profile.edit import edited_preferences, read_text, version_of
 from careerhub.profile.files import (
     ProfileFileError,
@@ -53,43 +53,8 @@ _IN_FILE = {
 _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
 
 
-#: What may follow the comma in one company's name: "Acme, Inc.", "Acme, B.V."
-_LEGAL = re.compile(
-    r"(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|lp|llp|pllc|plc|pc|pbc|gmbh"
-    r"|ag|sa|se|nv|bv|ab|as|srl|spa|na|the|(?:pte|pvt|pty)\s*(?:ltd|limited)?)",
-    re.IGNORECASE,
-)
-#: Names with commas of their own: "Skadden, Arps, ... and Flom", "University of X, Berkeley".
-_ONE_NAME = re.compile(r"&|\band\b|\buniversity\b", re.IGNORECASE)
-#: Said beside a place, and no place itself.
-_BESIDE = re.compile(r"(?:remote|hybrid|on-?\s?site|\d{5}(?:-\d{4})?|.*\bbay area)", re.IGNORECASE)
 #: Names of the form's boxes that say what was asked about before (see `read_changes`).
 ASKED = {name: f"asked_{name}" for name in ("locations", "excluded_companies")}
-
-
-def _looks_like_several(name: str, item: str) -> bool:
-    """Say whether one line of a one-per-line box holds several places or companies (CH-314).
-
-    Saved as one place, "Boston, New York, Austin" would hide the jobs in Boston. "Boston, MA, USA",
-    "Rochester, New York" and "Acme, Inc." are one item each.
-    """
-    first, *rest = [part.strip() for part in item.split(",") if part.strip()] or [""]
-    if name == "excluded_companies":
-        plain = (re.sub(r"[./]", "", part) for part in rest)
-        return not _ONE_NAME.search(item) and any(not _LEGAL.fullmatch(part) for part in plain)
-    if name != "locations":
-        return False
-    metro = {"new york", "new york city", "nyc", "brooklyn", "manhattan", "queens", "bronx"}
-    one = place_key(first)
-    for part in rest:
-        two = place_key(part)
-        same = one == two or {one, two} <= metro
-        if city_country(part) is None or _BESIDE.fullmatch(part) or same:
-            continue
-        a_region = state_code(part) is not None or parse_place(part).country is not None
-        if city_country(first) or not a_region:  # but "Rochester, New York" is one place
-            return True
-    return False
 
 
 def parse_preferences(text: str | None) -> Preferences:
@@ -147,7 +112,7 @@ def read_changes(
             new = [item for item in value if item not in known]
             # Asked once: a name may really have such commas, so the same text saves the next time.
             asked = many_lines(typed.get(ASKED.get(name, ""), "")) == text
-            several = next((item for item in new if _looks_like_several(name, item)), None)
+            several = next((item for item in new if looks_like_several(name, item)), None)
             if several and not asked:
                 errors[name] = (
                     f"\u201c{several}\u201d looks like several. Put each on its own line, or press "

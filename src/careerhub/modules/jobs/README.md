@@ -27,6 +27,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `ingest`, `adapters` | The shared fetch-and-store routine and the adapter registry | CH-93 | Built |
 | `targets` | The list of companies you follow (`hub targets`) | CH-97 | Built |
 | `places` | Location text into city, region, and country; no model call | CH-120 | Built |
+| `several` | `looks_like_several`: one line that names two places or companies, for the rules form and the conversation | CH-338 | Built |
 | `visa` | Work-visa flags for jobs abroad (advice only) | CH-122 | Built |
 | `age` | How old a posting is and how close its deadline is, for the small ranking nudges (ADR-0036, ADR-0049) | CH-81, CH-243 | Built |
 | `reactions` | Interested, not interested, applied; undo | CH-140 | Built |

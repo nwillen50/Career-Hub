@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Feedback, InterestAnswer, Job
-from careerhub.modules.jobs.explore import role_focus, topic_words
+from careerhub.modules.jobs.explore import phrase, role_focus, topic_words
 from careerhub.profile.models import ProfileDoc
 
 #: How many liked jobs must share a field before it is suggested.
@@ -55,16 +55,27 @@ def _liked_topics(session: Session) -> dict[str, set[int]]:
     return found
 
 
+def _covers(stated: str, topic: str) -> bool:
+    """Say whether a stated interest already includes `topic`: "robotics", "medical robotics".
+
+    "Data science" has one telling word, "science", and doesn't include climate science (CH-338).
+    """
+    words = topic_words(stated)
+    if words == {"science"}:
+        return f" {phrase(stated)} " in f" {phrase(topic)} "
+    return bool(words) and words <= topic_words(topic)
+
+
 def suggestions(session: Session, stated: Iterable[str]) -> list[Suggestion]:
     """Return fields to ask about, the most liked first."""
     answered = {row.topic for row in session.scalars(select(InterestAnswer))}
-    known = [topic_words(text) for text in (*stated, *confirmed_interests(session))]
+    known = [*stated, *confirmed_interests(session)]
     found = [
         Suggestion(topic, len(jobs))
         for topic, jobs in _liked_topics(session).items()
         if len(jobs) >= ENOUGH_JOBS
         and topic not in answered
-        and not any(words and words <= topic_words(topic) for words in known)
+        and not any(_covers(text, topic) for text in known)
     ]
     return sorted(found, key=lambda s: (-s.jobs, s.topic))[:MAX_SUGGESTIONS]
 
