@@ -34,6 +34,17 @@ _TITLES = frozenset(
 _COURTESY = frozenset("dr prof mr mrs ms".split())
 #: Small words inside a last name: "Ana de la Cruz" is never called "Ana de".
 _PARTICLES = frozenset("de la del der den van von da di du dos das bin ibn al el le y e".split())
+#: What stands after a name and a comma in a list, and is no first name: "Di Lee, Recruiter".
+_NO_FIRST_NAME = frozenset(
+    "recruiter recruiting engineer engineering manager management analyst analytics scientist "
+    "science professor lecturer teacher director founder cofounder ceo cto coo cfo partner "
+    "associate assistant consultant consulting designer design developer lead head president vice "
+    "chief officer student intern team hiring talent people hr sales marketing product project "
+    "program software hardware data research researcher investment finance financial operations "
+    "business law legal attorney lawyer counsel doctor nurse editor writer architect specialist "
+    "coordinator advisor adviser owner staff senior junior principal new york city university "
+    "college school department".split()
+)
 _QUOTED = re.compile(r"[(\"\u201c\u2018']\s*([^\W\d_]{2,20})\s*[)\"\u201d\u2019'](?!\w)")
 #: First names that are everyday words, so a sentence must show that a person is meant.
 _WORDS_TOO = frozenset(
@@ -41,8 +52,11 @@ _WORDS_TOO = frozenset(
     "miles page chance summer autumn rose lily ivy ray jean".split()
 )
 _MONTHS = frozenset("may june april august".split())
-#: Months only with a day or a year after them: "Jan 15", but "ask Jan" and "is Jan nice?".
+#: Months only beside a number or a word of time: "Jan 15", "closes in Jan", but not "ask Jan".
 _SHORT_MONTHS = frozenset(("jan", "jun"))
+_BEFORE_A_MONTH = re.compile(
+    r"\b(?:in|by|since|until|till|before|after|early|mid|late)[\s-]+$", re.IGNORECASE
+)
 #: What a person does. Only these also tell the name May from the month.
 _ACTS = (
     r"said|says|told|tells|referred|refers|mentioned|mentions|introduced|knows|works|worked"
@@ -155,6 +169,16 @@ def name_pairs(name: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys((f, last) for f in firsts for last in lasts if f != last))
 
 
+def _can_be_first_name(text: str) -> bool:
+    """Say whether what follows a comma can be a first name, and is no title, job or place."""
+    words = text.split(",")[0].split()
+    return (
+        0 < len(words) < 3
+        and all(word[0].isupper() and not word[1:].isupper() or len(word) == 1 for word in words)
+        and not any(_is_title(word) or word.lower() in _NO_FIRST_NAME for word in words)
+    )
+
+
 @dataclass
 class People:
     """The people whose names stay here, prepared once for a text."""
@@ -173,9 +197,12 @@ class People:
             words, nicknames = _words(name)
             people.pairs += name_pairs(name)
             # The import keeps "Garcia Lopez, Miguel", which looks like "Di Lee, Recruiter", as it
-            # is. Here the other reading costs nothing, and without it the name would be sent.
+            # is. Here the other reading is tried too, or the name would be sent.
             left, _, right = normalize(name).partition(",")
-            if len(left.split()) > 1 and right.split() and not _is_title(right.split()[0]):
+            if len(left.split()) > 1 and _can_be_first_name(right):
+                # As it is stored, before any part: else "Lopez, Miguel" goes and "Garcia" stays.
+                *small, last = left.split()
+                people.whole.append((*small, f"{last},", *right.split(",")[0].split()))
                 turned = f"{right.split(',')[0]} {left}"
                 # Only pairs that end in it: "Jane Smith, Software Engineer" has no Mr. Engineer.
                 lasts = set(left.split())
@@ -222,7 +249,8 @@ def remove_people(
             return found[0]
         acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
         spoken = before and not _WEAK.match(before)  # "ask Priya", not only "is Priya"
-        company = re.match(r"\s+&\s+[A-Z]", text[found.end("name") :])  # "is Johnson & Johnson"
+        # "Is Johnson & Johnson hiring?", but not "Is Priya & Marta's team hiring?"
+        company = re.match(r"\s+&\s+[A-Z]\w*(?!['\u2019\w])", text[found.end("name") :])
         alone = not before or company
         if (
             alone
@@ -238,9 +266,12 @@ def remove_people(
             return found[0]
         if not shown and word in employers:
             return found[0]
-        if not (before or after) and word in _WORDS_TOO | _MONTHS | _SHORT_MONTHS | _PLACES_TOO:
+        if not (before or after) and word in _WORDS_TOO | _MONTHS | _PLACES_TOO:
             return found[0]
-        if word in _SHORT_MONTHS and re.match(r"\s+\d", text[found.end("name") :]):
+        if word in _SHORT_MONTHS and (
+            re.match(r"\.?\s*[\d/]", text[found.end("name") :])
+            or (not before and _BEFORE_A_MONTH.search(text[: found.start("name")]))
+        ):
             return found[0]
         spoken_to = _SPOKEN_TO.match(before) is not None
         if word in _MONTHS and not (acts or after[1:] == "s"):
