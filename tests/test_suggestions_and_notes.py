@@ -10,12 +10,12 @@ import pytest
 from sqlalchemy.orm import Session
 
 from careerhub.core.migrate import migrate
-from careerhub.core.models import Assessment, Company, Feedback, Job, Source, utcnow
+from careerhub.core.models import Assessment, Company, Feedback, Job, Proposal, Source, utcnow
 from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
-from careerhub.modules.conversation import ask, build_context
+from careerhub.modules.conversation import ask, build_context, name_boards
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.interests import suggestions
 from careerhub.modules.jobs.scoring import facts_line
@@ -23,6 +23,7 @@ from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.proposals import PreferenceChange, ProposalError, accept, propose
 from careerhub.profile.files import load_preferences, preferences_path
 from careerhub.profile.models import ProfileDoc
+from careerhub.web.job_detail import tailoring_notes
 
 NOTES = {"lead_with": ["Your Python tool"], "gaps": ["No SQL"], "resume_suggestions": ["Reorder"]}
 
@@ -210,3 +211,114 @@ def test_three_waiting_suggestions_cannot_turn_every_way_of_working_off(session:
 def test_the_first_place_says_that_other_places_go(session: Session) -> None:
     proposal = propose(session, change("locations", "add", "Boston, MA"))
     assert "Only jobs in these places" in (proposal.diff or "")
+
+
+@pytest.mark.parametrize("odd", ["", {}, [], False])
+def test_an_empty_suggestion_does_not_lose_the_answer(session: Session, odd: Any) -> None:
+    reply = json.dumps({"answer": "It fits.", "change": odd, "source": None, "rubric": None})
+    model = FakeProvider("m", replies=[reply, reply])
+    result = ask(session, Router([model]), ["m"], "Why is this first?", "", "Robin Sample", [])
+    assert (result.ok, result.text, len(model.requests)) == (True, "It fits.", 1)
+
+
+@pytest.mark.parametrize("odd", ["null", "none", {"key": None, "action": None, "value": None}])
+def test_no_suggestion_in_other_words_adds_no_failure_note(session: Session, odd: Any) -> None:
+    result, _ = chat(session, "Why is this first?", {"answer": "It fits.", "change": odd})
+    assert result.text == "It fits."
+
+
+@pytest.mark.parametrize("end", [".", ".)"])
+def test_a_board_link_at_the_end_of_a_sentence_is_named(end: str) -> None:
+    link = "https://boards.greenhouse.io/acmerobotics"
+    assert "greenhouse board acmerobotics" in name_boards(f"Please follow {link}{end}")
+
+
+def test_an_embed_link_is_not_the_board_embed() -> None:
+    named = name_boards("Follow https://boards.greenhouse.io/embed/job_board?for=acme")
+    assert "board embed" not in named
+
+
+def test_an_old_waiting_suggestion_with_two_places_is_not_accepted(session: Session) -> None:
+    """Saved before CH-338, so propose() never looked at it."""
+    preferences_path().write_text('hard_constraints:\n  locations: ["Boston, MA"]\n')
+    old = Proposal(
+        kind="preference_change", title="Add", origin="conversation", target="preferences",
+        body=change("locations", "add", "Austin, Denver").model_dump_json(),
+        diff="hard_constraints.locations\n- ['Boston, MA']\n+ ['Boston, MA', 'Austin, Denver']",
+    )  # fmt: skip
+    session.add(old)
+    session.commit()
+    with pytest.raises(ProposalError):
+        accept(session, old.id)
+
+
+@pytest.mark.parametrize(
+    ("value", "place"),
+    [
+        ("California and Texas", "Austin, TX"),
+        ("California, Texas", "Austin, TX"),
+        ("Boston & Austin", "Austin, TX"),
+        ("Boston / New York", "Boston, MA"),
+        ("Boston and Portland", "Boston, MA"),
+        ("NYC and SF", "New York, NY"),
+        ("Seattle, Portland", "Seattle, WA"),
+        ("Germany and France", "Berlin, Germany"),
+        ("Boston, Cambridge", "Boston, MA"),
+    ],
+)
+def test_two_places_in_other_forms_do_not_hide_both(
+    session: Session, value: str, place: str
+) -> None:
+    preferences_path().write_text("hard_constraints:\n  remote_ok: true\n")
+    try:
+        accept(session, propose(session, change("locations", "add", value)).id)
+    except ProposalError:
+        return
+    saved = load_preferences()
+    assert saved
+    result = apply_filters(make_job(session, "Analyst", place), None, saved.hard_constraints)
+    assert result.passed, result.reasons
+
+
+@pytest.mark.parametrize(
+    ("saved", "asked"),
+    [
+        ("Boston, MA", "Boston, Massachusetts"),
+        ("Boston", "Boston, MA"),
+        ("New York, NY", "NYC"),
+        ("Washington, DC", "Washington DC"),
+    ],
+)
+def test_removing_a_place_spelled_another_way(session: Session, saved: str, asked: str) -> None:
+    preferences_path().write_text(f'hard_constraints:\n  locations: ["{saved}"]\n')
+    assert propose(session, change("locations", "remove", asked)).status == "pending"
+
+
+@pytest.mark.parametrize(
+    "name", ["Acme, S.A.S.", "Acme, Oy", "Acme, K.K.", "Acme, S.L.", "Acme, KG"]
+)
+def test_a_company_with_a_foreign_legal_ending_is_one(session: Session, name: str) -> None:
+    assert propose(session, change("excluded_companies", "add", name)).status == "pending"
+
+
+def test_old_empty_notes_are_shown_as_no_notes(session: Session) -> None:
+    empty = {"notes": {"lead_with": [], "gaps": [], "resume_suggestions": []}}
+    assert not tailoring_notes(Assessment(tailoring=empty))
+
+
+def test_a_stated_applied_data_science_is_not_asked_about_again(session: Session) -> None:
+    for _ in range(3):
+        job = make_job(session, "Analyst", "Boston, MA", role_focus="data science")
+        session.add(Feedback(job_id=job.id, reaction="interested"))
+    session.commit()
+    assert suggestions(session, ["applied data science"]) == []
+
+
+@pytest.mark.parametrize(
+    "place",
+    ["Washington, DC", "New York, New York", "Ontario, California", "Georgia, United States",
+     "Dallas/Fort Worth", "London, Shoreditch", "Boston / Remote", "Toronto, Ontario, Canada",
+     "Bosnia and Herzegovina", "Singapore, Singapore", "Portland, OR"],
+)  # fmt: skip
+def test_one_place_in_other_forms_is_not_refused(session: Session, place: str) -> None:
+    assert propose(session, change("locations", "add", place)).status == "pending"

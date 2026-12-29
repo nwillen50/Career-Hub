@@ -52,7 +52,7 @@ class Answer:
 #: A public job board's address. Links are removed from a question, and with it the board's name.
 _BOARD = re.compile(
     r"(?:https?://)?(?:(?:job-)?boards\.(?P<greenhouse>greenhouse)\.io|jobs\.(?P<lever>lever)\.co"
-    r"|jobs\.(?P<ashby>ashby)hq\.com)/(?P<token>[\w-]{2,60})(?![\w.@-])\S*",
+    r"|jobs\.(?P<ashby>ashby)hq\.com)/(?!embed\b)(?P<token>[\w-]{2,60})(?![\w@-]|\.\w)\S*",
     re.IGNORECASE,
 )
 

@@ -12,13 +12,40 @@ from careerhub.modules.jobs.places import city_country, parse_place, place_key, 
 #: What may follow the comma in one company's name: "Acme, Inc.", "Acme, B.V."
 _LEGAL = re.compile(
     r"(?:inc|incorporated|llc|ltd|limited|corp|corporation|co|company|lp|llp|pllc|plc|pc|pbc|gmbh"
-    r"|ag|sa|se|nv|bv|ab|as|srl|spa|na|the|(?:pte|pvt|pty)\s*(?:ltd|limited)?)",
+    r"|sas|sarl|sl|oy|oyj|kk|kg|ag|sa|se|nv|bv|ab|as|srl|spa|na|the|(?:pte|pvt|pty)\s*(?:ltd|limited)?)",
     re.IGNORECASE,
 )
 #: Names with commas of their own: "Skadden, Arps, ... and Flom", "University of X, Berkeley".
 _ONE_NAME = re.compile(r"&|\band\b|\buniversity\b", re.IGNORECASE)
 #: Said beside a place, and no place itself.
 _BESIDE = re.compile(r"(?:remote|hybrid|on-?\s?site|\d{5}(?:-\d{4})?|.*\bbay area)", re.IGNORECASE)
+
+
+#: Places with a joining word in their own name, and two cities that are one place.
+_ONE_PLACE = re.compile(
+    r"trinidad and tobago|newfoundland and labrador|bosnia and herzegovina|antigua and barbuda"
+    r"|turks and caicos.*|(?:st|saint) (?:kitts and nevis|vincent and the grenadines)|tyne and wear"
+    r"|brighton and hove|sao tome and principe|dumfries and galloway|perth and kinross"
+    r"|dallas fort worth|minneapolis (?:and )?(?:st|saint) paul|raleigh (?:and )?durham.*"
+)
+#: Cities that share their name with others, so the list of well-known cities leaves them out.
+_MANY_OF_THAT_NAME = frozenset({"portland", "cambridge", "columbus", "richmond", "aurora"})
+_SHORT = frozenset({"nyc", "sf", "la", "dc"})
+
+
+def _joined(item: str) -> bool:
+    """Say whether words or signs join places: "Boston & Austin", "California and Texas"."""
+    parts = [p.strip() for p in re.split(r"\s+(?:and|or)\s+|\s*[&/|+]\s*", item, flags=re.I)]
+    whole = " ".join(re.findall(r"\w+", place_key(item)))
+    if len(parts) < 2 or not all(parts) or _ONE_PLACE.fullmatch(whole):
+        return False
+    heads = [part.split(",")[0].strip() for part in parts]
+    if any(_BESIDE.fullmatch(head) for head in heads):
+        return False  # "Boston / Remote"
+    if any(city_country(head) or place_key(head) in _SHORT for head in heads):
+        return True
+    places = [parse_place(head) for head in heads]
+    return all(place.region or place.country for place in places)
 
 
 def looks_like_several(name: str, item: str) -> bool:
@@ -30,10 +57,8 @@ def looks_like_several(name: str, item: str) -> bool:
     """
     if name in ("locations", "excluded_companies") and ";" in item:
         return True
-    if name == "locations":
-        joined = re.split(r"\s+(?:and|or)\s+", item.strip())
-        if len(joined) > 1 and all(city_country(part.split(",")[0]) for part in joined):
-            return True
+    if name == "locations" and _joined(item):
+        return True
     first, *rest = [part.strip() for part in item.split(",") if part.strip()] or [""]
     if name == "excluded_companies":
         plain = (re.sub(r"[./]", "", part) for part in rest)
@@ -50,4 +75,11 @@ def looks_like_several(name: str, item: str) -> bool:
         a_region = state_code(part) is not None or parse_place(part).country is not None
         if city_country(first) or not a_region:  # but "Rochester, New York" is one place
             return True
+    if len(rest) == 1 and one != place_key(rest[0]) and len(rest[0]) > 2:
+        if city_country(first) and place_key(rest[0]) in _MANY_OF_THAT_NAME:
+            return True  # "Seattle, Portland"
+        here, there = parse_place(first), parse_place(rest[0])
+        if here.city is None and there.city is None and one != "ontario":  # a city in California
+            # "California, Texas" and "Germany, France", but not "Georgia, United States"
+            return bool(here.region) == bool(there.region)
     return False
