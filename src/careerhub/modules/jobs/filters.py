@@ -33,6 +33,7 @@ from careerhub.modules.jobs.places import (
     country_matches,
     drop_accents,
     may_be_in,
+    names_no_place,
     parse_place,
     parse_places,
     place_key,
@@ -120,7 +121,8 @@ BUILT_IN_PLACES = (
 _BESIDE_BOSTON = ("cambridge", "somerville", "brookline")
 #: A title that says the job is remote, but not "Remote Sensing Engineer".
 _REMOTE_TITLE = re.compile(
-    r"\b(?:remote\b(?![ -](?:sens|control|monitor|operat|access|desktop|support|pilot|vehicle))"
+    r"(?<!\bnot )(?<!\bno )(?<!\bnon[ -])\b(?:remote\b"
+    r"(?![ -](?:site|sens|control|monitor|operat|access|desktop|support|pilot|vehicle))"
     r"|work from home\b)",
     re.I,
 )
@@ -477,7 +479,10 @@ def _could_include(place: Place, wanted: Place) -> bool:
     if home is None:
         return True  # which country the wanted city is in isn't known either
     if place.country is None:
-        return place.region is None or may_be_in(place, home)
+        if place.region is None:  # "Hybrid", but not "Austin, TX (Remote)" for an onsite job
+            return names_no_place(place.text)
+        states = {code for p in (wanted, place) if (code := state_code(p.region)) is not None}
+        return may_be_in(place, home) and len(states) < 2
     here, there = state_code(place.region), state_code(wanted.region)
     return place.country == home and (here is None or there is None or here == there)
 
@@ -636,7 +641,10 @@ def _eligibility(
             broken = high if high and _in_window(me.graduation, low, None) else low
             # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
             year_only = high is not None and high == date(me.graduation.year, 1, 1)
-            if broken == high and year_only:
+            january = re.search(
+                r"\bjan|\b0?1/", posting, re.IGNORECASE
+            )  # the posting says so itself
+            if broken == high and year_only and not january:
                 uncertain.append("targets a graduation window; its last year is yours")
             elif states_year(posting, broken):
                 reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")

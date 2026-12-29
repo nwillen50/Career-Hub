@@ -275,6 +275,23 @@ def parse_place(text: str) -> Place:
     return Place(original, city=city)
 
 
+def _is_abroad(code: str, others: list[str]) -> bool:
+    """Say whether a code that is also a state's is a country, by the other parts of the place.
+
+    "Toronto, ON, CA", "Bangalore, Karnataka, IN" and "CA, Canada" are abroad.
+    """
+    return any(
+        code in (city_country(part), _BY_NAME.get(part.lower()))
+        or (code == "CA" and _province_code(part) is not None)
+        for part in others
+    )
+
+
+def names_no_place(text: str) -> bool:
+    """Say whether a location only tells how the work is done: "Remote", "Hybrid", "On-site"."""
+    return not re.search(r"\w", _NOT_A_PLACE.sub("", _REMOTE.sub("", text)))
+
+
 def _parse_remote(original: str, parts: list[str]) -> Place:
     """Read "Remote", "Remote - EU", "Remote (Germany)", "Remote, US"."""
     for part in parts:
@@ -282,8 +299,8 @@ def _parse_remote(original: str, parts: list[str]) -> Place:
             return Place(original, region=REGIONS[part.lower()], remote=True)
         code = _country_of(part)
         if code and len(part) == 2 and code != "US" and _state_code(part):
-            home = city_country(parts[parts.index(part) - 1]) if parts.index(part) else None
-            if home != code:  # "Denver, CO (Remote)", "Remote (CA, NY)" (CH-343)
+            if not _is_abroad(code, [other for other in parts if other is not part]):
+                # "Denver, CO (Remote)", "Remote (CA, NY)" (CH-343)
                 return Place(original, region=_state_code(part), remote=True)
         if code:
             return Place(original, country=code, remote=True)
