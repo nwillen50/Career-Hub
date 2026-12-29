@@ -80,7 +80,7 @@ def test_a_preset_override_needs_https_unless_it_points_at_this_machine() -> Non
         )
     Settings.model_validate({"preset_overrides": {"claude-haiku": {"base_url": "https://x.com"}}})
     Settings.model_validate(
-        {"preset_overrides": {"ollama": {"base_url": "http://localhost:11434/v1"}}}
+        {"preset_overrides": {"local-8b": {"base_url": "http://localhost:11434/v1"}}}
     )
 
 

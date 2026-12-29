@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Base, Job, Source
 from careerhub.llm import Router
 from careerhub.modules.jobs.evals import EvalError
-from careerhub.modules.jobs.rank_evals import _run_one, require_unique_ids
+from careerhub.modules.jobs.manual import without_people
+from careerhub.modules.jobs.rank_evals import _run_one, people_in, require_unique_ids
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.profile.models import HardConstraints, ProfileDoc
 from careerhub.profile.rubric import Rubric
@@ -100,6 +101,7 @@ def load_pairs(path: Path) -> list[Pair]:
 
 
 def run_pair_eval(
+    known: Session,
     router: Router,
     pairs: Sequence[Pair],
     doc: ProfileDoc,
@@ -108,13 +110,17 @@ def run_pair_eval(
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
 ) -> PairReport:
-    """Score both postings of every pair and check each pair's rule."""
+    """Score both postings of every pair and check each pair's rule.
+
+    `known` is the user's own database: the scratch one the eval runs in has no contacts, so their
+    names are taken from there, and removed from the postings, the profile and the rubric (CH-324).
+    """
     engine = create_engine("sqlite://")  # in memory: this data never reaches the user's database
     Base.metadata.create_all(engine)
     report = PairReport()
     with Session(engine) as session:
         source = Source(kind="eval", name="eval", url="eval://pairs", status="approved")
-        session.add(source)
+        session.add_all([source, *people_in(known)])
         session.commit()
         postings = {
             f"{pair.id}:{side}": getattr(pair, side) for pair in pairs for side in ("a", "b")
@@ -123,7 +129,14 @@ def run_pair_eval(
             session,
             source,
             [
-                NormalizedJob(p.company, key, p.title, f"eval://{key}", p.location, p.text)
+                NormalizedJob(
+                    p.company,
+                    key,
+                    p.title,
+                    f"eval://{key}",
+                    p.location,
+                    without_people(known, p.text),
+                )
                 for key, p in postings.items()
             ],
         )
