@@ -397,7 +397,9 @@ def _under_headings(text: str) -> str:
         above = original[number - 1] if number else ""
         if _BIRTH_HEADING.search(above) and not re.search(r"[\d:|]", above):
             lines[number] = re.sub(
-                _DATE, lambda m: m[0] if _AFTER_BIRTH.search(m[0]) else "[birth date]", line
+                rf"(?<![\w*-]){_DATE}",  # not from the end of an ID: "N4105 05/18/2004"
+                lambda m: m[0] if _AFTER_BIRTH.search(m[0]) else "[birth date]",
+                line,
             )
     return "\n".join(lines)
 

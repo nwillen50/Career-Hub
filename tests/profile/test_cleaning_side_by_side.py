@@ -109,3 +109,9 @@ def test_someone_who_lives_at_jane_street_does_not_say_so() -> None:
         "I live at [address], near the river"
     )
     assert "2025 Jane Street" in redact_address("Summer 2025 Jane Street, Intern")
+
+
+def test_a_birth_date_right_after_an_id_goes_whole() -> None:
+    text = "Name SSN Date of Birth\nMaya Lindgren ***-**-3045 05/18/2004\nCS 101 A"
+    left = transcript_text(text, "Maya Lindgren")
+    assert not any(part in left for part in ("3045", "2004", "05/18")) and "CS 101 A" in left
