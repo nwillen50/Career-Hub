@@ -241,7 +241,8 @@ def _address_or_keep(match: re.Match[str]) -> str:
     street.
     """
     found = match.group(0)
-    if re.match(r"\d+[A-Za-z]?[ \t]*\n", found):
+    decimal = re.search(r"\d[./]$", match.string[: match.start()][-2:])
+    if re.match(r"\d+[A-Za-z]?[ \t]*\n", found) and (decimal or found.count("\n") > 1):
         return found  # "GPA 3.87", then "Experience" and "Jane Street" on lines of their own
     if _PRIZE.search(found) or _NOT_A_STREET.search(found):
         return found
@@ -364,20 +365,24 @@ def _under_headings(text: str) -> str:
     looked for in the line below the headings.
     """
     lines = text.split("\n")
-    private: set[int] = set()
+    private: set[int] = set()  # the columns under a private heading, `width` cells to a row
     width = 0
     for number, line in enumerate(lines):
-        cells = line.split(" | ")
-        found = {i for i, c in enumerate(cells) if _PRIVATE_HEADING.fullmatch(c.strip())}
-        if len(cells) > 1 and found and not re.search(r"\d", line):
-            private, width = found, len(cells)
-        elif private and len(cells) == width:
-            lines[number] = " | ".join("[id]" if i in private else c for i, c in enumerate(cells))
-        else:
-            private = set()
-            above = lines[number - 1] if number else ""
-            if _BIRTH_HEADING.search(above) and not re.search(r"[\d:|]", above):
-                lines[number] = re.sub(_DATE, "[birth date]", line)
+        cells = re.split(r" \|(?: |$)", line)  # an empty last cell leaves "a | b |"
+        headings = {i for i, cell in enumerate(cells) if _PRIVATE_HEADING.fullmatch(cell.strip())}
+        has_digit = re.search(r"\d", line) is not None
+        if private and len(cells) == width and has_digit:
+            lines[number] = " | ".join(
+                "[id]" if i in private and re.search(r"\d", cell) else cell
+                for i, cell in enumerate(cells)
+            )
+            continue
+        # A row without a digit is a heading, also that of the next table ("Course | Grade").
+        private = headings if len(cells) > 1 and not has_digit else set()
+        width = len(cells)
+        above = lines[number - 1] if number else ""
+        if _BIRTH_HEADING.search(above) and not re.search(r"[\d:|]", above):
+            lines[number] = re.sub(_DATE, "[birth date]", line)
     return "\n".join(lines)
 
 
