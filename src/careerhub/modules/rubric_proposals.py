@@ -16,7 +16,7 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from careerhub.core.files import free_backup_name
+from careerhub.core.files import free_backup_name, write_private
 from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.yamlfile import edit_yaml_text
@@ -26,7 +26,6 @@ from careerhub.modules.proposals import (
     RubricChange,
     declined_recently,
     same_pending,
-    write_whole,
 )
 from careerhub.profile.files import ProfileFileError, parse_yaml, read_profile_text
 from careerhub.profile.rubric import Rubric, rubric_path
@@ -190,7 +189,7 @@ def accept_rubric(session: Session, proposal: Proposal, when: datetime) -> Propo
         proposal.status = "accepted"
         proposal.decided_at = when
         session.flush()
-        write_whole(path, edit_yaml_text(original_text, new))
+        write_private(path, edit_yaml_text(original_text, new))
         session.commit()
     except OSError:
         session.rollback()

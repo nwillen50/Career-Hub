@@ -53,7 +53,7 @@ def suggest_week(
             else "every day is off in your working hours"
         )
         waiting = [Unplaced(task, why) for task in build_tasks(session, zone, plan, now)]
-        return WeekPlan(int(budget_hours * 60), unplaced=waiting)
+        return WeekPlan(round(budget_hours * 60), unplaced=waiting)
     horizon_start, horizon_end = windows[0].start, windows[-1].end
     busy: list[Interval] = []
     problems: list[str] = []
@@ -78,6 +78,6 @@ def suggest_week(
             problems.append(str(error))  # fall back to the other sources, and say so
     free = free_windows(busy, windows, plan.min_gap_minutes)
     tasks = build_tasks(session, zone, plan, now, free)
-    result = plan_week(tasks, free, int(budget_hours * 60), zone, plan.daily_share)
+    result = plan_week(tasks, free, round(budget_hours * 60), zone, plan.daily_share)
     result.problems.extend(problems)
     return result

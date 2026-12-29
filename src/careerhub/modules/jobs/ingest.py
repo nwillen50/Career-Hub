@@ -178,6 +178,7 @@ def ingest_source(
         note = _settle_empty_listing(session, source, label, client, check_gone, backstop_nights)
     elif source.config.get(STREAK_KEY):
         source.config = {k: v for k, v in source.config.items() if k not in _STREAK_KEYS}
+        session.commit()  # or the checks below would wait for the board with the database locked
     skipped = jobs.skipped if isinstance(jobs, Listing) else 0
     unread_ids = jobs.unread_ids if isinstance(jobs, Listing) else set()
     # A skipped posting with no id may be any job we already have, so nothing counts as missing.

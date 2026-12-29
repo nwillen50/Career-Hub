@@ -1,4 +1,4 @@
-"""Faults found by the Dec 29 night review (CH-333). Every name here is made up."""
+"""A contact's first name alone in a question (CH-333). Every name here is made up."""
 
 from __future__ import annotations
 

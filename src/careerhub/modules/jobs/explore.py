@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -163,9 +163,10 @@ def current_picks(
 ) -> list[tuple[Job, str]]:
     """Return up to `count` of the newest picks still worth showing on `today` (the user's day).
 
-    A pick must still pass the filters and be open, and not be handled or in `shown`, also not under
-    another posting of the same job. Picks older than yesterday's are gone: they are not news. A
-    caller that has `handled_job_ids` already passes them as `handled`.
+    A pick must still pass the filters and be open, with no deadline that has passed, and not be
+    handled or in `shown`, also not under another posting of the same job. Picks older than
+    yesterday's are gone: they are not news. A caller that has `handled_job_ids` already passes
+    them as `handled`.
     """
     newest = session.scalar(select(func.max(ExplorationPick.picked_on)))
     if newest is None or newest < today - SHOWN_FOR:
@@ -184,8 +185,11 @@ def current_picks(
         .order_by(ExplorationPick.id)
     )
     rows = session.execute(picked)
+    midnight = datetime.combine(today, time(), UTC)  # `today` is the user's day already
     return [
         (job, reason)
         for job, reason in rows
-        if not {job.id, job.duplicate_of_id} & hide and job.dedupe_key not in keys
+        if not {job.id, job.duplicate_of_id} & hide
+        and job.dedupe_key not in keys
+        and not deadline_passed(job, midnight, UTC)
     ][:count]

@@ -13,7 +13,6 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Any, Literal
 
 import yaml
@@ -360,13 +359,6 @@ def _pending(session: Session, proposal_id: int) -> Proposal:
     return proposal
 
 
-def write_whole(path: Path, text: str) -> None:
-    """Write `text` to `path` whole or not at all: a temporary file beside it, then a rename."""
-    temporary = path.with_name(path.name + ".tmp")
-    write_private(temporary, text)
-    os.replace(temporary, path)
-
-
 def accept(session: Session, proposal_id: int, now: datetime | None = None) -> Proposal:
     """Apply a pending proposal to preferences.yaml (keeping a backup copy), mark it accepted.
 
@@ -410,7 +402,7 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
         proposal.status = "accepted"
         proposal.decided_at = when
         session.flush()
-        write_whole(path, edit_yaml_text(original_text, new))
+        write_private(path, edit_yaml_text(original_text, new))
         session.commit()
     except OSError:
         session.rollback()

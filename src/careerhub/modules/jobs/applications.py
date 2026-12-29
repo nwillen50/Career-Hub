@@ -123,9 +123,8 @@ def track(
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
     stamped = application.applied_at
-    if stamped and was == "interested" and application.status == "applied":
-        if now - application.updated_at > SLIP_TIME:
-            application.applied_at = None
+    if was == "interested" and application.status in ("applied", "reached_out"):
+        _forget_old_date(application, now)
     elif stamped and application.status == "interested" and now - stamped < CORRECTION_TIME:
         application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
@@ -133,6 +132,15 @@ def track(
     if commit:
         session.commit()
     return application
+
+
+def _forget_old_date(application: Application, now: datetime) -> None:
+    """Drop the date of a mistaken "Applied" once the job has been Interested beyond a slip.
+
+    Called before the entry is changed: a change resets how long it has been Interested (CH-333).
+    """
+    if application.applied_at and now - application.updated_at > SLIP_TIME:
+        application.applied_at = None
 
 
 def _note_revival(session: Session, job_id: int, status: str) -> None:
@@ -278,6 +286,8 @@ def set_follow_up(session: Session, application_id: int, due: datetime | None) -
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    if application.status == "interested":
+        _forget_old_date(application, utcnow())
     application.follow_up_due = due
     session.commit()
     return application
@@ -288,6 +298,8 @@ def set_next_step(session: Session, application_id: int, text: str) -> Applicati
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    if application.status == "interested":
+        _forget_old_date(application, utcnow())
     application.next_step = " ".join(text.split())[:500] or None
     session.commit()
     return application

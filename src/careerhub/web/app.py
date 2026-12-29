@@ -191,6 +191,8 @@ TABS = (
 )
 #: Held while a model answers a question (the other pages don't wait for it).
 _ASKING = Lock()
+#: One "Check the effect" at a time: a second press waits, then reads the saved answers (CH-333).
+_CHECKING = Lock()
 NO_NAME = (
     "Put your own name in About you on the Profile page first, so it can be removed from what a "
     "model reads. Nothing was sent."
@@ -1217,7 +1219,7 @@ def create_app(
         """Run the ranking eval twice. Spends model calls, so only this button starts it."""
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
-        with open_session() as session:
+        with _CHECKING, open_session() as session:
             proposal = session.get(Proposal, proposal_id)
             if proposal is None or proposal.kind != RUBRIC_KIND or proposal.status != "accepted":
                 return HTMLResponse("Not found.", status_code=404)
