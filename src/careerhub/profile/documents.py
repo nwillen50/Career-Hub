@@ -61,6 +61,13 @@ _SPACES = re.compile(r"(?<![\\/])~|\\[,;: ]")
 _INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar print as nothing
 
 
+#: Resume templates name a fact by its command. Without it, "14 March 2004" and "mlindgren" could
+#: not be recognized and removed before a model reads the text (CH-342).
+_CV_BIRTH = re.compile(r"\\(?:dateofbirth|born|birthday)\s*\{([^{}]*)\}")
+_CV_ACCOUNT = re.compile(
+    r"\\(?:github|gitlab|linkedin|twitter|kaggle|medium|orcid|skype|telegram)\s*\{([^{}]*)\}"
+    r"|\\social\s*\[[^\]]*\]\s*\{([^{}]*)\}"
+)
 #: What LaTeX itself skips: old jobs kept in the file must not be taken for facts (CH-336).
 _COMMENT_BLOCK = re.compile(r"\\begin\{comment\}.*?(?:\\end\{comment\}|\Z)", re.DOTALL)
 #: What opens, turns and closes a condition. "\iff" is an arrow, and "\ifthenelse" closes itself.
@@ -163,6 +170,9 @@ def _accented(match: re.Match[str]) -> str:
 def latex_to_text(source: str) -> str:
     """Reduce LaTeX source to readable text: comments, commands, and braces removed."""
     text = _LINE_BREAK.sub("\n", _without_comments(source))
+    text = _CV_BIRTH.sub(r"\nDate of birth: \1\n", text)
+    # A link to the account: links are removed, whatever the username looks like.
+    text = _CV_ACCOUNT.sub(lambda m: f"\nhttps://example.com/{(m[1] or m[2]).strip()}\n", text)
     text = _ESCAPED.sub(r"\1", text)
     text = _ACCENT.sub(_accented, text)
     for command, letter in _SPECIAL.items():

@@ -236,10 +236,13 @@ def _phone_or_keep(match: re.Match[str]) -> str:
 def _address_or_keep(match: re.Match[str]) -> str:
     """Return the placeholder, or the words themselves when they only look like a street.
 
-    After a year, a line break or "Wall Street" means a resume entry ("Summer 2023 Intern", then
-    "St. Jude Children's Hospital" on the next line), not a house number and its street.
+    After a year, a line break, "Wall Street" or "Jane Street" means a resume entry ("Summer 2023
+    Intern", then "St. Jude Children's Hospital" on the next line), not a house number and its
+    street.
     """
     found = match.group(0)
+    if re.match(r"\d+[A-Za-z]?[ \t]*\n", found):
+        return found  # "GPA 3.87", then "Experience" and "Jane Street" on lines of their own
     if _PRIZE.search(found) or _NOT_A_STREET.search(found):
         return found
     before, after = match.string[: match.start()][-7:], match.string[match.end() :][:20]
@@ -257,7 +260,9 @@ def _address_or_keep(match: re.Match[str]) -> str:
         r"\s+(?:system|train|team|coach)", after, re.I
     ):
         return found
-    if _YEAR_FIRST.match(found) and ("\n" in found or found.endswith("Wall Street")):
+    if _YEAR_FIRST.match(found) and (
+        "\n" in found or found.endswith(("Wall Street", "Jane Street"))
+    ):
         return found
     return "[address]"
 
@@ -291,7 +296,7 @@ _ID_LABEL = (
 )
 # The value may be hidden in part ("***-**-6789") or written in groups ("900 12 3456").
 _LABELLED_ID = re.compile(
-    rf"(?i)\b({_ID_LABEL})\s*[:#]?\s*(?:"
+    rf"(?i)\b({_ID_LABEL})\s*[:#|]?\s*(?:"
     r"[A-Za-z]?\d{2,4}(?: \d{2,4}(?![\w.,/-])){1,3}"  # only short groups: "900123456 2023 Fall"
     r"|(?:[*\u2022x]{2,}[ -]?){0,3}[A-Za-z]{0,3}[\w-]*\d[\w-]*)"
 )
@@ -321,7 +326,7 @@ _LABELLED_DOB = re.compile(
 #: Labels that mean only a birth date, so part of one is enough ("Birthdate: 03/14", "Born: 2004").
 _PART_OF_DOB = re.compile(
     r"(?i)\b(date\s+of\s+birth|birth\s*date|d\.?o\.?b\.?|year\s+of\s+birth|born)\s{0,3}:\s{0,3}"
-    r"(?:\d{1,2}[/.-]\d{1,2}(?!\d)|[A-Za-z]{3,9}\.?\s\d{1,2}(?!\d)|\d{1,2}\s[A-Za-z]{3,9}\b"
+    r"(?:\d{1,2}[/.-]\d{1,2}(?!\d)|[A-Za-z]{3,9}\.?[\s-]\d{1,2}(?!\d)|\d{1,2}[\s-][A-Za-z]{3,9}\b"
     r"|(?:19|20)\d\d\b)"
 )
 _DOB_ABROAD = re.compile(
@@ -340,11 +345,40 @@ def redact_identity_numbers(text: str) -> str:
     """Remove ID numbers, birth dates, SSN-shaped numbers, and addresses (for transcripts)."""
     text = normalize(text).replace("\u00b7", ".")  # a middle dot is a date separator too
     text = re.sub(r"[ \t]{3,}", "   ", text)  # long runs of spaces make the ID pattern slow
+    text = _under_headings(text)
     text = _USERNAME.sub(lambda m: f"{m.group(1)}: [id]", text)
     text = _LABELLED_ID.sub(_id_or_keep, text)
     text = _redact_birth_and_ssn(text)
     text = _LONG_NUMBER.sub("[id]", text)
     return redact_address(text)
+
+
+_BIRTH_HEADING = re.compile(r"(?i)\b(?:date of birth|birth\s*date|d\.?o\.?b\.?)(?!\w)")
+_PRIVATE_HEADING = re.compile(rf"(?i)(?:{_ID_LABEL}|{_BIRTH_HEADING.pattern[4:]})")
+
+
+def _under_headings(text: str) -> str:
+    """Remove what stands under "Student ID" and "Date of Birth" in a table (CH-342).
+
+    A Word table is read as "a | b" lines. A PDF loses its columns, so there the birth date is
+    looked for in the line below the headings.
+    """
+    lines = text.split("\n")
+    private: set[int] = set()
+    width = 0
+    for number, line in enumerate(lines):
+        cells = line.split(" | ")
+        found = {i for i, c in enumerate(cells) if _PRIVATE_HEADING.fullmatch(c.strip())}
+        if len(cells) > 1 and found and not re.search(r"\d", line):
+            private, width = found, len(cells)
+        elif private and len(cells) == width:
+            lines[number] = " | ".join("[id]" if i in private else c for i, c in enumerate(cells))
+        else:
+            private = set()
+            above = lines[number - 1] if number else ""
+            if _BIRTH_HEADING.search(above) and not re.search(r"[\d:|]", above):
+                lines[number] = re.sub(_DATE, "[birth date]", line)
+    return "\n".join(lines)
 
 
 def _id_or_keep(match: re.Match[str]) -> str:

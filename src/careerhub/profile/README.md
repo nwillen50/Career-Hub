@@ -113,7 +113,8 @@ removed: your contacts' ("[contact]") and yours, with a middle name, a nickname,
 page loses emails and phone numbers too. In a question a contact's first name alone goes wherever it has a
 capital letter ("Is Priya a good referral?", CH-333), except inside a longer name ("San Francisco"). One that is also a word, a city or a month goes only where the
 sentence is about a person ("ask Grace"), and one that is part of a saved company's name stays where it may be the
-company ("How is Harvey?"). Without the capital, "is priya a good referral" is not caught. A username made of
+company ("How is Harvey?"). Without the capital, "is priya a good referral" is not caught.
+A bare last name ("Professor Raman") stays, and so does a birth date a PDF puts more than one line below its heading. A username made of
 your name ("jsample99") goes. A domain with a capital ("Booking.com") is an employer and stays, unless it has your
 name in it. List
 nicknames and handles in `profile.md` front matter under `aliases:` (for example `["Nick",

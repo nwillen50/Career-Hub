@@ -40,7 +40,7 @@ _WORDS_TOO = frozenset(
     "will mark grace chase hope faith joy rich art bill rob pat drew dawn frank ernest grant max "
     "miles page chance summer autumn rose lily ivy ray jean".split()
 )
-_MONTHS = frozenset("may june april august".split())
+_MONTHS = frozenset("may june april august jan jun".split())
 #: What a person does. Only these also tell the name May from the month.
 _ACTS = (
     r"said|says|told|tells|referred|refers|mentioned|mentions|introduced|knows|works|worked"
@@ -54,7 +54,8 @@ _WEAK = re.compile(r"(?:is|was|about|through|via)\s", re.IGNORECASE)
 _NO_NAME = r"(?!(?:how|who|what|why|where|when|and|or|is|was|about|through|via)\b)"
 _PERSON = re.compile(
     rf"(?P<before>\b(?:ask|asked|tell|told|email|message|messaged|call|met|meet|thank|contact"
-    rf"|with|from|know|does|did|has|can|should|is|was|about|through|via)\s+)?(?<![\w@]){_NO_NAME}(?P<name>[^\W\d_][\w'\u2019-]*?)"
+    rf"|with|from|(?:talk|talked|speak|spoke|write|wrote|out) to|know|does|did|has|can|should"
+    rf"|is|was|about|through|via)\s+)?(?<![\w@]){_NO_NAME}(?P<name>[^\W\d_][\w'\u2019-]*?)"
     rf"(?P<after>['\u2019]s\b|\s+(?:{_ACTS})\b|\s+(?:is|was)\b)?(?![\w'\u2019-])",
     re.IGNORECASE,
 )
@@ -73,16 +74,17 @@ _PLACES_TOO = frozenset(
 _LONGER = re.compile(r"(?:San|Santa|Santo|St\.?|Saint|Fort|Los|Las|El|Booz|[A-Z]{2,}|J\.P\.)\s+")
 
 
-def _inside_a_longer_name(text: str, start: int, end: int) -> bool:
+def _inside_a_longer_name(text: str, start: int, end: int, joined: bool = False) -> bool:
     """Say whether the word at `start` is part of a place or company: "San Francisco", "JP Morgan".
 
     Then a capitalized word stands before it. The first word of a sentence doesn't count, unless it
-    is one that such names begin with: "Should Priya refer me?"
+    is one that such names begin with: "Should Priya refer me?" `joined` says that an "&" beside it
+    joins two contacts, not a company's name.
     """
     if re.match(r"\s+&\s", text[end : end + 5]) or re.search(
         r"&\s+$", text[max(0, start - 5) : start]
     ):
-        return True  # "Johnson & Johnson"
+        return not joined  # "Johnson & Johnson"
     before = re.search(r"(?:^|(?<=[\s(\"]))[A-Z][\w.'-]*\s+$", text[max(0, start - 40) : start])
     if before is None or before[0].rstrip()[-1] in "?!":
         return False
@@ -91,6 +93,15 @@ def _inside_a_longer_name(text: str, start: int, end: int) -> bool:
     earlier = text[: start - len(before[0])].rstrip()
     word = before[0].strip()
     return bool(earlier) and earlier[-1] not in '.?!:;"' and word != "I" and not word.endswith(".")
+
+
+def _joined(text: str, found: re.Match[str], firsts: set[str]) -> bool:
+    """Say whether "&" joins two different contacts: "Priya & Tomasz"."""
+    after = re.match(r"\s+&\s+(\w+)", text[found.end("name") :])
+    before = re.search(r"(\w+)\s+&\s+$", text[: found.start("name")])
+    other = after or before
+    name = plain_word(found["name"])
+    return other is not None and plain_word(other[1]) in firsts - {name}
 
 
 def _is_title(word: str) -> bool:
@@ -159,9 +170,16 @@ class People:
         for name in names:
             words, nicknames = _words(name)
             people.pairs += name_pairs(name)
+            # The import keeps "Garcia Lopez, Miguel", which looks like "Di Lee, Recruiter", as it
+            # is. Here the other reading costs nothing, and without it the name would be sent.
+            left, _, right = normalize(name).partition(",")
+            if len(left.split()) > 1 and right.split() and not _is_title(right.split()[0]):
+                turned = f"{right.split(',')[0]} {left}"
+                people.pairs[:0] = name_pairs(turned)
+                people.whole.append(tuple(turned.split()))
             if len(words) > 2:
                 people.whole.append(tuple(words))
-            people.firsts |= {plain_word(w) for w in [*words[:1], *nicknames] if len(w) > 2}
+            people.firsts |= {plain_word(w) for w in [*words[:1], *nicknames] if len(w) > 1}
         return people
 
 
@@ -200,11 +218,15 @@ def remove_people(
         if word not in people.firsts or word in kept:
             return found[0]
         acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
-        if not (before or acts) and _inside_a_longer_name(
-            text, found.start("name"), found.end("name")
+        spoken = before and not _WEAK.match(before)  # "ask Priya", not only "is Priya"
+        if not (spoken or acts) and _inside_a_longer_name(
+            text, found.start("name"), found.end("name"), _joined(text, found, people.firsts)
         ):
             return found[0]
-        shown = bool(after or (before and not _WEAK.match(before)))
+        shown = bool(after or spoken)
+        # "Di" and "Bo" only where someone is spoken to: they are parts of too many other words.
+        if len(word) < 3 and not (acts or _SPOKEN_TO.match(before)):
+            return found[0]
         if not shown and word in employers:
             return found[0]
         if not (before or after) and word in _WORDS_TOO | _MONTHS | _PLACES_TOO:
