@@ -27,6 +27,7 @@ from pathlib import Path
 
 import httpx
 from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
 
 from careerhub.core.files import write_private
 from careerhub.core.models import LLMUsage, utcnow
@@ -40,10 +41,14 @@ from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.setup import NoRoute, build_router, routes_for
 from careerhub.modules.jobs.evals import EvalError, load_cases, run_extraction_eval
+from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.manual import without_people
 from careerhub.modules.jobs.rank_evals import load_labeled, run_ranking_eval
 from careerhub.modules.jobs.rank_pairs import load_pairs, run_pair_eval
 from careerhub.modules.rubric_effect import MEANINGFUL_LABELS, labels_path
 from careerhub.profile import evals as profile_evals
+from careerhub.profile.contact_names import contact_remover
+from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
 from careerhub.profile.rubric import load_rubric
@@ -52,6 +57,7 @@ from careerhub.profile.rubric import load_rubric
 REPO_EVALS = Path(__file__).resolve().parents[2] / "evals"
 RESULTS_FILENAME = "results.json"
 RUN_STEP = "eval"
+_NO_NAME = "profile.md has no name in it, so your name could not be removed"
 
 
 @dataclass
@@ -73,7 +79,7 @@ class _Plan:
     calls: int
     #: The file it reads: a changed file makes the last run's numbers mean something else.
     file: Path
-    run: Callable[[Router], EvalPart]
+    run: Callable[[Router, Session], EvalPart]
 
 
 def results_path() -> Path:
@@ -99,8 +105,9 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "no eval file"
     cases, routes = load_cases(path), routes_for(settings, "extract", built)
 
-    def run(router: Router) -> EvalPart:
-        report = run_extraction_eval(router, cases, routes)
+    def run(router: Router, session: Session) -> EvalPart:
+        safe = [c.model_copy(update={"text": without_people(session, c.text)}) for c in cases]
+        report = run_extraction_eval(router, safe, routes)
         numbers = {name: report.accuracy(name) for name in report.measured()}
         return EvalPart("extraction", report.summary() + _origin(path), numbers)
 
@@ -114,6 +121,8 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     doc, rubric = load_profile_doc(), load_rubric()
     if doc is None or rubric is None:
         return "profile.md or rubric.yaml is missing"
+    if not doc.has_real_name:
+        return _NO_NAME
     cases = load_labeled(path)
     if not cases:
         return "label some postings first (Browse, Label postings)"
@@ -121,11 +130,22 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     constraints = preferences.hard_constraints if preferences else HardConstraints()
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
-    def run(router: Router) -> EvalPart:
-        report = run_ranking_eval(router, cases, doc, rubric, constraints, extract, score)
+    def run(router: Router, session: Session) -> EvalPart:
+        report = run_ranking_eval(
+            session,
+            router,
+            cases,
+            with_confirmed(session, doc),
+            rubric,
+            constraints,
+            extract,
+            score,
+            preferences,
+            accepted_facts(session),
+        )
         numbers = {
             "great filtered out": float(len(report.great_filtered_out)),
-            "no in top 10": float(len(report.no_in_top)),
+            "no in the top places": float(len(report.no_in_top)),
             "not scored": float(len(report.unscored)),
             **{f"mean score {name}": value for name, value in report.mean_score.items()},
         }
@@ -146,12 +166,15 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "no eval file"
     if doc is None or rubric is None:
         return "profile.md or rubric.yaml is missing"
+    if not doc.has_real_name:
+        return _NO_NAME
     pairs = load_pairs(path)
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
-    def run(router: Router) -> EvalPart:
+    def run(router: Router, session: Session) -> EvalPart:
         # No hard limits: a pair tests scoring, and the user's places would filter it out.
-        report = run_pair_eval(router, pairs, doc, rubric, HardConstraints(), extract, score)
+        no_limits = HardConstraints()
+        report = run_pair_eval(session, router, pairs, doc, rubric, no_limits, extract, score)
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
         return EvalPart("pairs", report.summary() + _origin(path), numbers, report.passed)
 
@@ -163,12 +186,13 @@ def _plan_profile(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     if path is None:
         return "no eval file"
     doc = load_profile_doc()
-    if doc is None and not path.is_relative_to(REPO_EVALS):
-        return "profile.md is missing, so your name could not be removed from your documents"
+    if not (doc and doc.has_real_name) and not path.is_relative_to(REPO_EVALS):
+        return _NO_NAME if doc else "profile.md is missing, so your name could not be removed"
     cases, routes = profile_evals.load_cases(path), routes_for(settings, "profile_extract", built)
 
-    def run(router: Router) -> EvalPart:
-        report = profile_evals.run_profile_eval(router, cases, routes, doc)
+    def run(router: Router, session: Session) -> EvalPart:
+        hide = contact_remover(session)
+        report = profile_evals.run_profile_eval(router, cases, routes, doc, hide)
         text = f"Profile eval: {len(cases)} documents\n  " + report.summary().replace("\n", "\n  ")
         return EvalPart("profile", text + _origin(path), dict(report.accuracy))
 
@@ -223,7 +247,9 @@ def _save_results(parts: dict[str, SavedPart], cost: float, now: datetime) -> No
     write_private(path, json.dumps(saved, indent=2) + "\n")
 
 
-_COUNTS = ("great filtered out", "no in top 10", "not scored")
+_COUNTS = ("great filtered out", "no in the top places", "not scored")
+#: Saved by runs before CH-340, which always counted ten places: not the same measure.
+_NO_LONGER = ("no in top 10",)
 
 
 def _shown(measure: str, value: float) -> str:
@@ -247,9 +273,14 @@ def compare(now: SavedPart, last: SavedPart | None) -> list[str]:
     changed += [
         f"  {name}: {_shown(name, value)} last time, could not be measured now"
         for name, value in last.numbers.items()
-        if name not in now.numbers
+        if name not in now.numbers and name not in _NO_LONGER
     ]
-    return changed or ["  same as the last run"]
+    new = [
+        f"  {name}: could not be measured last time, {_shown(name, value)} now"
+        for name, value in now.numbers.items()
+        if name not in last.numbers and not set(_NO_LONGER) & last.numbers.keys()
+    ]
+    return changed or new or ["  same as the last run"]
 
 
 def run_evals(
@@ -304,7 +335,7 @@ def run_evals(
             for plan in ready:
                 print()
                 try:
-                    part = plan.run(router)
+                    part = plan.run(router, session)
                 except (ProviderError, BudgetExceeded, PrivacyViolation) as caught:
                     stopped = caught
                     why = caught.reason if isinstance(caught, ProviderError) else str(caught)
