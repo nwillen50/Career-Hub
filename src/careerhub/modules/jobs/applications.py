@@ -14,6 +14,7 @@ from datetime import date, datetime, timedelta, tzinfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from careerhub.core.localtime import user_day
 from careerhub.core.models import (
@@ -135,12 +136,19 @@ def track(
 
 
 def _forget_old_date(application: Application, now: datetime) -> None:
-    """Drop the date of a mistaken "Applied" once the job has been Interested beyond a slip.
-
-    Called before the entry is changed: a change resets how long it has been Interested (CH-333).
-    """
+    """Drop the date of a mistaken "Applied" once the job has been Interested beyond a slip."""
     if application.applied_at and now - application.updated_at > SLIP_TIME:
         application.applied_at = None
+
+
+def _keep_the_clock(application: Application) -> None:
+    """Let a note leave alone how long the job has been Interested (`updated_at`), see `track`.
+
+    The old date is judged only when the user says "Applied" again. A note must not remove it: going
+    back to Interested may have been the slip (CH-333).
+    """
+    if application.status == "interested":
+        flag_modified(application, "updated_at")  # saved as it is, instead of set to now
 
 
 def _note_revival(session: Session, job_id: int, status: str) -> None:
@@ -286,8 +294,7 @@ def set_follow_up(session: Session, application_id: int, due: datetime | None) -
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
-    if application.status == "interested":
-        _forget_old_date(application, utcnow())
+    _keep_the_clock(application)
     application.follow_up_due = due
     session.commit()
     return application
@@ -298,8 +305,7 @@ def set_next_step(session: Session, application_id: int, text: str) -> Applicati
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
-    if application.status == "interested":
-        _forget_old_date(application, utcnow())
+    _keep_the_clock(application)
     application.next_step = " ".join(text.split())[:500] or None
     session.commit()
     return application

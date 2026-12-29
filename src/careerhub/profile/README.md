@@ -110,7 +110,7 @@ nickname ("TJ") only with the same capitals (CH-306). "Müller" and "Mueller" ar
 and SSN-shaped numbers go too. In a question, and in a page pasted as a job, full names are
 removed: your contacts' ("[contact]") and yours, with a middle name, a nickname, or the last name first. A pasted
 page loses emails and phone numbers too. In a question a contact's first name alone goes wherever it has a
-capital letter ("Is Priya a good referral?", CH-333). One that is also a word, a city or a month goes only where the
+capital letter ("Is Priya a good referral?", CH-333), except inside a longer name ("San Francisco"). One that is also a word, a city or a month goes only where the
 sentence is about a person ("ask Grace"), and one that is part of a saved company's name stays where it may be the
 company ("How is Harvey?"). Without the capital, "is priya a good referral" is not caught. A username made of
 your name ("jsample99") goes. A domain with a capital ("Booking.com") is an employer and stays, unless it has your

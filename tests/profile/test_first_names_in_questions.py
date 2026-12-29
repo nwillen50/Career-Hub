@@ -36,6 +36,11 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
         ("Mark #3 as done", None),
         ("Is Austin cheaper than Boston?", None),
         ("Is May too late to start?", None),
+        ("Compare Google with Santa Priya", None),
+        ("Is Johnson & Harvey hiring?", None),
+        ("Would Priya OK it?", "Would [contact] OK it?"),
+        ("Google? Priya said yes", "Google? [contact] said yes"),
+        ("I think Priya and Tomasz work there", "I think [contact] and [contact] work there"),
     ],
 )
 def test_a_contacts_first_name_in_a_question_stays_here(
