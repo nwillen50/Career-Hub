@@ -92,8 +92,9 @@ class RankingReport:
         """The PRD's rule: no `great` filtered out and at most one `no` in the top 10.
 
         With fewer than ten good postings only that many places count, or no rubric could pass.
+        With one good posting, it must come first.
         """
-        return not self.great_filtered_out and len(self.no_in_top) <= 1
+        return not self.great_filtered_out and len(self.no_in_top) <= min(1, self.top - 1)
 
     def summary(self) -> str:
         """Render the report as plain text."""

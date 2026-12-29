@@ -31,6 +31,7 @@ from careerhub.core.models import Job, Source
 from careerhub.core.names import company_key
 from careerhub.modules.jobs import ashby, greenhouse, lever
 from careerhub.modules.jobs.adapters import ADAPTERS
+from careerhub.modules.jobs.filters import is_in
 from careerhub.modules.jobs.ingest import FetchError, clean_posting
 from careerhub.modules.jobs.never import is_never_requested
 from careerhub.modules.jobs.places import parse_places, place_key, state_code
@@ -225,12 +226,17 @@ _TRACKING = re.compile(r"(?:utm_\w+|gh_src|lever-(?:source|origin)\w*|fbclid|gcl
 
 
 def _without_tracking(url: str) -> str:
-    """Return `url` without its tracking parts, to compare two links to one page."""
-    address, _, query = url.partition("#")[0].partition("?")
+    """Return `url` without its tracking parts, to compare two links to one page.
+
+    "#apply" is a place on the page, but "#/job/101" is a page of its own.
+    """
+    link, _, place = url.partition("#")
+    address, _, query = link.partition("?")
     kept = [
         part for part in query.split("&") if part and not _TRACKING.fullmatch(part.split("=")[0])
     ]
-    return "?".join((address.rstrip("/"), "&".join(kept)))
+    page = f"#{place}" if place.startswith(("/", "!")) else ""
+    return "?".join((address.rstrip("/"), "&".join(kept))) + page
 
 
 def _shown_as(session: Session, job: Job) -> Job:
@@ -266,12 +272,18 @@ def _named_first(jobs: list[Job], text: str, company: str) -> Job | None:
 
 
 def _is_elsewhere(jobs: list[Job], text: str, company: str) -> bool:
-    """Say whether the top of a pasted page names a "City, ST" and not the city of `jobs`."""
-    if not any(place.city for job in jobs for place in parse_places([job.location or ""])):
+    """Say whether the first "City, ST" of a pasted page is another city than that of `jobs`.
+
+    Cities are compared as the filters do, so "New York City" is "New York, NY".
+    """
+    offices = [place for job in jobs for place in parse_places([job.location or ""])]
+    if not any(place.city for place in offices) or _named_first(jobs, text, company) is not None:
         return False
-    if _named_first(jobs, text, company) is not None:
-        return False
-    return any(state_code(found[2]) for found in _CITY_STATE.finditer(text[:MAX_PLACE_TEXT]))
+    top = (
+        found[0] for found in _CITY_STATE.finditer(text[:MAX_PLACE_TEXT]) if state_code(found[2])
+    )
+    named = next(top, None)
+    return named is not None and not any(is_in(place, named, ()) for place in offices)
 
 
 def find_known(

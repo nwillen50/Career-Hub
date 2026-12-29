@@ -25,7 +25,8 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.find_boards import BOARD_URLS, BoardHit, find_boards
+from careerhub.modules.jobs.find_boards import BoardHit, find_boards
+from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.never import is_never_requested, request_host
 from careerhub.modules.jobs.sources import approval_note, propose_source
 from careerhub.modules.jobs.targets import Target
@@ -48,7 +49,7 @@ _GREENHOUSE_EMBED = (
 _BOARD_PATTERNS = (
     ("greenhouse", re.compile(_GREENHOUSE_EMBED)),
     ("greenhouse", re.compile(rf"(?:job-)?boards\.greenhouse\.io/{_TOKEN}")),
-    ("lever", re.compile(rf"jobs\.lever\.co/{_TOKEN}")),
+    ("lever", re.compile(rf"jobs\.(?:eu\.)?lever\.co/{_TOKEN}")),
     ("ashby", re.compile(rf"jobs\.ashbyhq\.com/{_TOKEN}")),
 )  # fmt: skip
 #: Path words that are part of a board's address but are not a company's board name.
@@ -81,7 +82,8 @@ def find_board_in_page(html: str) -> PageResult:
         for match in pattern.finditer(page):
             token = unquote(match.group(1)).rstrip(".")
             if _BOARD_NAME.fullmatch(token) and token.lower() not in _NOT_A_BOARD:
-                return PageResult(board=BoardHit(kind, token, True))
+                region = "eu" if match[0].startswith(EU_HOST) else "us"
+                return PageResult(board=BoardHit(kind, token, True, region))
     lowered = html.lower()
     for mark, name in _UNSUPPORTED:
         if mark in lowered:
@@ -284,10 +286,9 @@ def track_company(
             target.board_kind, target.board = hit.kind, hit.token  # type: ignore[assignment]
             target.unsupported_ats = None
             propose_source(
-                session, hit.kind, target.name, BOARD_URLS[hit.kind].format(token=hit.token),
-                {"board": hit.token},
+                session, hit.kind, target.name, hit.url, hit.config,
             )  # fmt: skip
-            note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+            note = approval_note(session, hit.url)
             return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page ({note})."]
         if result.unsupported:
             target.unsupported_ats = result.unsupported
@@ -299,7 +300,7 @@ def track_company(
     others = [(t.board_kind, t.board) for t in targets if t is not target and t.board]
     report = find_boards(session, [target], http, taken=others, **kwargs)
     for _, hit in report.found:
-        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        note = approval_note(session, hit.url)
         lines.append(f"Found a {hit.kind} board {hit.token!r} ({note}).")
     for _, hit in report.uncertain:
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")

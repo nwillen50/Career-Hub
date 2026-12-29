@@ -16,7 +16,7 @@ from typing import Any, cast
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, String, case, func, or_, select
+from sqlalchemy import ColumnElement, Select, String, case, func, or_, select
 from sqlalchemy import cast as cast_type
 from sqlalchemy.orm import Session, aliased
 
@@ -187,6 +187,18 @@ def _posted(now: datetime) -> Any:
     return func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at, minutes))
 
 
+# A card shows the score rounded, and Python rounds 79.5 and 80.5 both to the even 80. SQLite rounds
+# 80.5 to 81, so the filters look for the scores that are shown as at least, or at most, `shown`.
+def _at_least(shown: int) -> ColumnElement[bool]:
+    edge, score = shown - 0.5, Assessment.fit_score
+    return score >= edge if shown % 2 == 0 else score > edge
+
+
+def _at_most(shown: int) -> ColumnElement[bool]:
+    edge, score = shown + 0.5, Assessment.fit_score
+    return score <= edge if shown % 2 == 0 else score < edge
+
+
 def _filtered(
     q: BrowseQuery, now: datetime, handled: Collection[int] = ()
 ) -> Select[tuple[Any, ...]]:
@@ -215,9 +227,9 @@ def _filtered(
             )
         )
     if q.min_score is not None:
-        query = query.where(func.round(Assessment.fit_score) >= q.min_score)
+        query = query.where(_at_least(q.min_score))
     if q.max_score is not None:
-        query = query.where(func.round(Assessment.fit_score) <= q.max_score)
+        query = query.where(_at_most(q.max_score))
     if q.company:
         query = query.where(contains(Company.name, q.company))
     if q.place:

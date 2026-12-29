@@ -351,7 +351,7 @@ def _names_mine_later(city: str, mine: Place, place: Place) -> bool:
     return city in parts[1:] and state_code(mine.city) is None and country == place.country
 
 
-def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
+def is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
     """Say whether `place` is the `wanted` city, or goes by one of its other names.
 
     When a place says its city and state or country, only the city part is compared, and the rest
@@ -399,7 +399,7 @@ def _country_wanted(wanted: str) -> str | None:
 
 
 def _mentions(place: Place, wanted: Place) -> bool:
-    """Say whether a place's text names the wanted city in a way `_is_in` doesn't read (CH-312).
+    """Say whether a place's text names the wanted city in a way `is_in` doesn't read (CH-312).
 
     "United States - New York", "HQ - New York" and "New York/Boston, MA" may well be the city, so a
     model reads the posting first. After another place and a comma, "New York" and "Washington" are
@@ -491,7 +491,7 @@ def _location_ok(
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
         own_names = constraints.location_aliases.get(wanted, [])
-        if any(_is_in(place, wanted, own_names) for place in read_places):
+        if any(is_in(place, wanted, own_names) for place in read_places):
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
