@@ -50,9 +50,11 @@ _ACTS = (
 _SPOKEN_TO = re.compile(r"(?:ask|asked|tell|told|email|message|messaged|thank)\s", re.IGNORECASE)
 #: Only a capital letter tells "Is Grace a good referral?" from "is grace period pay normal?".
 _WEAK = re.compile(r"(?:is|was|about|through|via)\s", re.IGNORECASE)
+#: Never a name, so "How is Grace doing?" is read as "is Grace", not as a person called How.
+_NO_NAME = r"(?!(?:how|who|what|why|where|when|and|or|is|was|about|through|via)\b)"
 _PERSON = re.compile(
     rf"(?P<before>\b(?:ask|asked|tell|told|email|message|messaged|call|met|meet|thank|contact"
-    rf"|with|from|know|does|did|has|can|should|is|was|about|through|via)\s+)?(?<![\w@])(?P<name>[^\W\d_][\w'\u2019-]*?)"
+    rf"|with|from|know|does|did|has|can|should|is|was|about|through|via)\s+)?(?<![\w@]){_NO_NAME}(?P<name>[^\W\d_][\w'\u2019-]*?)"
     rf"(?P<after>['\u2019]s\b|\s+(?:{_ACTS})\b|\s+(?:is|was)\b)?(?![\w'\u2019-])",
     re.IGNORECASE,
 )
@@ -62,8 +64,33 @@ _PERSON = re.compile(
 _PLACES_TOO = frozenset(
     "austin charlotte madison paris phoenix jordan london dallas houston jackson lincoln savannah "
     "florence sydney chelsea brooklyn israel india georgia virginia carolina dakota santiago "
-    "victoria milan vienna verona boston denver raleigh aurora ruby julia swift pascal ada".split()
+    "victoria milan vienna verona boston denver raleigh aurora orlando troy cleveland trenton "
+    "camden irving helena ruby julia swift pascal ada".split()
 )
+
+
+#: The words before a name that make it a longer one, also at the start of a sentence.
+_LONGER = re.compile(r"(?:San|Santa|Santo|St\.?|Saint|Fort|Los|Las|El|Booz|[A-Z]{2,}|J\.P\.)\s+")
+
+
+def _inside_a_longer_name(text: str, start: int, end: int) -> bool:
+    """Say whether the word at `start` is part of a place or company: "San Francisco", "JP Morgan".
+
+    Then a capitalized word stands before it. The first word of a sentence doesn't count, unless it
+    is one that such names begin with: "Should Priya refer me?"
+    """
+    if re.match(r"\s+&\s", text[end : end + 5]) or re.search(
+        r"&\s+$", text[max(0, start - 5) : start]
+    ):
+        return True  # "Johnson & Johnson"
+    before = re.search(r"(?:^|(?<=[\s(\"]))[A-Z][\w.'-]*\s+$", text[max(0, start - 40) : start])
+    if before is None or before[0].rstrip()[-1] in "?!":
+        return False
+    if _LONGER.fullmatch(before[0]):
+        return True
+    earlier = text[: start - len(before[0])].rstrip()
+    word = before[0].strip()
+    return bool(earlier) and earlier[-1] not in '.?!:;"' and word != "I" and not word.endswith(".")
 
 
 def _is_title(word: str) -> bool:
@@ -172,12 +199,16 @@ def remove_people(
         word = plain_word(name)
         if word not in people.firsts or word in kept:
             return found[0]
+        acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
+        if not (before or acts) and _inside_a_longer_name(
+            text, found.start("name"), found.end("name")
+        ):
+            return found[0]
         shown = bool(after or (before and not _WEAK.match(before)))
         if not shown and word in employers:
             return found[0]
         if not (before or after) and word in _WORDS_TOO | _MONTHS | _PLACES_TOO:
             return found[0]
-        acts = re.fullmatch(rf"\s+(?:{_ACTS})", after, re.IGNORECASE) is not None
         spoken_to = _SPOKEN_TO.match(before) is not None
         if word in _MONTHS and not (acts or after[1:] == "s"):
             return found[0]
@@ -186,7 +217,7 @@ def remove_people(
         everyday = word in _WORDS_TOO or not (acts or spoken_to)
         if everyday and not name[0].isupper():  # "contact dean of students"
             return found[0]
-        if re.match(r"\s+[A-Z]", text[found.end("name") :]):  # "with Morgan Stanley"
+        if re.match(r"\s+(?!(?:I|OK)\b)[A-Z]", text[found.end("name") :]):  # "with Morgan Stanley"
             return found[0]
         return f"{before}{marker}{after}"
 
