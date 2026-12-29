@@ -20,7 +20,7 @@ uv run hub web
 
 If you use the menu-bar icon, write `uv sync --group dev --extra menubar` here and after every update:
 without it, uv removes the icon's library again. After an update, also stop and start `hub web`, run
-`uv run hub schedule install` again, and paste the commands it prints.
+`uv run hub schedule install` again, and paste what it prints under each job: both lines after "Updated", only the first after "Wrote".
 
 Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
 encrypted database, in `~/Library/Application Support/CareerHub`. Its key is only in your Keychain (the

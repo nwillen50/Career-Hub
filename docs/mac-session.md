@@ -11,8 +11,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
   menu-bar library again). Stop any `hub web` that was running before the update. If the schedule was
-  installed before, run `uv run hub schedule install` again and paste the commands it prints,
-  both lines for each job. If a second line says "Bootstrap failed: 5", wait 5 seconds and run it again. Note it
+  installed before, run `uv run hub schedule install` again and for each job it says "Updated",
+  paste both lines it prints; for one it says "Wrote", only the `bootstrap` line, which starts it. If a second line says "Bootstrap failed: 5", wait 5 seconds and run it again. Note it
   on CH-339 if that happens.
 - [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
   name it gives: before #270 a misspelled task or model name was ignored.
@@ -121,11 +121,12 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] CH-165: set `"midday_refresh_on": true` in settings.json, run `uv run hub schedule install`,
   and check it wrote both `com.careerhub.nightly.plist` and `com.careerhub.refresh.plist` and
-  started nothing. Start the refresh with the lines it prints for it. Success: at
+  started nothing. Start the refresh: paste its `bootstrap` line, or both lines if it
+  says "Updated". Success: at
   12:30 the System status tab shows a `refresh` run, and the shortlist page
   updates without new scores.
-- [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. If it isn't loaded yet (section 3), paste
-  the lines it prints for it. Then run `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
+- [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. If it isn't loaded yet (section 3), paste its
+  `bootstrap` line. Then run `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
   Success: one banner says what is waiting; a second kickstart the same day shows nothing. Only one is shown a day:
   if there was one today already (section 6, or at 08:15), first delete `attention-notified.json` in the CareerHub
   data folder. With nothing waiting there is no banner.
@@ -149,8 +150,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## Catch-up of a skipped night (CH-181)
 
-- [ ] Run `uv run hub schedule install`, then paste both printed lines (`bootout`, then `bootstrap`) for the nightly and
-  the catch-up jobs. Do this check before 08:00, or first set `catchup_until` in
+- [ ] Run `uv run hub schedule install`, then, for the nightly and the catch-up jobs, paste both lines if
+  it says "Updated", or only the `bootstrap` line if it says "Wrote". Do this check before 08:00, or first set `catchup_until` in
   `settings.json` to a time later today (and take it out again afterwards). Unplug the Mac and run `uv run hub nightly --if-plugged-in`.
   Success: it prints "Skipped: the Mac is on battery power", and System status shows
   "Skipped on battery at ...; no catch-up has run yet."
@@ -168,8 +169,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   Today. Choose it again: the same page opens and no second server starts. With `hub web` already
   running in a terminal, a window says to use that
   window's link (CH-339).
-- [ ] Set `"menubar_on": true` in `settings.json`, run `uv run hub schedule install`, paste the printed
-  lines for `com.careerhub.menubar`, then log out and in. Success: the icon is
+- [ ] Set `"menubar_on": true` in `settings.json`, run `uv run hub schedule install`, paste the
+  `bootstrap` line for `com.careerhub.menubar` (both lines if it says "Updated"), then log out and in. Success: the icon is
   there without a terminal. Quit from its menu: it stays quit until the next login.
 - [ ] CH-275: rest the pointer on the icon for a second, a minute after it starts. Success: the words
   appear. Quit from its menu, then open `http://127.0.0.1:8765` in a browser. Success: nothing
