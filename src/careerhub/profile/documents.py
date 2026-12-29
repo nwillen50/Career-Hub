@@ -61,6 +61,79 @@ _SPACES = re.compile(r"(?<![\\/])~|\\[,;: ]")
 _INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar print as nothing
 
 
+#: What LaTeX itself skips: old jobs kept in the file must not be taken for facts (CH-336).
+_SWITCHED_OFF = re.compile(
+    r"\\begin\{comment\}.*?(?:\\end\{comment\}|\Z)|\\iffalse(?![A-Za-z]).*?(?:\\(?:else|fi)(?![A-Za-z])|\Z)",
+    re.DOTALL,
+)
+#: Another file of the same resume: "\input{sections/experience}".
+_PART = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}\n]{1,200})\}")
+#: Resumes nest their files once or twice; more is a file that includes itself.
+_MAX_PARTS = 50
+
+
+def _without_comments(source: str) -> str:
+    """Remove what LaTeX skips: `%` comments and switched-off blocks."""
+    return _SWITCHED_OFF.sub("\n", _COMMENT.sub(r"\1", source))
+
+
+def _part_path(folder: Path, name: str) -> Path | None:
+    r"""Return the file that `\input{name}` means, if it is inside `folder`."""
+    for given in (name, f"{name}.tex"):  # LaTeX leaves the ending out
+        try:
+            path = (folder / given.strip()).resolve()
+            if path.is_relative_to(folder.resolve()) and path.is_file():
+                return path if path.stat().st_size <= MAX_FILE_BYTES else None
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def latex_parts(main: Path) -> tuple[str, list[Path], list[str]]:
+    r"""Return a LaTeX resume with its other files put in place, those files, and any not found.
+
+    Awesome-CV and many Overleaf templates keep each section in a file of its own (CH-336). Names
+    count from the main file's folder, as in LaTeX. Before `\begin{document}` there are only
+    settings ("\input{glyphtounicode}"), so files named there are left alone.
+    """
+    used: list[Path] = []
+    missing: list[str] = []
+
+    def fill(source: str, around: tuple[Path, ...]) -> str:
+        def part(found: re.Match[str]) -> str:
+            path = _part_path(main.parent, found[1])
+            if path is None:
+                missing.append(found[1].strip())
+                return "\n"
+            if path in around or len(used) >= _MAX_PARTS:
+                return "\n"
+            used.append(path)
+            text = _without_comments(decode_text(path.read_bytes()))
+            _, begin, body = text.partition("\\begin{document}")  # a "subfile" is a whole document
+            return "\n" + fill(body if begin else text, (*around, path)) + "\n"
+
+        return _PART.sub(part, source)
+
+    source = _without_comments(decode_text(main.read_bytes()))
+    settings, begin, body = source.partition("\\begin{document}")
+    if not begin:
+        settings, body = "", source
+    return settings + begin + fill(body, (main.resolve(),)), used, missing
+
+
+def _read_latex(path: Path) -> DocumentText:
+    """Read a LaTeX resume with the files it is split into."""
+    source, _, missing = latex_parts(path)
+    problems: tuple[str, ...] = ()
+    if missing:
+        names = ", ".join(dict.fromkeys(missing))
+        problems = (
+            f"{path.name} uses {names}, which can't be found beside it, so "
+            "that part was not read. Put the whole LaTeX folder there, or use the PDF.",
+        )
+    return DocumentText(latex_to_text(source).replace("\x00", ""), "tex", None, problems)
+
+
 def _accented(match: re.Match[str]) -> str:
     """Turn a LaTeX accent command (acute e, cedilla c...) into the accented letter."""
     mark = match.group(1) or match.group(3)
@@ -70,7 +143,7 @@ def _accented(match: re.Match[str]) -> str:
 
 def latex_to_text(source: str) -> str:
     """Reduce LaTeX source to readable text: comments, commands, and braces removed."""
-    text = _LINE_BREAK.sub("\n", _COMMENT.sub(r"\1", source))
+    text = _LINE_BREAK.sub("\n", _without_comments(source))
     text = _ESCAPED.sub(r"\1", text)
     text = _ACCENT.sub(_accented, text)
     for command, letter in _SPECIAL.items():
@@ -126,12 +199,15 @@ def read_document(path: Path) -> DocumentText:
             return _read_docx(path)
         if suffix in TEXTUTIL_FORMATS:
             return _read_with_textutil(path, kind)
-        raw = decode_text(path.read_bytes())
         if suffix == ".tex":
-            raw = latex_to_text(raw)
+            return _read_latex(path)
+        raw = decode_text(path.read_bytes())
         return DocumentText(raw.replace("\x00", ""), kind, None)
     except Exception as error:  # a damaged file must not crash; only the error's type is kept
-        return fail(f"The file could not be read ({type(error).__name__}).")
+        why = f"The file could not be read ({type(error).__name__})."
+        if suffix == ".pdf":
+            why += " It may be damaged or need a password: save a copy without one."
+        return fail(why)
 
 
 def _page_list(numbers: list[int]) -> str:
@@ -305,14 +381,11 @@ def _read_docx(path: Path) -> DocumentText:
             "", "docx", None, ("The file is too large once opened. Save it as PDF and use that.",)
         )
     body = docx.Document(str(path)).element.body
-    lines = [
-        _paragraph_text(p)
-        for p in body.iter(f"{{{_W}}}p")
-        if _nearest(p, "tbl", "txbxContent") is None
-    ]
-    for table in body.iter(f"{{{_W}}}tbl"):
-        if _nearest(table, "tbl", "txbxContent") is None:
-            lines.extend(_table_lines(table))
+    lines = []
+    for part in body.iter(f"{{{_W}}}p", f"{{{_W}}}tbl"):  # in order: a table belongs to its heading
+        if _nearest(part, "tbl", "txbxContent") is None:
+            is_table = part.tag == f"{{{_W}}}tbl"
+            lines.extend(_table_lines(part) if is_table else [_paragraph_text(part)])
     lines.extend(_text_box_lines(body))
     text = "\n".join(" ".join(line.split()) for line in lines if line.strip())
     return DocumentText(text, "docx", None)

@@ -25,14 +25,16 @@ from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.profile.contact_names import contact_remover, request_without_contacts
-from careerhub.profile.documents import read_document
+from careerhub.profile.documents import latex_parts, read_document
 from careerhub.profile.models import ProfileDoc
 from careerhub.profile.redact import Hide, personal_text, transcript_text
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "profile_extract"
 PROMPT_VERSION = 2
-MAX_DOCUMENT_CHARS = 12_000
+MAX_DOCUMENT_CHARS = 30_000
+#: The end of a longer document that is still sent: a transcript's newest term and its GPA.
+_END_CHARS = 10_000
 #: A GPA, alone or with its scale: "3.87", "3.87/4.00", "3.87 out of 4".
 _GPA = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:/|out of\b|$)")
 _Text = Field(default=None, max_length=300)
@@ -97,8 +99,37 @@ Kind = Literal["resume", "transcript"]
 
 
 def file_sha256(path: Path) -> str:
-    """Hash the file's bytes, so a changed file is extracted again."""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Hash the file's bytes, so a changed file is extracted again.
+
+    The files a LaTeX resume is split into count too.
+    """
+    digest = hashlib.sha256(path.read_bytes())
+    if path.suffix.lower() == ".tex":
+        for part in latex_parts(path)[1]:
+            digest.update(part.read_bytes())
+    return digest.hexdigest()
+
+
+class NoFacts(ValueError):
+    """An answer held no facts. The message never quotes the answer."""
+
+    safe_message = True
+
+
+def _fitted(text: str) -> str:
+    """Cut the middle out of a very long document: its start and its end say the most."""
+    if len(text) <= MAX_DOCUMENT_CHARS:
+        return text
+    return f"{text[: MAX_DOCUMENT_CHARS - _END_CHARS]}\n[...]\n{text[-_END_CHARS:]}"
+
+
+def _says_something(facts: ProfileFacts) -> None:
+    """Raise `NoFacts` for an answer without a single fact, such as one in a wrapper.
+
+    Saved, it would mean "nothing in this file", and the file would not be read again (CH-336).
+    """
+    if not any(facts.model_dump().values()):
+        raise NoFacts("no facts at the top level of the answer")
 
 
 def build_request(kind: Kind, text: str, doc: ProfileDoc, hide: Hide | None = None) -> LLMRequest:
@@ -107,7 +138,7 @@ def build_request(kind: Kind, text: str, doc: ProfileDoc, hide: Hide | None = No
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
         kind=kind,
-        document=redact(text, doc.name, doc.aliases, hide)[:MAX_DOCUMENT_CHARS],
+        document=_fitted(redact(text, doc.name, doc.aliases, hide)),
     )
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=8000, essential=False)
 
@@ -141,7 +172,9 @@ def extract_and_save(
         return None
     request = build_request(kind, document.text, doc, contact_remover(session))
     request = request_without_contacts(session, request)
-    facts, response = complete_validated_detailed(router, request, ProfileFacts, routes)
+    facts, response = complete_validated_detailed(
+        router, request, ProfileFacts, routes, check=_says_something
+    )
     row = ProfileExtraction(
         kind=kind,
         file_sha256=digest,

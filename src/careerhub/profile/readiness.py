@@ -105,11 +105,12 @@ def missing_items(session: Session | None, min_skills: int = DEFAULT_MIN_SKILLS)
             "Interests: add interests: or a few lines under About in profile.md, so scoring "
             "knows what you want to do"
         )
-    resume, _ = find_resume()
-    if resume is None or not read_document(resume.main).text.strip():
+    resume, why = find_resume()
+    document = read_document(resume.main) if resume else None
+    if document is None or not document.text.strip():
+        reason = why or " ".join(document.problems if document else ()) or "It holds no text."
         missing.append(
-            "Resume: put a resume Career Hub can read in inputs/resume (a scanned PDF has no text; "
-            "export a text PDF or use .docx)"
+            f"Resume: put a resume Career Hub can read in inputs/resume. {reason.rstrip('.')}"
         )
     if preferences is None:  # no places in it means anywhere, as the rules form says (CH-320)
         missing.append(

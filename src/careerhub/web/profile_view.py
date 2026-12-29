@@ -140,9 +140,8 @@ def gather_profile(session: Session) -> ProfileView:
         else [],
         rubric_version=rubric.version if rubric else None,
         documents=[
-            (label, DocumentInfo.of(read_document(path)).describe())
-            for label, path in files
-            if path is not None
+            (label, " ".join((f"{info.describe()}.", *info.problems)))
+            for label, info in ((x, DocumentInfo.of(read_document(p))) for x, p in files if p)
         ],
         fact_counts=counts(session),
         suggested_interests=suggestions(session, doc.interests) if doc else [],

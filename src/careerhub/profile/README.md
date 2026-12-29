@@ -98,7 +98,8 @@ whatever `work_rights` says.
 `.pdf`, `.docx`, `.txt`, and `.md` anywhere, and `.doc`, `.rtf`, `.odt` on a Mac (through
 `textutil`). `.pages` and scanned PDFs come back with a problem that says what to do. It never
 raises on a bad file and never quotes the document in a problem. `inputs/resume/` and `inputs/transcript/`
-each take one file of any supported type. See [ADR-0030](../../../docs/decisions/0030-document-reader.md).
+each take one file of any supported type. A LaTeX resume may be split into several files (`\input{sections/work}`):
+they are put in place, and only files inside the resume's folder are read (CH-336). See [ADR-0030](../../../docs/decisions/0030-document-reader.md).
 
 ## Text sent to models (`redact.py`)
 

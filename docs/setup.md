@@ -67,7 +67,7 @@ Every option is in the [profile README](../src/careerhub/profile/README.md).
 
 | Put this | In this folder of `CareerHub` |
 | --- | --- |
-| Your resume (PDF, Word, LaTeX, or text; not a scan) | `inputs/resume/` |
+| Your resume (PDF, Word, LaTeX, or text; not a scan). For LaTeX, the whole folder, with the main file named `main.tex` | `inputs/resume/` |
 | Your transcript, if you like | `inputs/transcript/` |
 | LinkedIn's `Connections.csv` (Settings, Data privacy, Get a copy of your data) | `inputs/linkedin/` |
 
