@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 import httpx
 from sqlalchemy.orm import Session
 
+from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.sources import propose_source
 from careerhub.modules.jobs.targets import Target
 
@@ -67,6 +68,20 @@ class BoardHit:
     kind: str
     token: str
     verified: bool
+    #: "eu" for a company on Lever's European site.
+    region: str = "us"
+
+    @property
+    def url(self) -> str:
+        """The board's public address."""
+        if self.region == "eu":
+            return f"https://{EU_HOST}/{self.token}"
+        return BOARD_URLS[self.kind].format(token=self.token)
+
+    @property
+    def config(self) -> dict[str, str]:
+        """What a source needs to read the board."""
+        return {"board": self.token} | ({"region": "eu"} if self.region == "eu" else {})
 
 
 @dataclass

@@ -145,7 +145,7 @@ def _plan_ranking(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         )
         numbers = {
             "great filtered out": float(len(report.great_filtered_out)),
-            "no in top 10": float(len(report.no_in_top)),
+            "no in the top places": float(len(report.no_in_top)),
             "not scored": float(len(report.unscored)),
             **{f"mean score {name}": value for name, value in report.mean_score.items()},
         }
@@ -247,7 +247,9 @@ def _save_results(parts: dict[str, SavedPart], cost: float, now: datetime) -> No
     write_private(path, json.dumps(saved, indent=2) + "\n")
 
 
-_COUNTS = ("great filtered out", "no in top 10", "not scored")
+_COUNTS = ("great filtered out", "no in the top places", "not scored")
+#: Saved by runs before CH-340, which always counted ten places: not the same measure.
+_NO_LONGER = ("no in top 10",)
 
 
 def _shown(measure: str, value: float) -> str:
@@ -271,12 +273,12 @@ def compare(now: SavedPart, last: SavedPart | None) -> list[str]:
     changed += [
         f"  {name}: {_shown(name, value)} last time, could not be measured now"
         for name, value in last.numbers.items()
-        if name not in now.numbers
+        if name not in now.numbers and name not in _NO_LONGER
     ]
     new = [
         f"  {name}: could not be measured last time, {_shown(name, value)} now"
         for name, value in now.numbers.items()
-        if name not in last.numbers
+        if name not in last.numbers and not set(_NO_LONGER) & last.numbers.keys()
     ]
     return changed or new or ["  same as the last run"]
 
