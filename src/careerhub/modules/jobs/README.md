@@ -94,8 +94,8 @@ changes nothing and never touches a company you already have. `hub targets list`
 sector; a later sector counts only when the interest names it (the same words, or two or more words all in it), so
 "AI" does not switch on every biotech that also lists AI (CH-215). It prints `matched: <why>` per company,
 `--preview` lists them and changes nothing, and `hub targets disable --matched-on <date>` (printed after a run)
-undoes that run without touching companies you followed by hand. Finding each company's job board
-is the next ticket.
+undoes that run without touching companies you followed by hand. `hub targets find-boards` then looks for
+each followed company's job board.
 
 ## When a board lists no jobs
 
@@ -119,7 +119,7 @@ See [ADR-0013](../../../../docs/decisions/0013-greenhouse-adapter.md).
 ## Extraction
 
 `extract_and_save(session, router, job, routes=["cheap", "strong"])` asks a model (prompt
-`prompts/extract_job_v1.md`) for level, locations, remote, visa sponsorship, deadline, and more,
+`prompts/extract_job_v3.md`) for level, locations, remote, visa sponsorship, deadline, and more,
 validates the answer, and saves it in `job.structured_fields` with the prompt version. A job already
 extracted with this version is skipped. See
 [ADR-0014](../../../../docs/decisions/0014-job-extraction.md).

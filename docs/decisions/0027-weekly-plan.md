@@ -45,3 +45,6 @@ dates), whole-week planning around a calendar file, and the command.
 
 **Changed Dec 27, 2026 (CH-322).** A job that no free time can reach before its deadline is still listed as not
 planned, but no longer takes one of the week's `tasks_per_plan` places.
+
+**Changed since (noted Dec 29, 2026, CH-335):** jobs you marked Interested get the time budget first (CH-315). Within it, the soonest deadline comes
+first, as above.

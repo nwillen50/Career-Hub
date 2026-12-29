@@ -14,8 +14,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   installed before, run `uv run hub schedule install` again and paste the commands it prints.
 - [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
   name it gives: before #270 a misspelled task or model name was ignored.
-- [ ] CH-264: the first command after an update upgrades your database. Run `uv run hub backup list`, then
-  `uv run hub web`. Success: a recent backup is listed, and Tracker and Contacts still show everything.
+- [ ] CH-264: the first command that opens the database after an update upgrades it, and makes no backup first. Quit
+  `hub web` and the menu-bar icon, then run `uv run hub backup list`. If it lists no recent backup, copy the
+  database: `cd "$HOME/Library/Application Support/CareerHub" && mkdir -p before-update && cp -p careerhub.db* before-update/`,
+  then go back to the repo. Run `uv run hub web`. Success: Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.
 
 ## 1. Keychain (core, ADR-0001)
@@ -42,8 +44,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Run each printed `launchctl bootstrap gui/<uid> <plist>` command. Success: no error. In the steps below,
   `<label>` is `com.careerhub.nightly`.
 - [ ] `launchctl print gui/$(id -u)/<label>` shows the job. Then
-  `launchctl kickstart gui/$(id -u)/<label>` runs it now. Success: the shortlist page is
-  written and the log shows a finished run with no errors.
+  `launchctl kickstart gui/$(id -u)/<label>` runs it now (plug the Mac in first; on battery it skips). Success: the
+  shortlist page is written, `logs/nightly.out.log` in the CareerHub data folder ends with the run's summary
+  ("Sources: ...", "Shortlist: ...") without "run failed", and `nightly.err.log` has no traceback. `careerhub.log`
+  stays empty when nothing went wrong.
 - [ ] The job works with the laptop locked and without a terminal open (the Keychain item allows
   the job's Python).
 - [ ] `launchctl bootout gui/$(id -u)/<label>` removes it cleanly.
@@ -66,8 +70,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 ## 5. End to end on real data
 
 - [ ] Fill in About you and your rules on the Profile page, press **Use the starter criteria**, and put your
-  resume in `inputs/resume/` in the CareerHub data folder (not the repo). `uv run hub profile ready`, then
-  `uv run hub profile facts` and accept or reject facts.
+  resume in `inputs/resume/` in the CareerHub data folder (not the repo). Then
+  `uv run hub profile ready`. Success: it says "Scoring is on".
 - [ ] Put LinkedIn's `Connections.csv` in `inputs/linkedin/` and run
   `uv run hub people import-linkedin` (CH-231). Success: it says how many people it added, they
   appear on the Contacts tab, and a second run adds none.
@@ -76,6 +80,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   `uv run hub ingest greenhouse --company <board>`.
 - [ ] `uv run hub nightly`, then open the shortlist page. Check explanations, warm paths, and the
   weekly plan make sense.
+- [ ] `uv run hub profile facts` (or the Profile page) now shows what that run read from your resume. Accept or
+  reject it. The next run scores the jobs again with those facts.
 - [ ] After the nightly run, `uv run hub backup list` shows a backup. Then
   `uv run hub backup restore <that file> --to ~/Desktop/ch-restore-test`. Success: it says the
   integrity check passed and the row counts match, and your live data is untouched. Don't run the
@@ -93,14 +99,16 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   loaded from any other address (try `http://localhost:8765/today` without the token) says to
   open the link.
 - [ ] On Today, press Interested on a job. Success: the card is replaced by a note with Undo; the
-  job is gone from Today after a reload and appears in the Tracker once CH-157 lands.
+  job is gone from Today after a reload and is in the Tracker as Interested.
 - [ ] System status shows your models and this month's spend.
+- [ ] CH-334: in Safari, move along the main tabs with Option-Tab. Success: a light outline shows where you are. On
+  Contacts, type `someone at example` as an email and press Save. Success: the reason shows under that field.
 - [ ] `uv run hub attention --json` prints the counts the menu-bar icon will show (counts only).
 - [ ] `uv run hub attention --notify` shows one banner on this Mac and a second run the same day
   shows nothing. Check whether clicking it can open Today without a signed app (CH-33 spike); if
   not, the menu-bar icon alone is the fallback.
-- [ ] The menu-bar helper (CH-146's Mac half): an icon with the count, a red dot after a failed
-  run, and one menu item, "Open Today".
+- [ ] The menu-bar helper (CH-146's Mac half): an icon with the count, "!" before the
+  count after a failed run, and the menu items "Open Today" and "Quit".
 
 ## 7. Schedule and the later web tabs
 
@@ -111,7 +119,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   updates without new scores.
 - [ ] CH-233: `uv run hub schedule install` also writes `com.careerhub.notify.plist`. Start it with the
   `launchctl bootstrap` line it prints, then `launchctl kickstart gui/$(id -u)/com.careerhub.notify`.
-  Success: one banner says what is waiting; a second kickstart the same day shows nothing.
+  Success: one banner says what is waiting; a second kickstart the same day shows nothing. Only one is shown a day:
+  if there was one today already (section 6, or at 08:15), first delete `attention-notified.json` in the CareerHub
+  data folder. With nothing waiting there is no banner.
   `"morning_notification_on": false` in settings.json leaves the job out next time.
 - [ ] CH-171: on the Contacts tab, your real LinkedIn contacts appear; edit "how you know them"
   for one person who also has an `alumni:` tag. Success: the tag stays. Log a contact with a
@@ -167,9 +177,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## First big run: filters and pacing (CH-216)
 
-- [ ] Run `uv run hub nightly` on your real data. Success: the summary says how many postings the
-  title, company and place filters dropped before any model read them, and the rest are read
-  target companies first.
+- [ ] Run `uv run hub nightly` on your real data. Success: "filtered out N" in the summary
+  counts every job your rules removed (those ruled out by title, company or place are never sent to a model), and
+  the rest are read target companies first.
 - [ ] If a free model hits its daily cap, the summary says so ("N jobs wait for tomorrow: a model's
   daily limit was reached") and the next night picks them up. Compare the cap with
   your Google AI Studio dashboard; the catalog's 8 per minute and 250 per day are estimates, so
@@ -194,7 +204,7 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## After a run that was cut off, and two apps at once (CH-258, CH-262)
 
-- [ ] Start `uv run hub nightly`, close the terminal window partway, and wait an hour. Success: the menu-bar
+- [ ] Start `uv run hub nightly`, close the terminal window partway, and wait two minutes. Success: the menu-bar
   text starts with "!", Today says the run was cut off, and System status lists it as "cut off". The next
   full run clears it.
 - [ ] Open `hub web`, then `hub demo --port 8766` in the same browser. Success: both stay signed in.

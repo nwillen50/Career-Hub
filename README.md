@@ -90,9 +90,10 @@ You bring your own API keys, stored in the macOS Keychain. A typical low-cost se
 | --- | --- | --- |
 | Reading postings | Gemini (free tier) | Postings are public, so a free key that may train on data is fine |
 | Scoring jobs, tailoring notes | Claude Haiku | Cheap (well under $2 a month here), doesn't train on API data |
-| Fallback for everything | A local model through Ollama | Free and private; runs overnight |
+| Fallback for everything except scoring | A local model through Ollama | Free and private; runs overnight |
 
-A monthly budget setting caps spending. A built-in model catalog and `hub models` commands switch
+A monthly budget setting limits spending: at the budget, tailoring notes, resume reading and questions stop
+using paid models, and reading and scoring postings stop at twice the budget. A built-in model catalog and `hub models` commands switch
 models on with a key; the exact steps for this setup are in [`docs/model-setup.md`](docs/model-setup.md).
 If a model is down, rate limited, or paused by the budget, the next one in the route is used.
 

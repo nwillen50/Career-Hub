@@ -38,7 +38,7 @@ Design decisions: [ADR-0001, encrypted storage](../../../docs/decisions/0001-enc
 ## `storage` in brief
 
 - `open_database(store)` opens `careerhub.db` in the data folder, creating the key and the file on
-  first use. `open_engine(path, key)` opens a specific file with a specific key.
+  first use. If one of them is gone but there was a database before, it raises `DataMissingError` and makes nothing (CH-321). `open_engine(path, key)` opens a specific file with a specific key.
 - Every connection sets the key, turns on foreign keys, WAL journaling, and a 5-second busy
   timeout, and silences SQLCipher's own logging.
 - A wrong key raises `WrongKeyError` immediately, never on a later query.
@@ -70,7 +70,7 @@ The columns match the PRD's "Core data model" table (ADR-0004): list-like fields
 - `start_run` / `finish_run` record a step in `run_log`. A failed run stores only the error's
   type name, never its message. A run left `running` was interrupted.
 - `backup_database(engine, keep)` writes `backups/careerhub-<UTC time>.db`, still encrypted with
-  the same key, then removes older backups beyond `keep`. It only removes files matching its own
+  the same key, then removes all but the newest `keep` and the last one of each of the last `keep` days. It only removes files matching its own
   naming pattern. Scheduling it nightly belongs to the schedule steps (CH-27, CH-34).
 - `restore_backup(file, new_folder, key)` copies a backup into a folder that must not exist yet,
   opens it with the key, runs SQLite's integrity check and compares row counts with the backup.

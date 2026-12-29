@@ -43,3 +43,5 @@ unscored jobs, training-provider refusal, schema limits with retry, page renderi
 
 - Notes quality is unmeasured; the weekly spot check (PRD) covers it.
 - The regex redaction is best effort; unusual contact formats could slip through.
+
+**Changed since (noted Dec 29, 2026, CH-335):** up to 5 jobs you marked Interested or Reached out get notes too, before the ones on Today (CH-291).

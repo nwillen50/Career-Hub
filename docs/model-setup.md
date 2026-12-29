@@ -45,13 +45,14 @@ send anything personal to it, and the settings below never route it there.
   requests reached; the rest waits for tomorrow"), and a model that fails 3 calls in a row is
   skipped for 10 minutes, then tried again. When no other model can answer, the run waits for that,
   up to 3 times, so a short outage doesn't end the night. Extraction falls through to the
-  next model in the list, the local one, and the nightly report lists "fell back past a model
-  (gemini-free: ProviderError, Nx)".
+  next model in the list, the local one, and the nightly report gives the reason, such as "fell back past a model
+  (gemini-free: HTTP 429 (busy), 3x)". A model without a key has no line there; `hub models routes` marks it "(no key)".
 - Without Ollama running, reading stops at Gemini's daily cap and the rest waits for the next night. To
-  have Haiku read them instead (it costs money, within your budget), change the route in
+  have Haiku read them instead (it costs money, and like scoring it goes on to twice
+  your monthly budget), change the route in
   `settings.json` to `"extract": ["gemini-free", "claude-haiku", "local-8b"]`.
 - Haiku is paused by the monthly budget: tailoring and profile extraction use the local model;
-  scoring is essential and keeps running up to the budget ceiling in ADR-0020.
+  scoring is essential and keeps running up to twice the budget (ADR-0020).
 - The local model is not running: the task reports a problem and is skipped; nothing crashes.
 
 Model ids and prices live in `src/careerhub/llm/catalog.json` with the date they were checked;
