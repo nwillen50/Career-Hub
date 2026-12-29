@@ -13,6 +13,7 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
+from careerhub.llm.validated import ValidationFailed
 from careerhub.profile.documents import latex_to_text, read_document
 from careerhub.profile.extract import build_request, extract_and_save, file_sha256
 from careerhub.profile.inputs import find_resume
@@ -133,3 +134,54 @@ def test_a_missing_section_is_named_and_nothing_outside_the_folder_is_read(tmp_p
     text = "\\begin{document}Jane\\input{../secret}\\input{main}\\input{gone}\\end{document}"
     document = read_document(write(folder / "main.tex", text))
     assert document.text == "Jane" and "../secret, gone" in document.problems[0]
+
+
+def test_a_condition_inside_iffalse_does_not_switch_the_rest_on() -> None:
+    off = "\\iffalse\nBarista\n\\ifdefined\\x Cook\\fi\nCashier\n\\fi"
+    assert latex_to_text(f"Engineer\n{off}\nTutor").splitlines() == ["Engineer", "Tutor"]
+
+
+def test_else_of_an_inner_condition() -> None:
+    off = "\\iffalse\nBarista\n\\ifdefined\\x Cook\\else Waiter\\fi\nCashier\n\\fi"
+    assert latex_to_text(f"Engineer\n{off}\nTutor").splitlines() == ["Engineer", "Tutor"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "\\import{sections/}{work}",
+        "\\subimport{sections/}{work}",
+        "\\input sections/work\n",
+        '\\input{"sections/work"}',
+        "\\newcommand*{\\sectiondir}{sections/}\\input{\\sectiondir work}",
+    ],
+)
+def test_other_ways_to_join_files_are_read_or_reported(tmp_path: Path, command: str) -> None:
+    (tmp_path / "sections").mkdir()
+    write(tmp_path / "sections" / "work.tex", "Robotics intern")
+    main = write(tmp_path / "main.tex", f"\\begin{{document}}Jane {command}\\end{{document}}")
+    document = read_document(main)
+    assert "Robotics intern" in document.text or document.problems
+
+
+def test_a_document_without_facts_is_not_paid_for_every_night(
+    session: Session, tmp_path: Path
+) -> None:
+    provider = FakeProvider("m", replies=['{"skills": []}'] * 20)
+    strong = FakeProvider("s", replies=['{"skills": []}'] * 20)
+    path = write(tmp_path / "transcript.txt", "Enrollment confirmed. No terms on record yet.")
+    counts = []
+    for _ in range(3):
+        try:
+            extract_and_save(
+                session,
+                Router([provider, strong]),
+                "transcript",
+                path,
+                ProfileDoc(name="Jane Sample"),
+                ["m", "s"],
+            )
+        except ValidationFailed:
+            pass
+        counts.append(len(provider.requests) + len(strong.requests))
+    assert counts[2] == counts[0], counts

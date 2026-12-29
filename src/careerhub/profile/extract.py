@@ -124,12 +124,13 @@ def _fitted(text: str) -> str:
 
 
 def _says_something(facts: ProfileFacts) -> None:
-    """Raise `NoFacts` for an answer without a single fact, such as one in a wrapper.
+    """Raise `NoFacts` for an answer with none of the fields asked for, such as one in a wrapper.
 
-    Saved, it would mean "nothing in this file", and the file would not be read again (CH-336).
+    Saved, it would mean "nothing in this file", and the file would not be read again (CH-336). An
+    answer whose fields are all empty does mean that, and is not asked for every night.
     """
-    if not any(facts.model_dump().values()):
-        raise NoFacts("no facts at the top level of the answer")
+    if not facts.model_fields_set:
+        raise NoFacts("none of the requested fields are at the top level of the answer")
 
 
 def build_request(kind: Kind, text: str, doc: ProfileDoc, hide: Hide | None = None) -> LLMRequest:

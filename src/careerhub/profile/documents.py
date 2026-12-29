@@ -62,19 +62,37 @@ _INVISIBLE = re.compile(r"\\[-/!]")  # "\-" (a place to hyphenate) and similar p
 
 
 #: What LaTeX itself skips: old jobs kept in the file must not be taken for facts (CH-336).
-_SWITCHED_OFF = re.compile(
-    r"\\begin\{comment\}.*?(?:\\end\{comment\}|\Z)|\\iffalse(?![A-Za-z]).*?(?:\\(?:else|fi)(?![A-Za-z])|\Z)",
-    re.DOTALL,
-)
+_COMMENT_BLOCK = re.compile(r"\\begin\{comment\}.*?(?:\\end\{comment\}|\Z)", re.DOTALL)
+#: What opens, turns and closes a condition. "\iff" is an arrow, and "\ifthenelse" closes itself.
+_CONDITION = re.compile(r"\\(if(?!f(?![A-Za-z])|thenelse)[A-Za-z@]*|else|fi)(?![A-Za-z@])")
 #: Another file of the same resume: "\input{sections/experience}".
-_PART = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}\n]{1,200})\}")
+_PART = re.compile(
+    r"\\(?:input|include|subfile)\s*\{(?P<name>[^{}\n]{1,200})\}"
+    r"|\\input[ \t]+(?P<bare>[^\s{}\\]{1,200})"
+    r"|\\(?:sub)?import\*?\s*\{(?P<folder>[^{}\n]{0,200})\}\s*\{(?P<file>[^{}\n]{1,200})\}"
+)
 #: Resumes nest their files once or twice; more is a file that includes itself.
 _MAX_PARTS = 50
 
 
 def _without_comments(source: str) -> str:
     """Remove what LaTeX skips: `%` comments and switched-off blocks."""
-    return _SWITCHED_OFF.sub("\n", _COMMENT.sub(r"\1", source))
+    text = _COMMENT_BLOCK.sub("\n", _COMMENT.sub(r"\1", source))
+    kept, position, depth = [], 0, 0  # depth: how many conditions are open since "\iffalse"
+    for found in _CONDITION.finditer(text):
+        word = found[1]
+        if depth == 0:
+            if word == "iffalse":
+                kept.append(text[position : found.start()])
+                depth = 1
+        elif word.startswith("if"):
+            depth += 1
+        elif word == "fi" or depth == 1:  # an "\else" switches on again only at our own level
+            depth -= 1
+            position = found.end()
+    if depth == 0:
+        kept.append(text[position:])
+    return "\n".join(kept)
 
 
 def _part_path(folder: Path, name: str) -> Path | None:
@@ -101,9 +119,10 @@ def latex_parts(main: Path) -> tuple[str, list[Path], list[str]]:
 
     def fill(source: str, around: tuple[Path, ...]) -> str:
         def part(found: re.Match[str]) -> str:
-            path = _part_path(main.parent, found[1])
+            name = found["name"] or found["bare"] or f"{found['folder']}/{found['file']}"
+            path = _part_path(main.parent, name)
             if path is None:
-                missing.append(found[1].strip())
+                missing.append(name.strip())
                 return "\n"
             if path in around or len(used) >= _MAX_PARTS:
                 return "\n"
