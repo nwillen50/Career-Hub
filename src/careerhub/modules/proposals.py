@@ -13,7 +13,6 @@ import json
 import os
 import re
 from datetime import datetime, timedelta
-from pathlib import Path
 from typing import Any, Literal
 
 import yaml
@@ -28,12 +27,18 @@ from pydantic import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.files import write_private
+from careerhub.core.files import free_backup_name, write_private
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.settings import load_settings
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.jobs.find_boards import BOARD_URLS
-from careerhub.profile.files import ProfileFileError, parse_yaml, preferences_path
+from careerhub.profile.files import (
+    ProfileFileError,
+    parse_yaml,
+    preferences_path,
+    read_profile_text,
+)
 from careerhub.profile.models import Preferences
 
 KIND = "preference_change"
@@ -190,7 +195,7 @@ def _current() -> dict[str, Any]:
     path = preferences_path()
     if not path.exists():
         return {}
-    return parse_yaml(path.read_text(encoding="utf-8"), path.name)
+    return parse_yaml(read_profile_text(path), path.name)
 
 
 def _value(data: dict[str, Any], key: str) -> Any:
@@ -209,7 +214,13 @@ def apply_change(data: dict[str, Any], change: PreferenceChange) -> dict[str, An
     if not isinstance(hard, dict):
         raise ProposalError("hard_constraints in preferences.yaml is not a set of named values.")
     if change.key in LIST_KEYS:
-        items = [str(x) for x in hard.get(change.key) or []]
+        current = hard.get(change.key) or []
+        if not isinstance(current, list):  # "locations: Boston" would be taken letter by letter
+            raise ProposalError(
+                f"{change.key} in preferences.yaml is not a list, so it was not changed. Put its "
+                "value in square brackets first."
+            )
+        items = [str(x) for x in current]
         wanted = str(change.value).casefold()
         if change.action == "add" and wanted not in {x.casefold() for x in items}:
             items.append(str(change.value))
@@ -348,24 +359,6 @@ def _pending(session: Session, proposal_id: int) -> Proposal:
     return proposal
 
 
-def write_whole(path: Path, text: str) -> None:
-    """Write `text` to `path` whole or not at all: a temporary file beside it, then a rename."""
-    temporary = path.with_name(path.name + ".tmp")
-    write_private(temporary, text)
-    os.replace(temporary, path)
-
-
-def free_backup_name(path: Path, when: datetime) -> Path:
-    """Return an unused `.before-<time>` name beside `path` (a counter breaks ties)."""
-    base = f"{path.name}.before-{when:%Y%m%d-%H%M%S-%f}"
-    candidate = path.with_name(base)
-    counter = 1
-    while candidate.exists():
-        counter += 1
-        candidate = path.with_name(f"{base}-{counter}")
-    return candidate
-
-
 def accept(session: Session, proposal_id: int, now: datetime | None = None) -> Proposal:
     """Apply a pending proposal to preferences.yaml (keeping a backup copy), mark it accepted.
 
@@ -402,14 +395,14 @@ def accept(session: Session, proposal_id: int, now: datetime | None = None) -> P
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
-            backup = free_backup_name(path, when)
+            backup = free_backup_name(path, local_time(when))
             with open(backup, "x", encoding="utf-8") as handle:
                 os.chmod(backup, 0o600)
                 handle.write(path.read_text(encoding="utf-8"))
         proposal.status = "accepted"
         proposal.decided_at = when
         session.flush()
-        write_whole(path, edit_yaml_text(original_text, new))
+        write_private(path, edit_yaml_text(original_text, new))
         session.commit()
     except OSError:
         session.rollback()

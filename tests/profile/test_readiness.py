@@ -69,17 +69,25 @@ def test_each_checklist_item_is_reported_when_absent(data: Path) -> None:
     fill(data)
     cases = {
         "profile/profile.md": PROFILE.replace("graduation: 2027-05-01", ""),
-        "profile/preferences.yaml": "hard_constraints: {}\n",
+        "profile/preferences.yaml": None,
         "profile/rubric.yaml": None,
         "inputs/resume/resume.txt": None,
     }
-    expected = ["graduation", "Locations", "Rubric", "Resume"]
+    expected = ["graduation", "Your rules", "Rubric", "Resume"]
     for (name, text), word in zip(cases.items(), expected, strict=True):
         fill(data)  # reset
         path = data / name
         path.unlink() if text is None else path.write_text(text, encoding="utf-8")
         found = missing_items(None)
         assert len(found) == 1 and word in found[0], (name, found)
+
+
+def test_no_places_means_anywhere_as_the_rules_form_says(data: Path) -> None:
+    """CH-320: the form said "leave it empty for anywhere", and scoring then never started."""
+    fill(data)
+    for text in ("hard_constraints: {}\n", "hard_constraints:\n  locations: []\n"):
+        (data / "profile/preferences.yaml").write_text(text, encoding="utf-8")
+        assert missing_items(None) == []
 
 
 def test_too_few_skills_and_no_interests_are_reported(data: Path) -> None:
