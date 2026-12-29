@@ -108,6 +108,9 @@ FOREIGN_CITIES = {
     "copenhagen": "DK", "oslo": "NO", "helsinki": "FI", "warsaw": "PL", "tel aviv": "IL",
     "toronto": "CA", "vancouver": "CA", "montreal": "CA", "bangalore": "IN", "bengaluru": "IN",
     "mumbai": "IN", "hyderabad": "IN", "tokyo": "JP", "singapore": "SG", "sydney": "AU",
+    "pune": "IN", "chennai": "IN", "gurgaon": "IN", "gurugram": "IN", "noida": "IN",
+    "kolkata": "IN", "new delhi": "IN", "herzliya": "IL", "haifa": "IL", "jerusalem": "IL",
+    "stuttgart": "DE", "bogota": "CO", "medellin": "CO",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
 #: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
@@ -190,6 +193,35 @@ def _province_code(part: str) -> str | None:
     return None
 
 
+#: Words before a state's name that make a part of it, or a town called after it: no city.
+_PART_OF = frozenset(
+    "north south east west northern southern eastern western central upstate downstate downtown "
+    "greater metro baja rural coastal mid upper lower fort port mount lake new".split()
+)
+
+
+def _city_and_state(text: str) -> tuple[str, str] | None:
+    """Read a place typed without its comma: "Boston MA", "Boston Massachusetts" (CH-341).
+
+    Taken for one long city name, it matched no job, and every job in Boston was hidden.
+    """
+    words = text.split()
+    for count in (2, 1):  # "Durham North Carolina" before "Durham Carolina"
+        city, last = " ".join(words[:-count]), " ".join(words[-count:])
+        # "de" in "Praia de" is no Delaware, but "boston ma" is all in small letters.
+        written = last.upper() if len(last) == 2 and text.islower() else last
+        code = _state_code(written) if len(last) > 2 or written.isupper() else None
+        if not city or code is None or FOREIGN_CITIES.get(city.lower()) == code:
+            continue
+        if (last.upper() in COUNTRIES or code == "GA") and code != "CA":
+            if city_country(city) != "US":
+                continue  # "Leipzig DE" and "Tbilisi Georgia" may not be in the US
+        if len(last) > 2 and (words[0].lower() in _PART_OF or code in ("NY", "WA")):
+            continue  # "Northern California", "Port Washington"
+        return city, code
+    return None
+
+
 def parse_place(text: str) -> Place:
     """Read one location string. Unreadable parts are left out, never guessed."""
     original = _clean(text)
@@ -197,7 +229,7 @@ def parse_place(text: str) -> Place:
         return Place(original)
     remote = bool(_REMOTE.search(original))
     rest = _NOT_A_PLACE.sub(" ", _REMOTE.sub(" ", original))
-    rest = re.sub(r"[()\[\]]|\s[-–—]\s|^[-–—\s,]+|[-–—\s,]+$", ",", rest)
+    rest = re.sub(r"[()\[\]]|\s[-–—]\s", ",", rest).strip("-–—, ")
     parts = [p.strip() for p in re.split(r",", rest) if p.strip()]
     if remote:
         return _parse_remote(original, parts)
@@ -206,16 +238,20 @@ def parse_place(text: str) -> Place:
     # Region wording alone ("Europe", "EMEA") is a region without a country.
     if len(parts) == 1 and parts[0].lower() in REGIONS:
         return Place(original, region=REGIONS[parts[0].lower()])
-    country = _country_of(parts[-1]) if len(parts) > 1 or len(parts[-1]) > 2 else None
+    alone = parts[-1].replace(".", "")  # "US" and "UK" are countries, "CA" and "DE" states too
+    named = len(parts) > 1 or len(alone) > 2 or _state_code(alone.upper()) is None
+    country = _country_of(alone if len(parts) == 1 else parts[-1]) if named else None
     if len(parts) == 1:
         only = parts[0]
         if country:
             return Place(original, country=country)
         if (state := _state_code(only)) is not None and len(only) > 2:
             return Place(original, region=state, country="US")
+        if (found := _city_and_state(only)) is not None:
+            return Place(original, city=found[0], region=found[1], country="US")
         return Place(original, city=only if only.lower() not in REGIONS else None)
     city, last = parts[0], parts[-1]
-    ambiguous = len(last) == 2 and last.upper() in COUNTRIES
+    ambiguous = len(last) == 2 and last.upper() in COUNTRIES and last.upper() != "US"
     if ambiguous:
         foreign = FOREIGN_CITIES.get(city.lower())
         state, province = _state_code(last), _province_code(last)
@@ -225,6 +261,10 @@ def parse_place(text: str) -> Place:
             return Place(original, city=city, region=state, country="US")
         return Place(original, city=city, region=province or state, country=None)
     if country:
+        whole = (_state_code(city) if country == "US" else _province_code(city)) or ""
+        a_city = ("", "NY", "WA")  # "New York, USA" and "Washington, USA" are the cities
+        if len(parts) == 2 and len(city) > 2 and country in ("US", "CA") and whole not in a_city:
+            return Place(original, region=whole, country=country)
         region = parts[1] if len(parts) > 2 else None
         return Place(original, city=city, region=region, country=country)
     state, province = _state_code(last), _province_code(last)
@@ -270,7 +310,8 @@ def parse_places(texts: Iterable[str]) -> list[Place]:
     """Read several location strings; a string listing several places ("A; B") is split first."""
     places = []
     for text in texts:
-        for piece in _SPLIT_PLACES.split(text or ""):
+        lines = "\n".join(" ".join(line.split()) for line in (text or "").splitlines())
+        for piece in _SPLIT_PLACES.split(lines):
             if piece.strip():
                 places.append(parse_place(piece))
     return places
@@ -316,8 +357,13 @@ def city_country(city: str | None) -> str | None:
 
 
 def state_code(region: str | None) -> str | None:
-    """Return a US state's code for "MA" or "Massachusetts", and any other region as it is."""
-    return (_state_code(region) or region) if region else None
+    """Return the code of a US state or Canadian province, for its name or its code.
+
+    None also for any other region: "Bayern" and "Bavaria" are one place, and "Suffolk County" says
+    nothing about the state, so a region that isn't on the list must never rule a place out.
+    """
+    plain = (region or "").replace(".", "").strip()
+    return (_state_code(plain) or _province_code(plain)) if plain else None
 
 
 def may_be_in(place: Place, country: str) -> bool:

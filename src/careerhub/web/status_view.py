@@ -85,6 +85,7 @@ class StatusView:
     #: Set when a night was skipped on battery: "Skipped on battery at ..., caught up at 6:40."
     catchup_note: str | None = None
     #: The newest finished nightly or midday run ("Nightly run, Dec 23, 2:14 AM"), and what it said.
+    #: After a midday run, the problems of the night before it are listed too.
     last_run: str | None = None
     problems: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -166,6 +167,11 @@ def gather_status(
     except Exception as error:  # the Keychain or settings may be unavailable; say so, don't fail
         models_problem = f"Models could not be read ({type(error).__name__})."
     last = next(iter(ended_runs(session, steps, now)), None)
+    problems = _problems(last) if last else []
+    night = next(iter(ended_runs(session, ["nightly"], now)), None)
+    if last and night and last.id != night.id:  # a midday run must not hide the night's (CH-320)
+        when = local_stamp(night.started_at, zone)
+        problems += [f"Nightly run, {when}: {line}" for line in _problems(night)]
     readiness = current_readiness(session, settings.profile_min_skills)
     return StatusView(
         runs=runs,
@@ -181,7 +187,7 @@ def gather_status(
         last_run=f"{last.step.capitalize()} run, {local_stamp(last.started_at, zone)}"
         if last
         else None,
-        problems=_problems(last) if last else [],
+        problems=problems,
         notes=list(last.notes or []) if last else [],
         models_on=models_on,
         routes=routes,
