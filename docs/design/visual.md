@@ -53,7 +53,7 @@ Schools as a module switcher.
 
 ## Keyboard, focus, motion
 
-Everything is reachable by keyboard; focus shows a 3 px outline in `--focus`. Motion is minimal: short
+Everything is reachable by keyboard; focus shows a 3 px outline in `--focus` (in `--header-text` on the dark header, CH-334). Motion is minimal: short
 fades only (`--fade`), and none under `prefers-reduced-motion`.
 
 ## Accessibility

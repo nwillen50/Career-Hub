@@ -191,6 +191,7 @@ TABS = (
 )
 #: Held while a model answers a question (the other pages don't wait for it).
 _ASKING = Lock()
+BAD_DATE = "That date was not understood. Use YYYY-MM-DD, with all four digits of the year."
 #: One "Check the effect" at a time: a second press waits, then reads the saved answers (CH-333).
 _CHECKING = Lock()
 NO_NAME = (
@@ -929,7 +930,7 @@ def create_app(
                 error = str(problem)
             except ValueError:  # a date that is not YYYY-MM-DD
                 session.rollback()
-                error = "That date was not understood. Use YYYY-MM-DD."
+                error = BAD_DATE
             rows = gather_tracker(session, TrackerQuery(), utcnow())
             row = next((r for r in rows if r.application_id == application_id), None)
         if request.headers.get("hx-request") != "true" or row is None:
@@ -966,6 +967,7 @@ def create_app(
         request: Request, session: Session, text: str = "", note: str | None = None,
         person_id: int | None = None, typed: dict[str, Any] | None = None,
     ) -> Response:  # fmt: skip
+        """Show the contacts. With `person_id`, `note` says why that row was not saved."""
         contacts = gather_contacts(session, text)
         saved = {c.id: c for c in contacts}
         if typed:  # a refused edit: show what was typed, not what is saved
@@ -973,7 +975,9 @@ def create_app(
         return people_page(
             request, "/contacts", "contacts.html", session,
             contacts=contacts, saved=saved, total=count_contacts(session, text), text=text,
-            note=note,
+            # HTMX swaps the row alone, and the top of the page may be out of sight (CH-334).
+            note=note if person_id is None or request.headers.get("hx-request") != "true" else None,
+            refused=person_id, why=note,
         )  # fmt: skip
 
     def interactions_page(
@@ -1063,7 +1067,7 @@ def create_app(
                     request,
                     session,
                     person_id,
-                    "That date was not understood. Use YYYY-MM-DD.",
+                    BAD_DATE,
                     typed,
                 )
         return RedirectResponse("/interactions", status_code=303)
@@ -1269,7 +1273,7 @@ def create_app(
                     reopen_proposal(session, proposal_id)
             except ProposalError as problem:
                 return conversation_page(request, session, None, str(problem))
-        return RedirectResponse("/conversation", status_code=303)
+        return RedirectResponse("/conversation#prop-h", status_code=303)
 
     @app.post("/session/end")
     def end_session(request: Request) -> Response:

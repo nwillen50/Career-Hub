@@ -31,6 +31,7 @@
         <button type="button" class="copy-btn" hidden data-copy-from="email-{{ c.id }}" aria-label="Copy {{ c.name }}'s email"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="5" y="5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 11V3.5A1.5 1.5 0 0 1 4.5 2H11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
         <span class="copy-note muted" role="status"></span>
       </span>
+      {% if why and refused == c.id %}<br><span role="alert" class="overdue-note">{{ why }}</span>{% endif %}
       {% if c.email %}<br><a href="mailto:{{ c.email|urlencode }}" aria-label="Write to {{ c.name }} in your mail app">Write</a>{% endif %}
     </td>
     <td>
@@ -48,7 +49,7 @@
 </table>
 </div>
 {% else %}
-<p class="card">{% if text %}Nobody matches that.{% else %}No contacts yet. Import your LinkedIn export or an alumni list from the terminal (`hub people import-alumni`).{% endif %}</p>
+<p class="card">{% if text %}Nobody matches that.{% else %}No contacts yet. Import your LinkedIn export or an alumni list from the terminal (<code>hub people import-linkedin</code> or <code>hub people import-alumni</code>).{% endif %}</p>
 {% endif %}
 <script src="/static/copy.js" defer></script>
 {% endblock %}

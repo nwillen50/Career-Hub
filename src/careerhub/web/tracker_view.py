@@ -147,13 +147,17 @@ def follow_up_from_text(text: str) -> datetime | None:
     A follow-up is due all day. The time is 08:00, not midnight, so that it stays on its day when
     the user changes the timezone: up to 8 hours west, or 15 east (CH-330).
 
-    Raises `ValueError` for anything else.
+    Raises `ValueError` for anything else, also for a year before 2000: a browser sends "0027" when
+    only "27" is typed (CH-334).
     """
     text = text.strip()
     if not text:
         return None
+    day = date.fromisoformat(text)
+    if day.year < 2000:
+        raise ValueError("the year is not written in full")
     zone = ZoneInfo(load_settings().timezone)
-    return datetime.combine(date.fromisoformat(text), time(8), tzinfo=zone).astimezone(UTC)
+    return datetime.combine(day, time(8), tzinfo=zone).astimezone(UTC)
 
 
 STATUS_CHOICES = [(s, STATUS_LABELS[s]) for s in APPLICATION_STATUSES]

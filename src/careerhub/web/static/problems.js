@@ -11,7 +11,7 @@
   }
   document.addEventListener("htmx:responseError", function (event) {
     if (event.detail.xhr.status === 403) {
-      say("Career Hub was restarted or this session ended. Open it again with the link in your terminal, then make the change again.");
+      say("Career Hub was restarted or this session ended. Open it again with the link in your terminal. Then copy what you typed, reload this page, and make the change again.");
     } else {
       say("Something went wrong. Reload the page and try again.");
     }

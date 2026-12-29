@@ -50,6 +50,8 @@
   </details>
 </article>
 {% endmacro %}
+{# Text with commands between backticks, which are shown as code and are no part of the command. #}
+{% macro with_code(text) %}{% for part in text.split("`") %}{% if loop.index is even %}<code>{{ part }}</code>{% else %}{{ part }}{% endif %}{% endfor %}{% endmacro %}
 {% macro shortcuts(many=true) %}
 <div id="shortcuts" class="muted" hidden>
   <p data-keys>Keys: {% if many %}<kbd>j</kbd> next job, <kbd>k</kbd> previous job, {% endif %}<kbd>i</kbd> interested, <kbd>x</kbd> not interested, <kbd>a</kbd> applied.</p>

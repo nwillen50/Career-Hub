@@ -1,12 +1,14 @@
 /* Layout for the local web app. Colors, fonts, sizes, and spacing come from tokens.css only. */
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font-family: var(--font-body);
-  font-size: var(--size-body); line-height: var(--line-body); }
+  font-size: var(--size-body); line-height: var(--line-body);
+  overflow-wrap: break-word; }  /* a pasted address as a title must not widen the page */
 h1, h2, h3 { font-family: var(--font-heading); font-weight: var(--heading-weight); }
 h1 { font-size: var(--size-h1); line-height: var(--line-h1); margin: 0 0 var(--space-4); }
 a { color: var(--accent); }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.bar :focus-visible { outline-color: var(--header-text); }  /* --focus is too dark on the header */
 .skip { position: absolute; left: var(--space-2); top: -4rem; background: var(--surface);
   padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); z-index: 10; }
 .skip:focus { top: var(--space-2); }
@@ -37,7 +39,7 @@ main { max-width: 56rem; margin: 0 auto; padding: var(--space-5); }
   border: 2px solid var(--overdue); border-radius: var(--radius-md); }
 .problem-bar:empty { display: none; }
 footer { max-width: 56rem; margin: 0 auto; padding: 0 var(--space-5) var(--space-5); }
-button { font: inherit; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
+button { font: inherit; max-width: 100%; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 .posting { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface);
@@ -69,7 +71,7 @@ input, select { font: inherit; color: var(--text); background: var(--surface); b
 textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--radius-sm); padding: var(--space-2); }
 .answer { border-left: 4px solid var(--brass-rule); }
-.inline-form { display: inline-block; margin-right: var(--space-2); }
+.inline-form { display: inline-block; max-width: 100%; margin-right: var(--space-2); }
 .copy-cell { display: inline-flex; align-items: center; gap: var(--space-1); }
 /* Per cell, not per row: only the value you point at or tab to shows its copy button. */
 .copy-btn { opacity: 0; display: inline-flex; padding: var(--space-1); background: none; border: 1px solid transparent;
