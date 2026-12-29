@@ -23,7 +23,8 @@ preferences". Today had the section, but nothing filled it.
    field becomes familiar, so picks move on.
 4. **The nightly run saves the day's pick** (`exploration_pick`). A job is picked at most once, and Today
    says why it was chosen. The midday refresh adds none. The same job under another posting counts as
-   picked. Today shows a pick that day and the next, while it still passes the filters.
+   picked. Today shows a pick that day and the next, while it still passes the filters and its deadline
+   has not passed (CH-333).
 5. **No pick is better than a poor one.** When nothing qualifies, Today says so.
 6. `exploration_picks` (0, 1, or 2) sets how many; 0 also hides the ones already saved.
 

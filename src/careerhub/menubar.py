@@ -117,7 +117,7 @@ class WebLauncher:
         self._link: str | None = None
 
     def open_today(self) -> str:
-        """Open Today; return a short sentence saying what happened (for a notification)."""
+        """Open Today; return a short sentence saying what happened (to show the user)."""
         if self._link is not None and self._version() != self._started_with:
             self.stop()  # Career Hub was updated: old code with new page templates shows errors
         if self._link is not None and self._running(self.port):
@@ -135,6 +135,7 @@ class WebLauncher:
         )  # fmt: skip
         link = find_link(_first_line(process.stdout))
         if link is None:
+            self.stop()  # or it holds the port, and nobody has its link
             return "Career Hub could not start its web page."
         self._link = link
         self._open(link)
@@ -210,7 +211,8 @@ def run_icon() -> int:
         def open_today(self, _: object) -> None:
             message = launcher.open_today()
             if message != "Opened Today.":  # never a silent click
-                rumps.notification("Career Hub", "", message)
+                # Not a notification: rumps can't post one from a Python that is no app (CH-339).
+                rumps.alert("Career Hub", message)
 
     App().run()
     return 0
