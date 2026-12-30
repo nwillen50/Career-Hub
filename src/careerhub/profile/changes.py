@@ -142,11 +142,12 @@ def _without_skills(snapshot: Mapping[str, list[str]]) -> list[str]:
     """Return the words of the resume facts without their "More skills: ..." line.
 
     That line has only the skills that `profile.md` doesn't, so copying one there takes it out.
-    Skills are compared on their own, as a list, and must not count twice (CH-347). In projects, jobs
-    and courses every word counts, also one that is a skill.
+    Skills are compared on their own, as a list, and must not count twice (CH-347). In projects,
+    jobs and courses every word counts, also one that is a skill.
     """
     words = snapshot.get("facts_words", [])
-    start = next((i for i in range(len(words)) if words[i : i + 2] == ["more", "skills"]), None)
+    heading = ["more", "skills"]
+    start = next((i for i in range(len(words)) if words[i : i + 2] == heading), None)
     if start is None:
         return list(words)
     skills = sorted((item.split() for item in snapshot.get("skills", [])), key=len, reverse=True)
