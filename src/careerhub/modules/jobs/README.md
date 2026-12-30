@@ -263,10 +263,11 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
   job was first seen is not meant: one posted last fall and still open in December closes next January (CH-327). A start year the text doesn't give isn't used.
   A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
   list. Deadlines saved with that guess are corrected once, on the next run, without a model.
-- A posting too long for a model keeps its last lines, where a source's pay and work mode are.
+- A posting too long for a model keeps its last lines, where a source's pay, work mode and contract are; scoring
+  keeps them too (CH-345).
 - When the company's own board has closed a job and the search site's list no longer has it, its copy there
   closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
-  (ADR-0025).
+  (ADR-0025), unless the board has another open posting of the same role with its own card (CH-345).
 - The Tracker says when a posting you haven't applied to has closed.
 
 ## More than one Muse search (CH-310)
