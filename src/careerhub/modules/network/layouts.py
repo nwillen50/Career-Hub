@@ -107,8 +107,11 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
             guess = csv.Sniffer().sniff(sample, delimiters=_DELIMITERS).delimiter
         except csv.Error:
             guess = ","
-        # The sniffer can be wrong when a quoted cell holds "; " (CH-344): columns we know decide.
-        delimiter = max((guess, *_DELIMITERS), key=lambda mark: _best_header(sample, mark))
+        # The sniffer can be wrong when a quoted cell holds "; " (CH-344). Unless its choice gives a
+        # header, the columns we know decide.
+        delimiter = guess
+        if _best_header(sample, guess) < 2:
+            delimiter = max((guess, *_DELIMITERS), key=lambda mark: _best_header(sample, mark))
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     rows: list[list[str]] = []
     for row in reader:
