@@ -52,7 +52,8 @@ def _liked_topics(session: Session) -> dict[str, set[str]]:
         linked = session.get(Job, job.duplicate_of_id) if job.duplicate_of_id else None
         original = linked or job
         for topic in split_topics(role_focus(job)):
-            # The same job seen at two sources, or posted again, is one job (CH-345).
+            # The same job seen at two sources, or posted again, is one job (CH-345). So are two
+            # openings of one role: liking both says little more about the field than liking one.
             found.setdefault(topic, set()).add(original.dedupe_key)
     return found
 

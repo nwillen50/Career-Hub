@@ -239,6 +239,8 @@ def input_hash(
 
     With a `profile_epoch` (the nightly run, CH-115) the profile enters the hash only as that
     number, which rises when the profile has changed meaningfully; without one, every change counts.
+    Of a long posting only what the model sees counts, so those scored without their last lines are
+    scored once more (CH-345).
     """
     profile = (
         [f"profile-epoch:{profile_epoch}"]
@@ -246,7 +248,7 @@ def input_hash(
         else [profile_text(doc, facts), preferences_text(doc, preferences)]
     )
     material = json.dumps(
-        [*profile, job.title, job.raw_text or "", posting_facts(job)],
+        [*profile, job.title, fitted(job.raw_text or "", MAX_POSTING_CHARS), posting_facts(job)],
         sort_keys=True,
         default=str,
     )

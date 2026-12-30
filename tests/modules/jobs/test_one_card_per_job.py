@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import random
 from collections import Counter
 from datetime import UTC, datetime, timedelta
@@ -18,7 +20,15 @@ from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.interests import Suggestion, suggestions
 from careerhub.modules.jobs.rank_evals import LabeledPosting, RankingReport, _measure
 from careerhub.modules.jobs.reactions import react
-from careerhub.modules.jobs.scoring import MAX_POSTING_CHARS, build_request, score_job
+from careerhub.modules.jobs.scoring import (
+    MAX_POSTING_CHARS,
+    build_request,
+    input_hash,
+    posting_facts,
+    preferences_text,
+    profile_text,
+    score_job,
+)
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.profile.models import ProfileDoc
 from careerhub.profile.rubric import starter_rubric
@@ -65,6 +75,19 @@ def test_the_scorer_sees_the_last_line_of_a_posting(length: int) -> None:
     job = Job(title=ROLE, raw_text=text, company=Company(name="Acme"), structured_fields={})
     prompt = build_request(job, ProfileDoc(name="Jane Sample"), starter_rubric()).prompt
     assert "Employment type: Contract" in prompt
+
+
+def test_a_long_posting_scored_without_its_last_line_is_scored_again() -> None:
+    job = Job(title=ROLE, raw_text="Build things. " * 600 + "Employment type: Contract")
+    job.structured_fields = {}
+    doc = ProfileDoc(name="Jane Sample")
+    before = [profile_text(doc, None), preferences_text(doc, None)]  # how it was hashed until now
+    material = json.dumps([*before, ROLE, job.raw_text, posting_facts(job)], sort_keys=True)
+    old = hashlib.sha256(material.encode()).hexdigest()
+    assert input_hash(job, doc) != old
+    job.raw_text = "Short."
+    material = json.dumps([*before, ROLE, job.raw_text, posting_facts(job)], sort_keys=True)
+    assert input_hash(job, doc) == hashlib.sha256(material.encode()).hexdigest()  # not paid twice
 
 
 def test_a_repost_that_the_search_site_shows_first_is_one_card(session: Session) -> None:

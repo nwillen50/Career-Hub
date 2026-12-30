@@ -90,3 +90,6 @@ C++, C# and F# are words. The upgrade gives every job its new key and frees the 
 A search site is slow to notice that an opening ended. Its copy no longer stands in for a closed posting while the
 company's own board lists the same role in another posting with a card of its own; one job was shown twice for as
 long as both stayed listed. A new posting is also paired with an open copy before a closed one.
+
+Left: a company with two followed boards can still show a search site's stale copy beside the other board's posting,
+until the search site drops it. That is rare, and hiding across boards risks hiding a job that is open.
