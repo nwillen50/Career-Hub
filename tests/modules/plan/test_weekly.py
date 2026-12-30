@@ -203,3 +203,48 @@ def test_a_message_is_due_the_day_before_also_when_the_clocks_change(session: Se
     session.commit()
     (task,) = outreach(session, datetime(2026, 10, 28, 13, tzinfo=UTC))
     assert task.due is not None and task.due.astimezone(NY).date() == date(2026, 10, 31)
+
+
+def test_a_job_marked_interested_is_planned_before_better_ranked_ones(session: Session) -> None:
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    source = Source(kind="greenhouse", name="s", url="u", status="approved")
+    session.add(source)
+    session.commit()
+    store_jobs(
+        session,
+        source,
+        [NormalizedJob(f"Firm {n}", str(n), f"Role {n}", f"u{n}", "Boston", "T") for n in range(5)],
+    )
+    for job in session.scalars(select(Job)).all():
+        n = int(job.external_id)
+        session.add(Assessment(job_id=job.id, filter_passed=True, fit_score=90.0 - n))
+        session.add(Person(full_name=f"Ada {n}", company_id=job.company_id, how_known="friend"))
+        if n == 4:
+            track(session, job.id, "interested")
+    session.commit()
+    plan = suggest_week(session, Settings(), budget_hours=5, now=now)
+    assert "Apply: Role 4 at Firm 4" in [block.task.title for block in plan.blocks]
+
+
+def test_a_message_for_a_chosen_job_stays_before_its_application(session: Session) -> None:
+    """Two jobs at one company share a message, dated by the job that closes first."""
+    now = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    source = Source(kind="greenhouse", name="s", url="u", status="approved")
+    session.add(source)
+    session.commit()
+    store_jobs(
+        session,
+        source,
+        [NormalizedJob("Acme", str(n), f"Role {n}", f"u{n}", "Boston", "T") for n in range(2)],
+    )
+    chosen, other = session.scalars(select(Job).order_by(Job.external_id)).all()
+    other.structured_fields = {"fields": {"deadline": "2026-11-10"}}
+    session.add(Person(full_name="Ada Sample", company_id=chosen.company_id, how_known="friend"))
+    for job in (chosen, other):
+        session.add(Assessment(job_id=job.id, filter_passed=True, fit_score=80.0))
+    track(session, chosen.id, "interested")
+    session.commit()
+    plan = suggest_week(session, Settings(), budget_hours=5, now=now)
+    titles = [block.task.title for block in plan.blocks]
+    message = titles.index("Message Ada Sample about Acme")
+    assert message < titles.index("Apply: Role 0 at Acme")

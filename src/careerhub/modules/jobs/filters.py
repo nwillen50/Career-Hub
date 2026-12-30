@@ -22,14 +22,18 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.believable import believable_pay, believable_window
+from careerhub.modules.jobs.believable import believable_pay, believable_window, states_year
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
+    CA_PROVINCES,
+    COUNTRIES,
+    US_STATES,
     Place,
     city_country,
     country_matches,
     drop_accents,
     may_be_in,
+    names_no_place,
     parse_place,
     parse_places,
     place_key,
@@ -59,7 +63,7 @@ _PHRASE_BREAK = re.compile(
     r"|\s[-\u2013]|[-\u2013]\s"
     r"|[^\W\d_a-zA-Z\u00c0-\u024f\u0259\u1e00-\u1eff]+"
 )
-#: Titles are at most 500 characters in the database; anything longer is not a real title.
+#: Titles are cut at 500 characters when stored; anything longer is not a real title.
 _TITLE_LIMIT = 1000
 #: Separators between entries when someone writes a list as one entry ("senior, staff").
 _ENTRY_BREAK = re.compile(r"[,;|\n\u3001]|\s/\s")
@@ -98,23 +102,114 @@ ABBREVIATIONS = {
 #: Names for the same metro area. A wanted place in a group matches a job in any of its names.
 BUILT_IN_PLACES = (
     ("new york", "nyc", "new york city", "manhattan", "brooklyn", "queens", "bronx",
-     "staten island", "long island city"),
-    ("san francisco", "sf", "bay area", "south san francisco"),
+     "staten island", "long island city", "astoria ny", "flushing ny", "jamaica ny", "ny ny"),
+    ("san francisco", "sf", "bay area", "south san francisco", "san francisco bay area",
+     "sf bay area"),
+    ("bangalore", "bengaluru"), ("munich", "munchen", "muenchen"), ("zurich", "zuerich"),
     ("los angeles", "la"),
     ("washington", "dc", "washington dc"),
     # With the state, because Cambridge is also in England and Somerville also in New Jersey.
     (
-        "boston", "greater boston",
+        "boston", "greater boston", "greater boston area", "boston area",
         "cambridge ma", "cambridge mass", "cambridge massachusetts",
         "somerville ma", "somerville mass", "somerville massachusetts",
+        "charlestown ma", "allston ma", "dorchester ma", "brighton ma", "jamaica plain ma",
         "brookline ma", "brookline mass", "brookline massachusetts",
     ),
 )  # fmt: skip
+#: Towns that count as Boston, which other states have too.
+_BESIDE_BOSTON = ("cambridge", "somerville", "brookline")
+#: A title that says the job is remote, but not "Remote Sensing Engineer".
+_REMOTE_TITLE = re.compile(
+    r"(?<!\bnot )(?<!\bno )(?<!\bnon[ -])\b(?:remote\b"
+    r"(?![ -](?:site|sens|control|monitor|operat|access|desktop|support|pilot|vehicle))"
+    r"|work from home\b)",
+    re.I,
+)
 #: Places that name no place ("Multiple locations"), so they can't be outside yours.
 _VAGUE = re.compile(r"\b(?:multiple|various|several|flexible|nationwide|distributed|tbd)\b", re.I)
+#: Cities in New York State that aren't in New York City. In "SoHo, New York" the first part isn't
+#: one of them, so a model reads the posting before the place rules it out (CH-304).
+_UPSTATE = frozenset({
+    "albany", "armonk", "binghamton", "buffalo", "corning", "garden city", "hauppauge", "ithaca",
+    "melville", "new rochelle", "niagara falls", "poughkeepsie", "rochester", "rye",
+    "saratoga springs", "schenectady", "stony brook", "syracuse", "tarrytown", "troy", "utica",
+    "white plains", "yonkers",
+})  # fmt: skip
+#: An office or a part of a country, with no city: "Headquarters, United States".
+_NO_CITY = re.compile(
+    r"(?:the )?(?:hq|headquarters|(?:any|all|main|head|corporate)(?: us)? offices?|new england"
+    r"|(?:northern|southern) california|washington state|england"
+    r"|(?:us )?(?:(?:north|south|mid)?(?:east|west)|north|south|central|midwest)(?: coast)?)"
+)
 _REMOTE_LISTED = re.compile(r"\b(?:remote|work from home|anywhere)\b", re.I)
 #: "Member of Technical Staff" is what many startups call every engineer, new graduates too.
 _TECHNICAL_STAFF = ["technical", "staff"]
+
+
+#: Levels a title may offer side by side: "Intern/New Grad", "Engineer I/II", "Junior to Senior".
+_EARLY = (
+    r"(?:(?:new|recent|university|college)[ -](?:college[ -])?grad(?:uate)?s?|entry[ -]level"
+    r"|early[ -]career|associate|junior|jr\.?|intern(?:ship)?s?|graduate|entry|i|1)"
+)
+_LEVEL = rf"(?:{_EARLY}|mid(?:[ -]level)?|senior|sr\.?|staff|principal|lead|i{{2,3}}|iv|[2-4])"
+#: A comma or a spaced dash joins levels too, but "Intern, Associate Programs" and "Intern, 1 year"
+#: say what the internship is. Numbers are joined only to numbers ("Engineer 1, 2, 3").
+_JOINED = (
+    r"(?:\s*[/&+|]\s*|,?\s+(?:or|and|to|through|&)\s+|(?<=i)[-\u2013](?=i)|(?<=\d),\s*(?=\d)"
+    r"|(?:\s*,\s*|\s+[-\u2013]\s+)(?!associate|graduate|\d))"
+)
+_LEVELS_OFFERED = re.compile(
+    rf"(?<!\w)(?:{_LEVEL}(?:{_JOINED}{_LEVEL})+"
+    # "Intern / Full-Time" is two jobs; "Intern - Full-Time" is one full-time internship.
+    r"|intern(?:ship)?s?(?:\s*/\s*|\s+or\s+)full[ -]?time"
+    r"|full[ -]?time(?:\s*/\s*|\s+or\s+)intern(?:ship)?s?)(?!\w)",
+    re.I,
+)
+#: "Software Engineer I/Software Engineer II": the same job named again for each level.
+_JOB_AGAIN = re.compile(
+    rf"(?<!\w)(\w+(?: \w+){{0,3}}) ({_LEVEL})(\s*[/,&]\s*|\s+(?:or|and)\s+)\1 (?={_LEVEL}(?!\w))",
+    re.I,
+)
+
+
+def _is_an_offer(found: re.Match[str]) -> bool:
+    """Say whether levels in a row are choices, not one job described ("Intern - Junior/Senior").
+
+    With commas or dashes, a list of level words stands on its own: in brackets, after a comma, or
+    at the end. "Program Lead, Intern & Entry Level" and "Associate - Senior Manager" are one job.
+    """
+    levels = found[0].lower()
+    if "intern" in levels and re.search(r"\bjunior\b", levels):
+        return False  # years of college
+    if re.search(r"\bgraduate\b", levels) and "/" not in levels:
+        others = re.sub(r"\bgraduate\b", " ", levels)
+        if not re.search(rf"(?<!\w){_EARLY}(?!\w)", others):
+            return False  # "Senior & Graduate Recruiter"
+    if not re.search(r",|\s[-\u2013]\s", levels):
+        return True
+    if re.fullmatch(r"(?:[iv]+|\d|or|and|to|through|\W)+", levels):
+        return True
+    before, after = found.string[: found.start()].rstrip(), found.string[found.end() :].lstrip()
+    return not re.search(r"[\w)]$", before) and not re.match(r"[A-Za-z]", after)
+
+
+def _without_offers(title: str, excluded: list[list[str]]) -> str:
+    """Return `title` without each list of levels that offers an early one the user didn't exclude.
+
+    "Software Engineer, Intern/New Grad" is a new-grad job too, so "intern" there is no certain hit.
+    """
+
+    def keep(offer: re.Match[str]) -> str:
+        if not _is_an_offer(offer):
+            return offer[0]
+        early = [_words(found) for found in re.findall(rf"(?<!\w){_EARLY}(?!\w)", offer[0], re.I)]
+        if re.search(r"full[ -]?time", offer[0], re.I):
+            early.append(["full", "time"])
+        wanted = [e for e in early if not any(_contains(e, [{w} for w in x]) for x in excluded)]
+        return " | " if wanted else offer[0]
+
+    return _LEVELS_OFFERED.sub(keep, _JOB_AGAIN.sub(r"\1 \2\3", title))
 
 
 def _loose_forms(word: str) -> set[str]:
@@ -144,6 +239,8 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
     title = title[:_TITLE_LIMIT]
     all_words = _words(title)
     parts = [_words(part) for part in _PHRASE_BREAK.split(title)]
+    entries = [words for e in _ENTRY_BREAK.split("\n".join(excluded)) if (words := _words(e))]
+    rest = _words(_without_offers(title, entries))
     exact: set[str] = set()
     loose: dict[str, str] = {}
     for entry in _ENTRY_BREAK.split("\n".join(excluded)):
@@ -158,8 +255,11 @@ def _title_matches(excluded: list[str], title: str) -> tuple[list[str], list[str
             where = [_without_technical_staff(part) for part in where]
             loose[name] = "'Technical Staff' in the title is a job name, not the level 'staff'"
         if any(_contains(part, same) for part in where):
-            loose.pop(name, None)
-            exact.add(name)
+            if _contains(rest, same):
+                loose.pop(name, None)
+                exact.add(name)
+            else:
+                loose[name] = f"the title offers '{name}', which you excluded, beside another level"
         elif name in loose:
             continue
         elif found := _contains(all_words, [_loose_forms(word) | {word} for word in wanted]):
@@ -186,8 +286,10 @@ def _metro_names(city: str) -> set[str]:
 
 
 def _city(place: str) -> str:
-    """Return the city part of "Boston, MA", spelled for comparing (see `place_key`)."""
-    return place_key(place.split(",")[0])
+    """Return the city part of "Boston, MA" or "Boston MA", spelled for comparing (`place_key`)."""
+    head = place.split(",")[0]
+    read = parse_place(head)
+    return place_key(read.city if read.city and read.region else head)
 
 
 def _names_city(city: str, place: str) -> bool:
@@ -208,7 +310,61 @@ def _says(names: Iterable[str], text: str) -> bool:
     return any(name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", plain) for name in wanted)
 
 
-def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
+def _country_code(text: str) -> str | None:
+    return next((code for code, names in COUNTRIES.items() if text in names), None)
+
+
+def _is_new_york(wanted: Place) -> bool:
+    """Say whether the wanted place is New York City, by any of its names."""
+    return place_key(wanted.city or "") in BUILT_IN_PLACES[0] and wanted.country in ("US", None)
+
+
+def _in_a_list(city: str, mine: Place, place: Place) -> bool:
+    """Say whether the wanted city is one of several with commas: "Boston, New York, NY"."""
+    names, home = {city, *_metro_names(city)}, mine.country or city_country(mine.city)
+    parts = [part.strip() for part in place_key(place.text).split(",")]
+    for i, part in enumerate(parts[:60]):
+        others = [p for p in parts[:i] if city_country(p) and p not in names]
+        if part not in names or part == "washington":
+            continue
+        if i and state_code(part.upper()) is not None and not others:
+            continue  # the state of "Rochester, New York", but not of "Boston, New York"
+        after = parts[i + 1] if i + 1 < len(parts) else ""
+        here = city_country(part) == home
+        known = city_country(after) is not None and after not in names
+        if known and (state_code(after) is None or here) and (here or home == place.country):
+            return True  # another city follows
+        region = state_code(after.upper()) or _country_code(after) or after.endswith(" county")
+        if here and home == place.country and after and not region:
+            return True  # a city that isn't on our list: "Boston, Charlotte, NC"
+        if parts[i + 1 : i + 3] == ["washington", "dc"]:
+            return True
+        if i and home is not None and (not after or after in COUNTRIES.get(home, ())):
+            return True
+    return False
+
+
+def _names_mine_later(city: str, mine: Place, place: Place) -> bool:
+    """Say whether the wanted city comes after something else: "HQ - New York, NY" (CH-302).
+
+    The first part may be a street, a neighborhood, or another city. A city counts there only with
+    its own state beside it, or, outside those, as a part of its own in the right country: the
+    "New York" of "Rochester, New York" is the state.
+    """
+    text = place_key(place.text)
+    new_york = "NY" if _is_new_york(mine) and mine.country else None  # "New York, USA"
+    if home := state_code(mine.region) or new_york:
+        names = {city, *_metro_names(city)}
+        spelled = (home, US_STATES.get(home) or CA_PROVINCES.get(home, ""))
+        with_state = [f"{name} {state}" for name in names for state in spelled]
+        with_state += [n for n in names if state_code(n.rpartition(" ")[2].upper()) == home]
+        return _says(with_state, text)
+    parts = [part.strip() for part in text.split(",")]
+    country = mine.country or city_country(mine.city)
+    return city in parts[1:] and state_code(mine.city) is None and country == place.country
+
+
+def is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
     """Say whether `place` is the `wanted` city, or goes by one of its other names.
 
     When a place says its city and state or country, only the city part is compared, and the rest
@@ -222,14 +378,18 @@ def _is_in(place: Place, wanted: str, own_names: Iterable[str]) -> bool:
         return bool(city) and (_names_city(city, text) or _says(_metro_names(city), text))
     state = state_code(place.region)
     if mine.city is None and mine.region is not None:  # a whole state: "New York", "California"
-        if state == mine.region and place.country == mine.country:
+        if state is not None and state == mine.region and place.country == mine.country:
             return True
+    elif _names_mine_later(city, mine, place) or _in_a_list(city, mine, place):
+        return True
+    elif text == f"{city}, {(mine.country or '').lower()}":  # "Stuttgart, DE" isn't in Delaware
+        return True
     elif (home := mine.country or city_country(mine.city)) and home != place.country:
         return False
     elif (there := state_code(mine.region)) and state and there != state:
         return False
     here = place_key(place.city)
-    named = f"{here} {place_key(state or '')}".strip()
+    named = f"{here} {place_key(state or place.region or '')}".strip()
     return bool(city) and (_names_city(city, here) or _says(_metro_names(city), named))
 
 
@@ -251,21 +411,78 @@ def _country_wanted(wanted: str) -> str | None:
     return place.country if place.city is None and place.region is None else None
 
 
+def _mentions(place: Place, wanted: Place) -> bool:
+    """Say whether a place's text names the wanted city in a way `is_in` doesn't read (CH-312).
+
+    "United States - New York", "HQ - New York" and "New York/Boston, MA" may well be the city, so a
+    model reads the posting first. After another place and a comma, "New York" and "Washington" are
+    states ("Rochester, New York"), and a state or country after the city must be its own.
+    """
+    city, home = place_key(wanted.city or ""), wanted.country or city_country(wanted.city)
+    names = {name for name in {city, *_metro_names(city)} if name}
+    pieces = re.split(r"(\s+[-\u2013\u2014]\s+|[,/&+()]|\s+and\s+)", place.text)
+    parts = [place_key(piece) for piece in pieces[::2]]
+    while len(parts) > 1 and (_NO_CITY.fullmatch(parts[0]) or parts[0] == "office"):
+        parts, pieces = parts[1:], pieces[2:]
+    for i, part in enumerate(parts):
+        if part not in names:
+            continue
+        before = parts[i - 1] if i else ""
+        a_region = _country_code(before) or state_code(before.upper()) or before == "us"
+        if i and state_code(part.upper()) and not a_region:
+            if before in _UPSTATE or pieces[2 * i - 1].strip() == ",":
+                continue
+        # What follows with commas says where that city is: "London, Ontario, Canada".
+        elsewhere = False
+        for j in range(i + 1, len(parts)):
+            if pieces[2 * j - 1].strip() != ",":
+                break
+            state = state_code(parts[j].upper()) if not city_country(parts[j]) else None
+            country = _country_code(parts[j]) or (state and ("US" if state in US_STATES else "CA"))
+            elsewhere |= bool(country and home and country != home)
+            elsewhere |= bool(state and state_code(wanted.region) not in (None, state))
+        if elsewhere:
+            continue
+        return True
+    return False
+
+
 def _could_include(place: Place, wanted: Place) -> bool:
     """Say whether a place that names no city ("United States") could mean the `wanted` one."""
     home = wanted.country or city_country(wanted.city)
+    if wanted.city and _mentions(place, wanted):
+        return True
+    bare = state_code(place.city) if len(place.city or "") == 2 else None
+    if bare in US_STATES and place.region is None and place.country is None:  # "NY" alone
+        place = Place(place.text, region=bare, country="US")
     if _VAGUE.search(place.text):  # "Multiple locations", but not "Multiple locations, India"
         return home is None or may_be_in(place, home)
+    if place.city and place.region is None and _NO_CITY.fullmatch(place_key(place.city)):
+        return home is None or may_be_in(place, home)  # "Headquarters, United States"
+    if place.city and state_code(place.region) == "NY" and _is_new_york(wanted):
+        parts = [part.strip() for part in place_key(place.text).split(",")]
+        return "new york" in parts[1:] and parts[0] not in _UPSTATE
+    if place_key(place.city or "") in _BESIDE_BOSTON and not place.region:
+        mine = place_key(wanted.city or "")
+        if "boston" in (mine, *_metro_names(mine)):  # "Cambridge, USA" may be the one beside it
+            return place.country in (None, "US")
+    told = state_code(place.region) or state_code(place.city)
+    if wanted.city is None and wanted.region and place.city and place.country == home and not told:
+        return True  # "Toronto, Canada" doesn't say its province
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
         place = parse_place("United States")
-    elif place.city is not None and place.country == "US":  # "Massachusetts, US"
-        place = parse_place(place.city)
+    elif place.city is not None and place.region is None and place.country == "US":  # "MA, US"
+        code = state_code(place.city)
+        place = Place(place.text, region=code, country="US") if code else parse_place(place.city)
     if place.city is not None:
         return False
     if home is None:
         return True  # which country the wanted city is in isn't known either
     if place.country is None:
-        return place.region is not None and may_be_in(place, home)
+        if place.region is None:  # "Hybrid", but not "Austin, TX (Remote)" for an onsite job
+            return names_no_place(place.text)
+        states = {code for p in (wanted, place) if (code := state_code(p.region)) is not None}
+        return may_be_in(place, home) and len(states) < 2
     here, there = state_code(place.region), state_code(wanted.region)
     return place.country == home and (here is None or there is None or here == there)
 
@@ -275,6 +492,7 @@ def _location_ok(
     job_places: list[str],
     fields: JobFields | None,
     listed: str | None = None,
+    title: str = "",
 ) -> tuple[bool | None, str]:
     """Return (True/False/None for unknown, why) for the location rules.
 
@@ -294,17 +512,24 @@ def _location_ok(
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
         own_names = constraints.location_aliases.get(wanted, [])
-        if any(_is_in(place, wanted, own_names) for place in read_places):
+        if any(is_in(place, wanted, own_names) for place in read_places):
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
-    if constraints.remote_ok and mode == "unknown" and _REMOTE_LISTED.search(listed or ""):
-        return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+    if constraints.remote_ok and mode == "unknown":
+        if _REMOTE_LISTED.search(listed or ""):
+            return None, f"it is listed as {listed}, but the posting doesn't say if it is remote"
+        if _REMOTE_TITLE.search(title):
+            return None, "its title says it is remote, but the posting doesn't say so"
     read_places = parse_places(job_places)
     countries = [c for wanted in constraints.locations if (c := _country_wanted(wanted))]
     if any(may_be_in(place, country) for place in read_places for country in countries):
         # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
+    for wanted in constraints.locations:
+        mine = parse_place(wanted)
+        if mine.city and any(_mentions(place, mine) for place in read_places):
+            return None, f"{where} seems to include {mine.city}"  # not sure enough to pass it
     if any(
         _could_include(place, parse_place(wanted))
         for place in read_places
@@ -331,6 +556,47 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
     return True, ""
 
 
+_BACHELOR = (
+    r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|(?i:undergraduate)|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?"
+    r"|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
+)
+_HIGHER = (
+    r"(?<!\w)(?:(?i:master|doctorate|ph\.?\s?d)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?"
+    r"|MBA|M\.?Eng\.?|M\.?Tech\.?|(?i:(?:advanced|graduate)\s+degree|higher|above))(?!\w)"
+)
+_OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
+#: "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years".
+_BACHELOR_WILL_DO = re.compile(
+    rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
+)
+#: "US persons" are citizens and permanent residents, and the model has no choice for them.
+#: "No green card or visa sponsorship" is about the employer, not about who may apply (CH-312).
+_US_PERSON = re.compile(
+    r"\b(?:(?:permanent residents?|U\.?S\.? persons?|LPRs?)\b"
+    r"|green[ -]?card(?!s?(?:\s*(?:/|,|\bor\b|\band\b)\s*(?:(?:work|employment|other)\s+)?"
+    r"(?:visas?|H-?1B)(?:\s+or\s+\w+)?)?\s+(?:sponsor|support|process|filing|application))(?:s|\b))",
+    re.I,
+)
+#: "No green cards" and "we do not sponsor work visas or green cards" offer nothing either.
+_NOT_AN_OFFER = re.compile(
+    r"\bno\s+green[ -]?cards\b|\bsponsor(?:ship)?\s+(?:of\s+|for\s+)?"
+    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?green[ -]?cards?\b",
+    re.I,
+)
+#: "Green card holders are not eligible", "no permanent residents": citizens only after all. The
+#: status alone ("green card", "permanent residency") counts only where it is said not to be enough.
+_HOLDERS = r"(?:permanent residents|green[ -]?card holders)"
+_STATUS = r"(?:permanent residen(?:t|ce|cy)(?: status)?|green[ -]?cards?(?: status)?)"
+_CITIZENS_ONLY = re.compile(
+    rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_HOLDERS}\b"
+    rf"|\b{_HOLDERS}\s+(?:(?:are|will|do|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
+    r"|not\s+(?:accepted|eligible|considered))\b(?!\s+(?:be\s+)?sponsor)"
+    rf"|\b{_STATUS}\s+(?:(?:is|are|does|do|will)\s+)?not\s+(?:be\s+)?"
+    r"(?:accepted|eligible|sufficient|considered|enough|qualify)\b",
+    re.I,
+)
+
+
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
     """Say whether `graduation` is in the window, by month: a May date often means "May 2027"."""
     month = (graduation.year, graduation.month)
@@ -339,12 +605,17 @@ def _in_window(graduation: date, earliest: date | None, latest: date | None) -> 
 
 
 def _eligibility(
-    fields: JobFields | None, me: Eligibility, reasons: list[str], uncertain: list[str]
+    fields: JobFields | None,
+    me: Eligibility,
+    reasons: list[str],
+    uncertain: list[str],
+    posting: str = "",
 ) -> None:
     """Add the eligibility rules (CH-113): degree level, graduation window, work authorization.
 
     These are the only eligibility rules. Degree field and job level (new grad, entry, intern) are
-    never filters. A fact we lack makes the job `uncertain`, not rejected.
+    never filters. A fact we lack makes the job `uncertain`, not rejected, and so does an answer
+    that the `posting`'s own words put in doubt.
     """
     if fields is None:
         return
@@ -355,6 +626,8 @@ def _eligibility(
         elif rank(needed) > rank(me.highest_degree):
             if fields.equivalent_experience_ok == "yes":
                 uncertain.append(f"requires a {needed} degree (equivalent experience is accepted)")
+            elif rank(me.highest_degree) >= rank("bachelor") and _BACHELOR_WILL_DO.search(posting):
+                uncertain.append(f"read as requiring a {needed} degree, but it names a bachelor's")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
     low, high = fields.graduation_earliest, fields.graduation_latest
@@ -365,12 +638,29 @@ def _eligibility(
             uncertain.append("targets a graduation window, but its dates don't make sense")
         elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
-            reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
+            broken = high if high and _in_window(me.graduation, low, None) else low
+            # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
+            year_only = high is not None and high == date(me.graduation.year, 1, 1)
+            january = re.search(
+                r"\bjan|\b0?1/", posting, re.IGNORECASE
+            )  # the posting says so itself
+            if broken == high and year_only and not january:
+                uncertain.append("targets a graduation window; its last year is yours")
+            elif states_year(posting, broken):
+                reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
+            else:
+                uncertain.append("targets a graduation window, but doesn't state its year")
     if fields.work_authorization == "clearance_required":
         uncertain.append("requires a security clearance")
     elif fields.work_authorization == "us_citizen_required":
         if me.work_authorization is None:
             uncertain.append("requires US citizenship; set work_authorization in preferences.yaml")
+        elif (
+            me.work_authorization == "work_authorized"
+            and _US_PERSON.search(_NOT_AN_OFFER.sub(" ", posting))
+            and not _CITIZENS_ONLY.search(posting)
+        ):
+            uncertain.append("open to US citizens and permanent residents only")
         elif me.work_authorization != "us_citizen":
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")
 
@@ -404,9 +694,18 @@ def apply_filters(
     mode = fields.remote if fields else "unknown"
     switched_off = _mode_switched_off(constraints, mode)
     if switched_off:
-        reasons.append(switched_off)  # one clear reason; the location rule would only repeat it
+        # The model has one word for "New York, NY; Remote", so the office may be a choice (CH-312).
+        listed = parse_places([*places, job.location or ""])
+        offices = [place.text for place in listed if not place.remote and place.city]
+        choice = mode == "remote" and any(place.remote for place in listed) and offices
+        if choice and constraints.locations and _location_ok(constraints, offices, None)[0]:
+            uncertain.append(
+                f"{switched_off}, but it also lists {', '.join(dict.fromkeys(offices))}"
+            )
+        else:
+            reasons.append(switched_off)  # one clear reason; the location rule would repeat it
     else:
-        ok, why = _location_ok(constraints, places, fields, job.location)
+        ok, why = _location_ok(constraints, places, fields, job.location, job.title or "")
         if ok is False:
             reasons.append(why)
         elif ok is None:
@@ -422,7 +721,8 @@ def apply_filters(
         elif ok is None:
             uncertain.append(why)
     me = eligibility or Eligibility()
-    _eligibility(fields, me, reasons, uncertain)
+    posting = f"{job.title}\n{job.raw_text}" if job.raw_text else ""
+    _eligibility(fields, me, reasons, uncertain, posting)
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)
         if flag is not None and flag.posting_refuses:  # known facts only; "not stated" passes
@@ -481,10 +781,13 @@ def prefilter(
     # "Germany" is a guess, and a model may find the posting is remote.
     # "Austin, Texas, United States" names one, and "United States" may be anywhere in it.
     listed = parse_places([job.location or ""])
-    sure = all(place.city and place.country and "," in place.text for place in listed) and all(
-        "," in wanted for wanted in constraints.locations
-    )
-    if not listed or not sure or _REMOTE_HINTS.search(job.location or ""):
+    sure = all(
+        (place.city or place.region) and place.country and "," in place.text for place in listed
+    ) and all("," in wanted for wanted in constraints.locations)
+    # A title may say more than the one place a board lists: "(Remote)", "(NYC or SF)" (CH-343).
+    names = {n for w in constraints.locations for n in (_city(w), *_metro_names(_city(w)))}
+    told = _REMOTE_TITLE.search(job.title) or _says(names, place_key(job.title))
+    if not listed or not sure or told or _REMOTE_HINTS.search(job.location or ""):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()

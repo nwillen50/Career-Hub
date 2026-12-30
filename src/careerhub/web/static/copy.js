@@ -3,9 +3,13 @@
 // text can still be selected.
 (function () {
   "use strict";
-  var buttons = document.querySelectorAll("button[data-copy-from]");
-  Array.prototype.forEach.call(buttons, function (button) {
-    if (!navigator.clipboard) { return; }  // stay hidden when copying is not possible
+  if (!navigator.clipboard) { return; }  // the buttons stay hidden when copying is not possible
+  function wire() {
+    // Still hidden = not wired yet. Runs again after a row was saved, for its new buttons.
+    var buttons = document.querySelectorAll("button[data-copy-from][hidden]");
+    Array.prototype.forEach.call(buttons, wireOne);
+  }
+  function wireOne(button) {
     button.hidden = false;
     button.addEventListener("click", function () {
       var field = document.getElementById(button.getAttribute("data-copy-from"));
@@ -19,5 +23,7 @@
         if (note) { note.textContent = "Could not copy"; }
       });
     });
-  });
+  }
+  wire();
+  document.addEventListener("htmx:afterSettle", wire);
 })();

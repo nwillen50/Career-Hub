@@ -208,7 +208,7 @@ def test_the_model_step_stays_open_until_a_model_with_a_key_can_read_and_score(
 
 def test_a_configured_model_without_its_key_is_marked(session: Session, data: Path) -> None:
     provider = {"name": "mine", "kind": "openai", "model": "x"}
-    provider |= {"input_per_mtok": 1, "output_per_mtok": 1}  # type: ignore[dict-item]
+    provider |= {"input_per_mtok": 1, "output_per_mtok": 1, "trains_on_data": False}  # type: ignore[dict-item]
     routes = {"extract": ["mine"], "score": ["mine"]}
     (data / "settings.json").write_text(
         json.dumps({"providers": [provider], "model_routes": routes})

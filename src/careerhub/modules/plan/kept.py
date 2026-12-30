@@ -142,11 +142,13 @@ def minutes_done_this_week(session: Session, now: datetime) -> int:
     """Return the minutes finished in plans whose seven days are not over yet.
 
     A plan made in the middle of a week fits what is left of it; the next week starts fresh,
-    whenever the last blocks were finished.
+    whenever the last blocks were finished. In the plan you keep now, what the Tracker finished
+    counts too (CH-344).
     """
     rows = session.scalars(
         select(PlanBlock).where(
             PlanBlock.done_at.is_not(None), PlanBlock.kept_at > now - PLAN_LENGTH
         )
     )
-    return sum(int((b.ends_at - b.starts_at).total_seconds() // 60) for b in rows)
+    finished = sum(int((b.ends_at - b.starts_at).total_seconds() // 60) for b in rows)
+    return finished + sum(kept.minutes for kept in kept_blocks(session, now) if kept.from_tracker)

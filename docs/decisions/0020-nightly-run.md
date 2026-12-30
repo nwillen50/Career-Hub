@@ -37,6 +37,14 @@ A database row can't do this job: after a crash it stays "running", and after th
 run looks dead. The system ends a file lock with its process, so neither can happen. The morning
 notification waits for the lock, because launchd starts missed jobs together when the Mac wakes.
 
+**Changed Dec 27, 2026 (CH-319): a job that keeps failing is not paid for every night.** When every
+model's answer about a job is unusable, nothing is saved, so each night asked and paid again. After
+three nights, scoring and tailoring notes for that job wait about a week between tries. The tries
+are kept with the job's extracted facts, so there is no migration. A changed posting, profile,
+rubric or list of models is asked at once. An outage, a quota or the budget never counts. Reading
+is left as it was: a job that was never read can't be ranked at all, and reading usually costs
+nothing. It is never given up for good, because a model that has a bad week may recover.
+
 ## Evidence
 
 `tests/test_pipeline.py`: the whole pipeline against a mock Greenhouse board and a mock local model
@@ -55,3 +63,13 @@ ceiling; and the command. `tests/llm/test_cost.py` covers the ceiling.
 
 - Scheduling (CH-71) only has to run `hub nightly`.
 - Lever and Ashby sources are not run yet (no adapters).
+
+**Changed Dec 27, 2026 (CH-323).** Three changes, so that a lost night is told or saved:
+
+- A Mac that just woke may not be online. Until the first job board answers, the nightly run waits 30 seconds
+  and tries the next one, at most 10 times. The midday refresh doesn't wait.
+- A run that needs the lock and doesn't hold it is over at once. For an hour it was taken for a working one,
+  and the morning's only notification was about the night before.
+- A night skipped on battery shows on Today, on the icon's tooltip and in the notification until a run. When the
+  data can't be opened (no key), the notification says that. A Mac opened on battery after the cutoff still isn't
+  caught up later that day (CH-275): it is now said, with what to do.
