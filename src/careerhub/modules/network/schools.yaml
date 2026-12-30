@@ -166,7 +166,7 @@ schools:
     aliases: [SUNY Albany, Albany]
     system: State University of New York
   - name: New York University
-    aliases: [NYU]
+    aliases: [NYU, NYU Stern, Stern School of Business, NYU Tandon]
     cities: [New York]
   - name: Columbia University
     aliases: [Columbia, Columbia University in the City of New York]
@@ -198,7 +198,7 @@ schools:
     aliases: [UMass Lowell]
     system: University of Massachusetts
   - name: Massachusetts Institute of Technology
-    aliases: [MIT]
+    aliases: [MIT, MIT Sloan, Sloan School of Management]
     cities: [Cambridge]
   - name: Boston University
     aliases: [BU]

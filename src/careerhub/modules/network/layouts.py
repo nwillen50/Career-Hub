@@ -13,7 +13,9 @@ from __future__ import annotations
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 
 from careerhub.core.people import first_name_first
@@ -45,9 +47,13 @@ HEADER_SEARCH_ROWS = 30
 _VAGUE_NAMES = ("contact", "contactname", "person")
 #: Spreadsheets that are not read, and would look like text without a header.
 _OTHER_SPREADSHEETS = (".xls", ".numbers", ".ods")
+#: What may stand between two cells of a text file.
+_DELIMITERS = ",;\t|"
 MAX_ROWS = 50_000
 #: A spreadsheet row is read only this far to the right (a sheet can declare thousands of columns).
 MAX_COLUMNS = 200
+#: An Excel file is a zip: the most its sheets may unpack to, so a small one can't fill the memory.
+MAX_UNPACKED = 100 * 1024 * 1024
 
 
 def normalize(header: str) -> str:
@@ -82,6 +88,15 @@ class Table:
         return full or " ".join(f"{self.get(row, 'first')} {self.get(row, 'last')}".split())
 
 
+def _best_header(sample: str, delimiter: str) -> int:
+    """Count the known column names in the best of the first rows, if cells end at `delimiter`."""
+    rows = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter)
+    try:
+        return max((_score(row) for row in islice(rows, HEADER_SEARCH_ROWS)), default=0)
+    except csv.Error:  # a cell too long for the reader, with a mark that isn't the right one
+        return 0
+
+
 def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
     text = decode_text(path.read_bytes())
     sample = text[:8192]
@@ -89,9 +104,11 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
         delimiter = "\t"
     else:
         try:
-            delimiter = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
+            guess = csv.Sniffer().sniff(sample, delimiters=_DELIMITERS).delimiter
         except csv.Error:
-            delimiter = ","
+            guess = ","
+        # The sniffer can be wrong when a quoted cell holds "; " (CH-344): columns we know decide.
+        delimiter = max((guess, *_DELIMITERS), key=lambda mark: _best_header(sample, mark))
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     rows: list[list[str]] = []
     for row in reader:
@@ -104,6 +121,10 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
 def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
     import openpyxl
 
+    with zipfile.ZipFile(path) as packed:
+        sizes = [item.file_size for item in packed.infolist() if item.filename.endswith(".xml")]
+    if sum(sizes) > MAX_UNPACKED:
+        raise ProfileFileError(f"{path.name} is too large once opened: save it as CSV instead.")
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         if sheet is not None and sheet not in workbook.sheetnames:

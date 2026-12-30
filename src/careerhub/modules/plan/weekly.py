@@ -166,7 +166,7 @@ def _find_spot(
     zone: tzinfo,
 ) -> tuple[int, datetime] | str:
     """Return (gap index, start time) for the earliest fit, or the reason there is none."""
-    reason = "no free time is long enough"
+    reason, full_days = "no free time is long enough", False
     need = timedelta(minutes=task.minutes)
     for index, gap in enumerate(gaps):
         start = cursors[index]
@@ -177,10 +177,11 @@ def _find_spot(
             continue
         day = start.astimezone(zone).date()
         if per_day.get(day, 0) + task.minutes > daily_cap:
-            reason = "the free time left is on days that already have enough planned"
+            full_days = True
             continue
         return index, start
-    return reason
+    # Said even when later gaps are past the deadline: `daily_share` can be changed (CH-344).
+    return "the free time left is on days that already have enough planned" if full_days else reason
 
 
 #: More jobs than anyone has: the ranking is read whole, because many may have to be skipped.

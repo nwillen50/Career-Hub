@@ -24,6 +24,8 @@ from typing import Any, Literal
 
 import yaml
 
+from careerhub.core.search import fold
+
 Kind = Literal["same", "branch", "system", "none"]
 RANK: dict[str, int] = {"same": 3, "branch": 2, "system": 1, "none": 0}
 
@@ -52,7 +54,7 @@ class Entry:
 
 def norm(text: str) -> str:
     """Lowercase, make '&' 'and', "Univ." a university, only words and spaces, and drop 'the'."""
-    words = re.findall(r"[a-z0-9]+", text.lower().replace("&", " and "))
+    words = re.findall(r"[a-z0-9]+", fold(text).replace("&", " and "))
     return " ".join("university" if w == "univ" else w for w in words if w != "the")
 
 

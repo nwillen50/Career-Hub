@@ -136,9 +136,11 @@ def gather_tracker(session: Session, query: TrackerQuery, now: datetime) -> list
 
 
 def csv_for(session: Session, query: TrackerQuery, now: datetime) -> str:
-    """Return the matching applications as CSV text."""
+    """Return the matching applications as CSV text, in the order the page shows them."""
     zone = ZoneInfo(load_settings().timezone)
-    return export_csv(tracker_rows(session, query.view, query.text, query.statuses, now), zone)
+    rows = tracker_rows(session, query.view, query.text, query.statuses, now)
+    by_id = {row.application_id: row for row in rows}
+    return export_csv([by_id[v.application_id] for v in to_rows(rows, query, now)], zone)
 
 
 def follow_up_from_text(text: str) -> datetime | None:

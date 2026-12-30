@@ -27,8 +27,11 @@ PROFILE_DIRNAME = "profile"
 PROFILE_DOC_FILENAME = "profile.md"
 PREFERENCES_FILENAME = "preferences.yaml"
 
-# Front matter: a leading "---" line, YAML, a closing "---" line, then the body.
-_FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)\Z", re.DOTALL)
+# Front matter: a leading "---" line, YAML, a closing "---" line, then the body. Some editors put an
+# invisible mark (U+FEFF) or an empty line first (CH-344).
+_FRONT_MATTER = re.compile(
+    r"\A\ufeff?(?:[ \t]*\n)*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)\Z", re.DOTALL
+)
 
 
 class ProfileFileError(Exception):

@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
+from careerhub.core.search import fold
 from careerhub.modules.network.schools_table import RANK, Tie, ambiguous_choices, tie_between
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
@@ -51,7 +52,7 @@ def two_digit_years(text: str) -> set[str]:
 
 def school_key(name: str, aliases: dict[str, list[str]] | None = None) -> str:
     """Return the key that identifies a school however its name is written."""
-    raw = [w for w in re.findall(r"[a-z0-9]+", name.lower())]
+    raw = [w for w in re.findall(r"[a-z0-9]+", fold(name))]
     words = [w for w in raw if w not in _NOISE]
     key = " ".join(words)
     lead = [w for w in raw if w != "the"]

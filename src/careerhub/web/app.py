@@ -891,10 +891,12 @@ def create_app(
         view: str | None = None,
         q: str | None = None,
         status: Annotated[list[str] | None, Query()] = None,
+        sort: str | None = None,
+        direction: Annotated[str | None, Query(alias="dir")] = None,
     ) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
-        query = clean_query(view, q, status or [], None, None)
+        query = clean_query(view, q, status or [], sort, direction)
         with open_session() as session:
             text = csv_for(session, query, utcnow())
         return Response(
