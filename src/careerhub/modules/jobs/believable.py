@@ -60,7 +60,9 @@ _COMPANY_NEWS = re.compile(
 )
 #: What another date in a posting is about: when to apply, or when the job starts.
 _OTHER_DATE = re.compile(r"\b(?:apply|applications?|clos(?:es?|ing)|deadline|posted)\b", re.I)
-_START = re.compile(r"\b(?:start\w*|begin\w*)\b", re.I)
+_START = re.compile(r"\b(?:starts?|starting|begins?|beginning)\b", re.I)
+#: Such a word is about a date only this close before it: not in "Apply if you graduate by ...".
+_CLOSE = 40
 #: How many lines a heading such as "Graduation window" covers.
 _HEADING_LINES = 6
 
@@ -96,26 +98,36 @@ def graduates_by_january(text: str, day: date | None) -> bool:
         rf"|(?<![\d/])0?1/(?:0?1/)?(?:{day.year}|{day:%y})(?![\d/])|(?<!\d){day.year}-01(?!\d)",
         re.I,
     )
-    return _near_graduating(text, january, _START)
+    return _near_graduating(text, january, strict=True)
 
 
-def _near_graduating(
-    text: str, wanted: re.Pattern[str], never: re.Pattern[str] | None = None
-) -> bool:
+def _is_another_date(part: str, at: int, strict: bool) -> bool:
+    """Say whether the date at `at` is one for applying (with `strict`, also for starting)."""
+    before = part[max(at - _CLOSE, 0) : at]
+    kinds = (_OTHER_DATE, _START) if strict else (_OTHER_DATE,)
+    last = max((found.start() for kind in kinds for found in kind.finditer(before)), default=-1)
+    graduating = max((found.start() for found in _GRADUATING.finditer(before)), default=-1)
+    return last > graduating
+
+
+def _near_graduating(text: str, wanted: re.Pattern[str], strict: bool = False) -> bool:
     """Say whether `wanted` is in the text near a word about graduating (see `states_year`).
 
-    With `never`, a sentence about applying, or with a match of it, doesn't count at all.
+    With `strict`, a date for applying or starting never counts, not even in a sentence that is also
+    about graduating.
     """
     before, covered = "", 0
     for part in re.split(r"\n+|(?<=[a-z\d)][.!?;])\s+(?=[A-Z])", text):
         if not part.strip():
             continue
         about_it = _GRADUATING.search(part) is not None
-        other = _OTHER_DATE.search(part) is not None
-        skip = never is not None and (other or never.search(part))
-        if not skip and wanted.search(_COPYRIGHT.sub(" ", part)):
-            near = covered > 0 or _GRADUATING.search(before) is not None
-            if about_it or (near and not other and not _COMPANY_NEWS.search(part)):
+        near = covered > 0 or _GRADUATING.search(before) is not None
+        cleaned = _COPYRIGHT.sub(" ", part)
+        for found in wanted.finditer(cleaned):
+            another = _is_another_date(cleaned, found.start(), strict)
+            if about_it and not (strict and another):
+                return True
+            if near and not another and not _COMPANY_NEWS.search(part):
                 return True
         covered = max(covered - 1, 0)
         if about_it and len(part) < 80 and not part.rstrip().endswith((".", "!", "?")):

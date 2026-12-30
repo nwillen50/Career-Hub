@@ -579,36 +579,100 @@ _HIGHER = (
 _OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
 
 
-def _will_do(degree: str, higher: str) -> re.Pattern[str]:
-    """Return a pattern that finds postings for which `degree` is enough, though they name `higher`.
+_BACHELOR_WILL_DO = re.compile(
+    rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
+)
+_MASTER_WILL_DO = re.compile(rf"{_MASTER}{_OR}{_DOCTOR}|{_DOCTOR}{_OR}{_MASTER}")
+#: How a posting names each degree that a model can read as required.
+_NAMED = {
+    "bachelor": _BACHELOR,
+    "master": rf"(?:{_MASTER}|(?<!\w)(?i:(?:advanced|graduate)\s+degree)(?!\w))",
+    "phd": _DOCTOR,
+}
+_GENERAL = r"(?:(?:practical|work|working|professional|industry|relevant|related|job)\s+){0,3}"
+#: "Master's degree or equivalent practical experience", by the degree read as required. The model
+#: has a field for it, but may miss it (CH-346). "PyTorch or equivalent deep learning experience" is
+#: about a tool, and "equivalent experience is not accepted" offers nothing.
+_EXPERIENCE_WILL_DO = {
+    needed: re.compile(
+        rf"{named}[^.;\n]{{0,60}}?(?i:\bor\s+(?:an?\s+|the\s+)?equivalent\s+"
+        rf"(?:{_GENERAL}|combination\s+of\s+[^.;\n]{{0,40}}?)experience)\b"
+        r"(?!\s+(?i:(?:is|are|will|does|may)\s+)?(?i:not|cannot)\b)"
+    )
+    for needed, named in _NAMED.items()
+}
 
-    "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years"; and since
-    CH-346 "BS, MS, PhD", "Bachelor's and Master's students", "BS (MS preferred)".
+
+def _lower_will_do(degree: str, needed: str) -> re.Pattern[str]:
+    """Return a pattern for more ways to say that `degree` is enough, though `needed` is named.
+
+    "BS, MS, PhD", "Bachelor's and Master's students", "BS (MS preferred)" (CH-346). Only for text
+    without what `_NOT_ABOUT_YOU` finds.
     """
+    higher = _NAMED[needed]
+    between = rf"(?:(?!{_HIGHER})[^.\n]){{0,60}}"
     return re.compile(
-        rf"{degree}{_OR}{higher}|{higher}{_OR}{degree}"
-        rf"|{degree}\s*,\s*{higher}\s*(?:,|/|&|\band\b|\bor\b)"
-        rf"|{degree}[^.\n]{{0,60}};\s*or\s+(?:an?\s+)?{higher}"
-        rf"|{degree}(?:,|\s+and|\s*&)\s+{higher}\s+(?i:students|candidates|graduates|grads)\b"
-        rf"|{degree}[^\n]{{0,60}}?{higher}(?i:\s+degree)?"
-        r"\s+(?i:is\s+|are\s+)?(?i:preferred|a plus|desired)\b"
+        rf"{degree}\s*,\s*{_HIGHER}\s*(?:,|/|&|\band\b|\bor\b)"
+        rf"|{degree}{between};\s*or\s+(?:an?\s+)?{higher}"
+        rf"|{degree}(?:,|\s+and|\s*&)\s+{_HIGHER}\s+(?i:students|candidates|graduates|grads)\b"
+        rf"|{degree}{between}{higher}(?i:\s+degree)?\s+(?i:is\s+)?(?i:preferred|a plus|desired)\b"
     )
 
 
-_BACHELOR_WILL_DO = _will_do(_BACHELOR, _HIGHER)
-_MASTER_WILL_DO = _will_do(_MASTER, _DOCTOR)
-#: "Master's degree or equivalent practical experience". The model has a field for it, but may miss
-#: it (CH-346). "Equivalent experience is not accepted" offers nothing.
-_EXPERIENCE_WILL_DO = re.compile(
-    r"\b(?:or\s+(?:an?\s+|the\s+)?equivalent\b[^.;\n]{0,40}\bexperience"
-    r"|equivalent\s+(?:\w+\s+){0,3}experience)\b(?!\s+(?:(?:is|are|will)\s+)?(?:not|cannot)\b)",
+_LOWER_WILL_DO = {
+    (level, needed): _lower_will_do(degree, needed)
+    for level, degree, needed in (
+        ("bachelor", _BACHELOR, "master"),
+        ("bachelor", _BACHELOR, "phd"),
+        ("master", _MASTER, "phd"),
+    )
+}
+#: "MS" that is mass spectrometry, and the students someone in the job would teach.
+_NOT_ABOUT_YOU = re.compile(
+    r"\b(?:LC|GC|HPLC|UPLC|ICP|MALDI|TOF)[-/ ]?MS(?:/MS)?\b|\bMS/MS\b"
+    r"|\b(?i:mentor|supervis|advis|teach|taught|tutor|coach)\w*[^\n]*?(?=\.\s|\n|$)"
+)
+
+
+#: What follows a degree that is only wished for: "Master's degree in CS strongly preferred".
+_WISHED = re.compile(
+    r"(?:\s+degree)?(?:\s+in\s+[^.;,\n]{0,40}?)?\s+(?:is\s+)?(?:strongly\s+|highly\s+)?"
+    r"(?:preferred|a plus|desired)\b",
     re.I,
 )
+
+
+def _only_wished_for(posting: str, needed: str) -> bool:
+    """Say whether a posting names the `needed` degree, and each time only as "preferred"."""
+    posting = re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting)  # Massachusetts, not a degree
+    named = [found.end() for found in re.finditer(_NAMED[needed], posting)]
+    return bool(named) and all(_WISHED.match(posting, end) for end in named)
+
+
+def _names_your_degree(posting: str, needed: str, highest: str) -> str | None:
+    """Return the degree you have that a posting names as enough, though it was read otherwise."""
+    about_you = _NOT_ABOUT_YOU.sub(" ", posting)
+    if rank(highest) >= rank("bachelor") and (
+        _BACHELOR_WILL_DO.search(posting)
+        or _LOWER_WILL_DO["bachelor", needed].search(about_you)
+        or (_only_wished_for(posting, needed) and re.search(_BACHELOR, about_you))
+    ):
+        return "bachelor's"
+    if rank(highest) >= rank("master") and (
+        _MASTER_WILL_DO.search(about_you) or _LOWER_WILL_DO["master", needed].search(about_you)
+    ):
+        return "master's"
+    return None
+
+
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
 #: "No green card or visa sponsorship" is about the employer, not about who may apply (CH-312).
 _US_PERSON = re.compile(
     r"\b(?:(?:permanent residents?|(?:U\.?S\.?|United States) persons?|LPRs?)\b"
-    r"|permanent residen(?:cy|ce)\b(?!\s+(?:sponsor|support|process|filing|application))"
+    # The status alone counts only where it is offered beside citizenship (CH-346).
+    r"|citizen(?:s|ship)?\b[^.;\n]{0,40}(?:\bor\s|/)\s*(?:\w+\s+){0,3}permanent residen(?:cy|ce)\b"
+    r"(?!\s+(?:sponsor|support|process|filing|application))"
+    r"|permanent residen(?:cy|ce)\s+or\s+(?:U\.?S\.?\s+)?citizen"
     r"|green[ -]?card(?!s?(?:\s*(?:/|,|\bor\b|\band\b)\s*(?:(?:work|employment|other)\s+)?"
     r"(?:visas?|H-?1B)(?:\s+or\s+\w+)?)?\s+(?:sponsor|support|process|filing|application))(?:s|\b))",
     re.I,
@@ -616,8 +680,7 @@ _US_PERSON = re.compile(
 #: "No green cards" and "we do not sponsor work visas or green cards" offer nothing either.
 _NOT_AN_OFFER = re.compile(
     r"\bno\s+green[ -]?cards\b|\bsponsor(?:ship)?\s+(?:of\s+|for\s+)?"
-    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?"
-    r"(?:green[ -]?cards?|permanent residen(?:cy|ce))\b",
+    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?green[ -]?cards?\b",
     re.I,
 )
 #: "Green card holders are not eligible", "no permanent residents": citizens only after all. The
@@ -661,13 +724,11 @@ def _eligibility(
         if me.highest_degree is None:
             uncertain.append(f"requires a {needed} degree; your degree level isn't known")
         elif rank(needed) > rank(me.highest_degree):
-            level = rank(me.highest_degree)
-            if fields.equivalent_experience_ok == "yes" or _EXPERIENCE_WILL_DO.search(posting):
+            instead = _EXPERIENCE_WILL_DO.get(needed)
+            if fields.equivalent_experience_ok == "yes" or (instead and instead.search(posting)):
                 uncertain.append(f"requires a {needed} degree (equivalent experience is accepted)")
-            elif level >= rank("bachelor") and _BACHELOR_WILL_DO.search(posting):
-                uncertain.append(f"read as requiring a {needed} degree, but it names a bachelor's")
-            elif level >= rank("master") and _MASTER_WILL_DO.search(posting):
-                uncertain.append(f"read as requiring a {needed} degree, but it names a master's")
+            elif enough := _names_your_degree(posting, needed, me.highest_degree):
+                uncertain.append(f"read as requiring a {needed} degree, but it names a {enough}")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
     low, high = fields.graduation_earliest, fields.graduation_latest
