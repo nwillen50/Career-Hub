@@ -52,6 +52,10 @@ def test_another_date_in_january_does_not_hide_graduates_of_the_last_year(line: 
         "Graduation window: 12/2025 - 1/2027",
         "Graduation date\nBefore 01/01/2027",
         "Degree completed by Jan. 1st, 2027",
+        "You will graduate by January 2027 and can start full-time in February 2027.",
+        "To apply, you must have graduated by January 1, 2027.",
+        "Apply if you are graduating between December 2025 and January 2027.",
+        "We are hiring students who graduate by January 2027 and want startup experience.",
     ],
 )
 def test_a_real_limit_in_january_still_hides(text: str) -> None:
@@ -74,6 +78,11 @@ def test_the_year_of_a_closing_date_is_not_a_graduation_year() -> None:
         ("B.S.E. or M.S.E.", "master"),
         ("Bachelor's degree required; Master's preferred.", "master"),
         ("B.S. (M.S. preferred)", "master"),
+        ("We are in Cambridge, MA.\nBS required. MS preferred.", "master"),
+        (
+            "Bachelor's degree in CS\nMaster's degree in a related field strongly preferred",
+            "master",
+        ),
         ("Bachelor's degree with 2 years of experience; or Master's degree", "master"),
         ("Master's degree or equivalent practical experience.", "master"),
         ("Master's degree required, or equivalent experience.", "master"),
@@ -92,6 +101,17 @@ def test_a_bachelors_is_enough_when_the_posting_says_so(text: str, read_as: str)
         ("Master's degree required. Equivalent experience is not accepted.", "master"),
         ("Master's degree or equivalent.", "master"),
         ("PhD required; Master's preferred.", "phd"),
+        ("PhD in ML required\n3+ years with PyTorch or equivalent deep learning experience", "phd"),
+        ("MBA required\nSalesforce or equivalent CRM experience", "master"),
+        ("Master's in Accounting; CPA or equivalent certification, audit experience", "master"),
+        ("PhD in EE\nOther openings: Engineer (Bachelor's or equivalent experience)", "phd"),
+        ("Master's required. We cannot accept equivalent experience.", "master"),
+        ("Master's degree or equivalent experience will not be enough; PhD required", "phd"),
+        ("PhD in Biology is required\nYou will mentor undergraduate and PhD students", "phd"),
+        ("PhD in Chemistry\nSupervising undergraduate, Master's and PhD students", "phd"),
+        ("Bachelor's and Master's degree in Nursing required; PhD preferred", "master"),
+        ("Bachelor's in Nursing and Master's degree in Nursing required, PhD preferred.", "master"),
+        ("Master's in Economics required. Strong undergraduate record. PhD preferred.", "master"),
     ],
 )
 def test_a_degree_you_lack_still_hides(text: str, read_as: str) -> None:
@@ -107,7 +127,20 @@ def test_a_masters_is_enough_for_ms_or_phd() -> None:
         "Currently pursuing a Master's or PhD.",
     ):
         assert not hidden(text, me, degree_required="phd"), text
-    assert hidden("PhD required.", me, degree_required="phd")
+    for text in (
+        "PhD required.",
+        "PhD in Statistics\nExperience advising Master's and PhD students",
+        "PhD in Analytical Chemistry with experience in LC/MS",
+        "PhD in Biochemistry, including LC-MS/MS method development",
+    ):
+        assert hidden(text, me, degree_required="phd"), text
+
+
+def test_an_associate_sees_a_job_that_takes_experience_instead() -> None:
+    me = Eligibility("associate", MAY, "us_citizen", ("US",))
+    offers = "Bachelor's degree or an equivalent combination of education and experience."
+    assert not hidden(offers, me, degree_required="bachelor")
+    assert hidden("Bachelor's degree required.", me, degree_required="bachelor")
 
 
 @pytest.mark.parametrize(
@@ -120,6 +153,9 @@ def test_a_masters_is_enough_for_ms_or_phd() -> None:
         ("U.S. citizens only. We do not sponsor permanent residency.", True),
         ("U.S. citizens only. No permanent residency sponsorship.", True),
         ("U.S. citizens only. Permanent residency is not sufficient.", True),
+        ("U.S. citizens only. No support for work visas or permanent residency.", True),
+        ("Must be a U.S. citizen (permanent residency does not meet this).", True),
+        ("U.S. citizens only; lawful permanent residence is insufficient.", True),
     ],
 )
 def test_green_card_holders_see_jobs_open_to_them(text: str, hides: bool) -> None:
