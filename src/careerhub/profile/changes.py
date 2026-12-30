@@ -138,6 +138,19 @@ def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) ->
     return len(unmatched), removed
 
 
+def _without_skills(
+    snapshot: Mapping[str, list[str]], *known: Mapping[str, list[str]]
+) -> list[str]:
+    """Return the words of the resume facts that aren't in a skill of the `known` snapshots.
+
+    The facts list only skills that `profile.md` doesn't have, so copying one there takes it out of
+    them. The skills are compared on their own, as a list: they must not count twice (CH-347).
+    """
+    skills = {word for one in known for item in one.get("skills", []) for word in item.split()}
+    # "More skills:" is the heading of that line in `facts_text`.
+    return [w for w in snapshot.get("facts_words", []) if w not in skills | {"more", "skills"}]
+
+
 def _word_change_percent(old: Sequence[str], new: Sequence[str], typo_distance: int) -> float:
     """Return how many words changed, as a percent of the old text (100 if it was empty)."""
     if not old and not new:
@@ -165,8 +178,10 @@ def meaningful_changes(
         if added or removed:
             parts = [f"{n} {what}" for n, what in ((added, "added"), (removed, "removed")) if n]
             reasons.append(f"{label}: {' and '.join(parts)}")
-    for name, label in (("about_words", "About"), ("facts_words", "accepted resume facts")):
-        percent = _word_change_percent(old.get(name, []), new.get(name, []), typo_distance)
+    about = old.get("about_words", []), new.get("about_words", [])
+    facts = _without_skills(old, old, new), _without_skills(new, old, new)
+    for (before, after), label in ((about, "About"), (facts, "accepted resume facts")):
+        percent = _word_change_percent(before, after, typo_distance)
         if percent >= free_percent and percent > 0:
             reasons.append(f"{label}: about {percent:.0f}% of the words changed")
     if "rubric" in old and "rubric" in new and old["rubric"] != new["rubric"]:

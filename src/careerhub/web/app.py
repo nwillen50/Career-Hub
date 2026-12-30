@@ -198,6 +198,12 @@ NO_NAME = (
     "Put your own name in About you on the Profile page first, so it can be removed from what a "
     "model reads. Nothing was sent."
 )
+#: What the Conversation page says after a button on a suggestion was pressed.
+DECIDED = {
+    "accept": "Accepted.",
+    "reject": "Declined. You can reopen it below.",
+    "reopen": "It is back among the suggestions.",
+}
 PAGES = {
     "/today": ("Today", "Your top jobs, follow-ups, and deadlines will appear here."),
     "/browse": ("Browse", "Every open job will appear here."),
@@ -1089,7 +1095,7 @@ def create_app(
 
     def conversation_page(
         request: Request, session: Session, job_id: int | None, note: str | None = None,
-        question: str = "",
+        question: str = "", done: str | None = None,
     ) -> Response:  # fmt: skip
         job = session.get(Job, job_id) if job_id is not None else None
         return templates.TemplateResponse(
@@ -1105,6 +1111,7 @@ def create_app(
                 "job": job,
                 "job_id": job.id if job is not None else None,
                 "note": note,
+                "done": DECIDED.get(done or ""),
                 "question": question,  # one that could not be answered stays in the box
                 "ready": open_router is not None,
                 "proposals": pending_proposals(session),
@@ -1114,14 +1121,14 @@ def create_app(
         )
 
     @app.get("/conversation", response_class=HTMLResponse)
-    def conversation(request: Request, job: int | None = None) -> Response:
+    def conversation(request: Request, job: int | None = None, done: str | None = None) -> Response:
         if open_session is None:
             return tab("/today")(request)
         opened["ok"] = opened["ok"] or check_database()
         if not opened["ok"]:
             return tab("/today")(request)
         with open_session() as session:
-            return conversation_page(request, session, job)
+            return conversation_page(request, session, job, done=done)
 
     @app.post("/conversation")
     async def ask_question(request: Request) -> Response:
@@ -1275,7 +1282,7 @@ def create_app(
                     reopen_proposal(session, proposal_id)
             except ProposalError as problem:
                 return conversation_page(request, session, None, str(problem))
-        return RedirectResponse("/conversation#prop-h", status_code=303)
+        return RedirectResponse(f"/conversation?done={decision}#prop-h", status_code=303)
 
     @app.post("/session/end")
     def end_session(request: Request) -> Response:

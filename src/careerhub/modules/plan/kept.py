@@ -15,7 +15,8 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Job, PlanBlock
+from careerhub.core.models import Application, Assessment, Job, PlanBlock
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
 from careerhub.modules.plan.weekly import WeekPlan
 
@@ -80,11 +81,22 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
     applied, settled = applied_job_ids(session), settled_job_ids(session)
     ids = {block.job_id for block in rows}
     company: dict[int | None, int] = {}
-    gone = set(settled)  # not interested, posting closed, or applied already
+    gone = set(settled)  # not interested, posting closed, hidden, or applied already
     for job in session.scalars(select(Job).where(Job.id.in_(ids))):
         company[job.id] = job.company_id
         if job.status == "closed":
             gone.add(job.id)
+    # Hidden by the user's rules since, unless they chose the job themselves (CH-347).
+    chosen = select(Application.job_id).where(Application.status.in_(TO_APPLY_STATUSES))
+    gone |= set(
+        session.scalars(
+            select(Assessment.job_id).where(
+                Assessment.job_id.in_(ids),
+                Assessment.filter_passed.is_(False),
+                Assessment.job_id.not_in(chosen),
+            )
+        )
+    )
     # One message covers every job at a company, so it counts while any of them is still to do.
     waiting = {
         company.get(block.job_id)
