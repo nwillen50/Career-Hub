@@ -41,23 +41,32 @@ class _TextOnly(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.parts: list[str] = []
+        self.unseen = 0  # inside this many <style> and <script> tags
 
     def handle_data(self, data: str) -> None:
-        self.parts.append(data)
+        if not self.unseen:
+            self.parts.append(data)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.unseen += tag in ("style", "script")
         if tag in _NEW_LINE:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if tag in ("style", "script"):
+            self.unseen = max(self.unseen - 1, 0)
         if tag in _NEW_LINE:
             self.parts.append("\n")
 
 
 def html_to_text(content: str) -> str:
-    """Turn Greenhouse's HTML-escaped job description into plain text."""
+    """Turn a job description in HTML into plain text.
+
+    "latency &lt;p99" is text here. Greenhouse escapes its HTML once more, which its own `normalize`
+    undoes first; done for every source, "<p99" became a tag and the rest was lost (CH-316).
+    """
     parser = _TextOnly()
-    parser.feed(html.unescape(content))
+    parser.feed(content)
     parser.close()  # hands over any text held back at the very end, such as "R&D"
     lines = (line.strip() for line in "".join(parser.parts).splitlines())
     return "\n".join(line for line in lines if line)
@@ -83,7 +92,7 @@ def normalize(job: dict[str, Any], default_company: str) -> NormalizedJob:
         title=job["title"],
         url=job["absolute_url"],
         location=location.get("name") if isinstance(location, dict) else None,
-        raw_text=html_to_text(content) if content else None,
+        raw_text=html_to_text(html.unescape(content)) if content else None,
         raw_payload=job,
     )
 

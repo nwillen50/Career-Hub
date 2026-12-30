@@ -7,6 +7,7 @@ as what the posting says. The saved answer is left as it is; readers of it go th
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from datetime import date
 from typing import Any
@@ -14,19 +15,25 @@ from typing import Any
 #: Less than this is not full-time yearly pay in US dollars (the federal minimum wage is about
 #: $15,000 a year): it is an hourly or monthly rate, or thousands.
 LOWEST_YEARLY_PAY = 20_000
+#: More than this is another currency, or a zero too many, and so is a top this many times the
+#: minimum: "$120,000 to $1,500,000".
+HIGHEST_YEARLY_PAY = 2_000_000
+WIDEST_PAY_RANGE = 10
 
 
 def believable_pay(low: int | None, high: int | None) -> bool:
     """Say whether a stated pay range can be yearly dollars. No pay at all is believable.
 
     A minimum of 0 only means the posting gave no minimum, and a top of 0 with a real minimum means
-    it gave no top. A top of 0 alone is a misreading.
+    it gave no top. A top of 0 alone is a misreading, and so is pay in the millions.
     """
     if low and not high:
         high = None
     if any(pay is not None and pay < LOWEST_YEARLY_PAY for pay in (low or None, high)):
         return False
-    return not low or high is None or low <= high
+    if any(pay is not None and pay > HIGHEST_YEARLY_PAY for pay in (low, high)):
+        return False
+    return not low or high is None or low <= high <= low * WIDEST_PAY_RANGE
 
 
 def believable_window(earliest: date | None, latest: date | None) -> bool:
@@ -35,6 +42,98 @@ def believable_window(earliest: date | None, latest: date | None) -> bool:
     A window of one day is a misread "class of 2027", not a rule about that day.
     """
     return earliest is None or latest is None or earliest < latest
+
+
+#: Words that make a year near them a graduation year, and not a copyright or funding news.
+_GRADUATING = re.compile(
+    r"\b(?:(?:under|post)?grad\w*|class(?:es)?\s+(?:of|year)|cohort|degrees?|students?|diploma"
+    r"|(?:final|senior|penultimate)[- ]year|rising (?:junior|senior)s?|finish\w*|conferr\w*"
+    r"|conferral|commencement|bachelor\w*|master\w*|ph\.?\s?d|b\.?sc?|b\.?a|b\.?eng|b\.?tech|m\.?sc?"
+    r"|mba|complet\w+|enrolled|campus|alum\w*|early career|universit\w+|college|school|studies)\b",
+    re.I,
+)
+_COPYRIGHT = re.compile(r"(?:\u00a9|\(c\)|\bcopyright)[^\n\d]{0,20}\d{4}", re.I)
+_COMPANY_NEWS = re.compile(
+    r"\b(?:raised|founded|funding|series [a-f]|since|revenue|award\w*|best|launched|established"
+    r"|ipo|acquired|named|ranked|grew|growth)\b",
+    re.I,
+)
+#: What another date in a posting is about: when to apply, or when the job starts.
+_OTHER_DATE = re.compile(r"\b(?:apply|applications?|clos(?:es?|ing)|deadline|posted)\b", re.I)
+_START = re.compile(r"\b(?:starts?|starting|begins?|beginning)\b", re.I)
+#: Such a word is about a date only this close before it: not in "Apply if you graduate by ...".
+_CLOSE = 40
+#: How many lines a heading such as "Graduation window" covers.
+_HEADING_LINES = 6
+
+
+def states_year(text: str | None, day: date | None) -> bool:
+    """Say whether a posting's `text` has the graduation year of `day` ("2027", "'27", "2026/27").
+
+    The year must be near a word about graduating: in the same sentence, right after one, or in the
+    lines below a heading with one. "(c) 2025 Acme" and "We raised $40M in 2025" don't say who the
+    job is for (CH-312).
+
+    "Within 12 months of graduating" leaves the year to the model, which doesn't know today's date
+    (as with deadlines, CH-296). With no text or no date there is nothing to doubt.
+    """
+    if day is None or not (text or "").strip():
+        return True
+    short = rf"['\u2018\u2019/\u2013-]\s?{day:%y}"
+    return _near_graduating(text or "", re.compile(rf"(?:(?<!\d){day.year}|{short})(?!\d)"))
+
+
+def graduates_by_january(text: str, day: date | None) -> bool:
+    """Say whether a posting itself has January, or its first day, of the year of `day` as a limit.
+
+    A model writes "graduating in 2026 or 2027" as January 1 of each year. "Graduated by January 1,
+    2027" is a real limit; "Apply by January 15, 2027" and "Interviews begin in January" are not
+    about graduating (CH-346).
+    """
+    if day is None:
+        return False
+    year = rf"(?:{day.year}|['\u2018\u2019]{day:%y})"
+    january = re.compile(
+        rf"\bjan(?:uary|\.)?,?\s+(?:0?1(?:st)?,?\s+)?(?:of\s+)?{year}(?!\d)"
+        rf"|(?<![\d/])0?1/(?:0?1/)?(?:{day.year}|{day:%y})(?![\d/])|(?<!\d){day.year}-01(?!\d)",
+        re.I,
+    )
+    return _near_graduating(text, january, strict=True)
+
+
+def _is_another_date(part: str, at: int, strict: bool) -> bool:
+    """Say whether the date at `at` is one for applying (with `strict`, also for starting)."""
+    before = part[max(at - _CLOSE, 0) : at]
+    kinds = (_OTHER_DATE, _START) if strict else (_OTHER_DATE,)
+    last = max((found.start() for kind in kinds for found in kind.finditer(before)), default=-1)
+    graduating = max((found.start() for found in _GRADUATING.finditer(before)), default=-1)
+    return last > graduating
+
+
+def _near_graduating(text: str, wanted: re.Pattern[str], strict: bool = False) -> bool:
+    """Say whether `wanted` is in the text near a word about graduating (see `states_year`).
+
+    With `strict`, a date for applying or starting never counts, not even in a sentence that is also
+    about graduating.
+    """
+    before, covered = "", 0
+    for part in re.split(r"\n+|(?<=[a-z\d)][.!?;])\s+(?=[A-Z])", text):
+        if not part.strip():
+            continue
+        about_it = _GRADUATING.search(part) is not None
+        near = covered > 0 or _GRADUATING.search(before) is not None
+        cleaned = _COPYRIGHT.sub(" ", part)
+        for found in wanted.finditer(cleaned):
+            another = _is_another_date(cleaned, found.start(), strict)
+            if about_it and not (strict and another):
+                return True
+            if near and not another and not _COMPANY_NEWS.search(part):
+                return True
+        covered = max(covered - 1, 0)
+        if about_it and len(part) < 80 and not part.rstrip().endswith((".", "!", "?")):
+            covered = _HEADING_LINES
+        before = part
+    return False
 
 
 def _day(value: object) -> date | None:

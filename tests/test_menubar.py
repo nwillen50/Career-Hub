@@ -81,6 +81,12 @@ class FakeProcess:
 
         self.stdout = io.StringIO(line)
 
+    def terminate(self) -> None:
+        pass
+
+    def wait(self, timeout: float) -> int:
+        return 0
+
 
 def test_open_today_starts_the_server_once_and_opens_the_link() -> None:
     spawned: list[list[str]] = []

@@ -91,7 +91,8 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
             if not isinstance(body["results"], list):
                 raise TypeError("the results are not a list")
             records += body["results"]
-            if page + 1 >= int(body.get("page_count", 0)):
+            count = str(body.get("page_count"))
+            if page + 1 >= (int(count) if count.isdecimal() else 0):  # null: no more pages
                 break  # that was the last page
         except (ValueError, KeyError, TypeError, AttributeError):
             raise FetchError("The Muse's reply had an unexpected shape.") from None
