@@ -18,6 +18,7 @@ last: knowing *someone* there beats nothing.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -26,14 +27,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import find_companies
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Company, Interaction, Person, utcnow
+from careerhub.core.people import name_key
 from careerhub.modules.network.schools import (
     my_school_aliases,
     my_schools,
     related_school,
     same_school,
+    two_digit_years,
 )
 from careerhub.modules.network.schools_table import RANK
+from careerhub.profile.files import ProfileFileError, load_profile_doc
 
 RECENT = timedelta(days=365)
 _ALUMNI = "alumni:"
@@ -83,12 +88,12 @@ def _score(
     if groups:
         points += 0 if shared else 2
         reasons.append(f"alumni: {', '.join(groups)}")
-    if person.origin == "linkedin_export":
+    if person.linkedin_connected or person.origin == "linkedin_export":
         points += 1
         reasons.append("LinkedIn connection")
     if last_contact is not None and now - last_contact <= RECENT:
         points += 1
-        days = max(0, (now - last_contact).days)
+        days = max(0, (user_day(now) - user_day(last_contact)).days)
         ago = {0: "today", 1: "1 day ago"}.get(days, f"{days} days ago")
         reasons.append(f"last contact {ago}")
     title = (person.title or "").lower()
@@ -97,6 +102,50 @@ def _score(
         reasons.append("recruiter")
     rank = 3 if shared else RANK[tie.kind] if tie else 0
     return points, reasons, shared, tie.label if tie else None, rank
+
+
+def _user_name_and_years() -> tuple[list[str], set[str]]:
+    """Return the words of the user's name ([] if unknown), and graduation years like "27"."""
+    try:
+        doc = load_profile_doc()
+    except ProfileFileError:
+        return [], set()
+    if doc is None or not doc.has_real_name:
+        return [], set()
+    return _name_words(doc.name), {f"{e.graduation:%y}" for e in doc.education if e.graduation}
+
+
+def _name_words(name: str) -> list[str]:
+    return name_key(name).replace(",", " ").split()
+
+
+def _is_user(
+    person: Person,
+    name: Sequence[str],
+    mine: Sequence[str],
+    aliases: dict[str, list[str]],
+    contacted: bool,
+    graduated: set[str],
+) -> bool:
+    """Say whether `person` is the user, whom a club's or school's list often includes (CH-322).
+
+    Only when nothing says otherwise: the first and last name match, and so does a school or a
+    group's list. Anyone the user is connected to, wrote about or was in touch with is someone else.
+    """
+    theirs = _name_words(person.full_name)
+    if min(len(name), len(theirs)) < 2 or (name[0], name[-1]) != (theirs[0], theirs[-1]):
+        return False
+    if len(name) > 2 and len(theirs) > 2 and name[1][0] != theirs[1][0]:
+        return False  # another middle name
+    notes = [part.strip() for part in (person.how_known or "").split(";") if part.strip()]
+    listed = [note for note in notes if note.lower().startswith(_ALUMNI)]
+    year = re.search(r"^class year[^:\n]*: (.+)$", person.notes or "", re.MULTILINE)
+    if year and two_digit_years(year[1]) and graduated and not graduated & two_digit_years(year[1]):
+        return False  # in another class
+    known = person.linkedin_connected or person.origin == "linkedin_export"
+    if known or contacted or len(listed) < len(notes):
+        return False
+    return bool(listed) or same_school(person.schools or [], mine, aliases) is not None
 
 
 def last_contacts(session: Session, company_id: int) -> dict[int, datetime]:
@@ -124,8 +173,20 @@ def warm_paths(
     now = now or utcnow()
     mine = my_schools(session) if schools is None else list(schools)
     aliases = my_school_aliases() if mine else {}
-    people = session.scalars(select(Person).where(Person.company_id == company_id)).all()
     contacts = last_contacts(session, company_id)
+    name, graduated = _user_name_and_years()
+    people = [
+        person
+        for person in session.scalars(select(Person).where(Person.company_id == company_id))
+        if not _is_user(
+            person,
+            name,
+            mine,
+            aliases,
+            bool(contacts.get(person.id) or person.last_contact_at),
+            graduated,
+        )
+    ]
     scored = [
         (
             person,
