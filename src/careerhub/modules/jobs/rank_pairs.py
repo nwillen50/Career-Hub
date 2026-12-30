@@ -30,7 +30,8 @@ from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.manual import without_people
 from careerhub.modules.jobs.rank_evals import _run_one, people_in, require_unique_ids
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
-from careerhub.profile.models import HardConstraints, ProfileDoc
+from careerhub.profile.extract import ProfileFacts
+from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Rubric
 
 
@@ -109,8 +110,13 @@ def run_pair_eval(
     constraints: HardConstraints,
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
+    preferences: Preferences | None = None,
+    facts: ProfileFacts | None = None,
 ) -> PairReport:
     """Score both postings of every pair and check each pair's rule.
+
+    The model sees the user's `preferences` and accepted `facts`, as at night: without a minimum
+    pay it can't tell which pay fits (CH-346). `constraints` are only for the filters.
 
     `known` is the user's own database: the scratch one the eval runs in has no contacts, so their
     names are taken from there, and removed from the postings, the profile and the rubric (CH-324).
@@ -148,7 +154,16 @@ def run_pair_eval(
                 ).one()
                 scores.append(
                     _run_one(
-                        session, router, job, doc, rubric, constraints, extract_routes, score_routes
+                        session,
+                        router,
+                        job,
+                        doc,
+                        rubric,
+                        constraints,
+                        extract_routes,
+                        score_routes,
+                        preferences,
+                        facts,
                     )
                 )
             first, second = scores

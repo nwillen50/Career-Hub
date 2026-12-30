@@ -42,3 +42,7 @@ facts pass (the "never drop a good job" rule), and one saved row per job.
 - Ranking (CH-67) scores only jobs where `filter_passed` is true and the job is open and not a
   duplicate; the ranking eval (CH-68) checks that no labeled "great" posting is filtered out.
 - City matching is simple (substring of the city name); it can be refined with the evals.
+
+**Changed Dec 30, 2026 (CH-346).** The posting's own words now also put these answers of the model in doubt, so the job is shown
+with a note: a master's is enough for "MS or PhD"; "or equivalent experience", even when the model missed it; plain lists such as
+"BS, MS, PhD". A date in January hides a graduate of that year only when the posting says it about graduating.

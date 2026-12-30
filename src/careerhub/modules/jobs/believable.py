@@ -58,6 +58,9 @@ _COMPANY_NEWS = re.compile(
     r"|ipo|acquired|named|ranked|grew|growth)\b",
     re.I,
 )
+#: What another date in a posting is about: when to apply, or when the job starts.
+_OTHER_DATE = re.compile(r"\b(?:apply|applications?|clos(?:es?|ing)|deadline|posted)\b", re.I)
+_START = re.compile(r"\b(?:start\w*|begin\w*)\b", re.I)
 #: How many lines a heading such as "Graduation window" covers.
 _HEADING_LINES = 6
 
@@ -75,15 +78,44 @@ def states_year(text: str | None, day: date | None) -> bool:
     if day is None or not (text or "").strip():
         return True
     short = rf"['\u2018\u2019/\u2013-]\s?{day:%y}"
-    year = re.compile(rf"(?:(?<!\d){day.year}|{short})(?!\d)")
+    return _near_graduating(text or "", re.compile(rf"(?:(?<!\d){day.year}|{short})(?!\d)"))
+
+
+def graduates_by_january(text: str, day: date | None) -> bool:
+    """Say whether a posting itself has January, or its first day, of the year of `day` as a limit.
+
+    A model writes "graduating in 2026 or 2027" as January 1 of each year. "Graduated by January 1,
+    2027" is a real limit; "Apply by January 15, 2027" and "Interviews begin in January" are not
+    about graduating (CH-346).
+    """
+    if day is None:
+        return False
+    year = rf"(?:{day.year}|['\u2018\u2019]{day:%y})"
+    january = re.compile(
+        rf"\bjan(?:uary|\.)?,?\s+(?:0?1(?:st)?,?\s+)?(?:of\s+)?{year}(?!\d)"
+        rf"|(?<![\d/])0?1/(?:0?1/)?(?:{day.year}|{day:%y})(?![\d/])|(?<!\d){day.year}-01(?!\d)",
+        re.I,
+    )
+    return _near_graduating(text, january, _START)
+
+
+def _near_graduating(
+    text: str, wanted: re.Pattern[str], never: re.Pattern[str] | None = None
+) -> bool:
+    """Say whether `wanted` is in the text near a word about graduating (see `states_year`).
+
+    With `never`, a sentence about applying, or with a match of it, doesn't count at all.
+    """
     before, covered = "", 0
-    for part in re.split(r"\n+|(?<=[a-z\d)][.!?;])\s+(?=[A-Z])", text or ""):
+    for part in re.split(r"\n+|(?<=[a-z\d)][.!?;])\s+(?=[A-Z])", text):
         if not part.strip():
             continue
         about_it = _GRADUATING.search(part) is not None
-        if year.search(_COPYRIGHT.sub(" ", part)):
+        other = _OTHER_DATE.search(part) is not None
+        skip = never is not None and (other or never.search(part))
+        if not skip and wanted.search(_COPYRIGHT.sub(" ", part)):
             near = covered > 0 or _GRADUATING.search(before) is not None
-            if about_it or (near and not _COMPANY_NEWS.search(part)):
+            if about_it or (near and not other and not _COMPANY_NEWS.search(part)):
                 return True
         covered = max(covered - 1, 0)
         if about_it and len(part) < 80 and not part.rstrip().endswith((".", "!", "?")):

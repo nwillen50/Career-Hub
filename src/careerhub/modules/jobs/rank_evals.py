@@ -34,7 +34,7 @@ from careerhub.llm.router import blames_request
 from careerhub.llm.validated import ValidationFailed
 from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.extract import extract_and_save
-from careerhub.modules.jobs.filters import assess_filters
+from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.manual import without_people
 from careerhub.modules.jobs.scoring import ScoringError, score_job
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
@@ -223,6 +223,9 @@ def _run_one(
     facts: ProfileFacts | None = None,
 ) -> float | None:
     """Run one job through the pipeline; return its score, or None if filtered or unscorable."""
+    aliases = preferences.alias_keys() if preferences else {}
+    if prefilter(session, job, constraints, aliases) is not None:
+        return None  # the nightly run hides it before a model reads it (CH-346)
     try:
         extract_and_save(session, router, job, extract_routes)
     except (ValidationFailed, ProviderError) as error:
@@ -230,7 +233,6 @@ def _run_one(
             raise  # the model is down, which says nothing about this posting
         # filters and scoring still work without extracted fields
     me = eligibility_from(doc, preferences, education_in(facts))
-    aliases = preferences.alias_keys() if preferences else {}
     assessment = assess_filters(session, job, constraints, me, aliases)
     if not assessment.filter_passed:
         return None

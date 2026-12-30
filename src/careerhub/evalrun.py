@@ -168,13 +168,23 @@ def _plan_pairs(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
         return "profile.md or rubric.yaml is missing"
     if not doc.has_real_name:
         return _NO_NAME
-    pairs = load_pairs(path)
+    pairs, preferences = load_pairs(path), load_preferences()
     extract, score = routes_for(settings, "extract", built), routes_for(settings, "score", built)
 
     def run(router: Router, session: Session) -> EvalPart:
         # No hard limits: a pair tests scoring, and the user's places would filter it out.
-        no_limits = HardConstraints()
-        report = run_pair_eval(session, router, pairs, doc, rubric, no_limits, extract, score)
+        report = run_pair_eval(
+            session,
+            router,
+            pairs,
+            with_confirmed(session, doc),
+            rubric,
+            HardConstraints(),
+            extract,
+            score,
+            preferences,
+            accepted_facts(session),
+        )
         numbers = {f"gap {name}": gap for name, gap in report.gaps.items() if gap is not None}
         return EvalPart("pairs", report.summary() + _origin(path), numbers, report.passed)
 

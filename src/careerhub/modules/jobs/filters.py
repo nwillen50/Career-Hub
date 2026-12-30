@@ -22,7 +22,12 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.believable import believable_pay, believable_window, states_year
+from careerhub.modules.jobs.believable import (
+    believable_pay,
+    believable_window,
+    graduates_by_january,
+    states_year,
+)
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     CA_PROVINCES,
@@ -558,21 +563,52 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
 
 _BACHELOR = (
     r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|(?i:undergraduate)|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?"
-    r"|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
+    r"|B\.?S\.?E\.?|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
 )
+_MASTER_WORDS = (
+    r"(?i:master)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?|M\.?S\.?E\.?"
+    r"|MBA|M\.?Eng\.?|M\.?Tech\.?"
+)
+_DOCTOR_WORDS = r"(?i:doctorate|ph\.?\s?d)(?:['\u2019]?s)?"
+_MASTER = rf"(?<!\w)(?:{_MASTER_WORDS})(?!\w)"
+_DOCTOR = rf"(?<!\w)(?:{_DOCTOR_WORDS})(?!\w)"
 _HIGHER = (
-    r"(?<!\w)(?:(?i:master|doctorate|ph\.?\s?d)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?"
-    r"|MBA|M\.?Eng\.?|M\.?Tech\.?|(?i:(?:advanced|graduate)\s+degree|higher|above))(?!\w)"
+    rf"(?<!\w)(?:{_MASTER_WORDS}|{_DOCTOR_WORDS}"
+    r"|(?i:(?:advanced|graduate)\s+degree|higher|above))(?!\w)"
 )
 _OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
-#: "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years".
-_BACHELOR_WILL_DO = re.compile(
-    rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
+
+
+def _will_do(degree: str, higher: str) -> re.Pattern[str]:
+    """Return a pattern that finds postings for which `degree` is enough, though they name `higher`.
+
+    "BS/MS", "Bachelor's or Master's degree", "Master's, or a Bachelor's with 2 years"; and since
+    CH-346 "BS, MS, PhD", "Bachelor's and Master's students", "BS (MS preferred)".
+    """
+    return re.compile(
+        rf"{degree}{_OR}{higher}|{higher}{_OR}{degree}"
+        rf"|{degree}\s*,\s*{higher}\s*(?:,|/|&|\band\b|\bor\b)"
+        rf"|{degree}[^.\n]{{0,60}};\s*or\s+(?:an?\s+)?{higher}"
+        rf"|{degree}(?:,|\s+and|\s*&)\s+{higher}\s+(?i:students|candidates|graduates|grads)\b"
+        rf"|{degree}[^\n]{{0,60}}?{higher}(?i:\s+degree)?"
+        r"\s+(?i:is\s+|are\s+)?(?i:preferred|a plus|desired)\b"
+    )
+
+
+_BACHELOR_WILL_DO = _will_do(_BACHELOR, _HIGHER)
+_MASTER_WILL_DO = _will_do(_MASTER, _DOCTOR)
+#: "Master's degree or equivalent practical experience". The model has a field for it, but may miss
+#: it (CH-346). "Equivalent experience is not accepted" offers nothing.
+_EXPERIENCE_WILL_DO = re.compile(
+    r"\b(?:or\s+(?:an?\s+|the\s+)?equivalent\b[^.;\n]{0,40}\bexperience"
+    r"|equivalent\s+(?:\w+\s+){0,3}experience)\b(?!\s+(?:(?:is|are|will)\s+)?(?:not|cannot)\b)",
+    re.I,
 )
 #: "US persons" are citizens and permanent residents, and the model has no choice for them.
 #: "No green card or visa sponsorship" is about the employer, not about who may apply (CH-312).
 _US_PERSON = re.compile(
-    r"\b(?:(?:permanent residents?|U\.?S\.? persons?|LPRs?)\b"
+    r"\b(?:(?:permanent residents?|(?:U\.?S\.?|United States) persons?|LPRs?)\b"
+    r"|permanent residen(?:cy|ce)\b(?!\s+(?:sponsor|support|process|filing|application))"
     r"|green[ -]?card(?!s?(?:\s*(?:/|,|\bor\b|\band\b)\s*(?:(?:work|employment|other)\s+)?"
     r"(?:visas?|H-?1B)(?:\s+or\s+\w+)?)?\s+(?:sponsor|support|process|filing|application))(?:s|\b))",
     re.I,
@@ -580,7 +616,8 @@ _US_PERSON = re.compile(
 #: "No green cards" and "we do not sponsor work visas or green cards" offer nothing either.
 _NOT_AN_OFFER = re.compile(
     r"\bno\s+green[ -]?cards\b|\bsponsor(?:ship)?\s+(?:of\s+|for\s+)?"
-    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?green[ -]?cards?\b",
+    r"(?:(?:\w+\s+)?visas?\s*(?:,|/|\bor\b|\band\b|\bnor\b)\s*)?"
+    r"(?:green[ -]?cards?|permanent residen(?:cy|ce))\b",
     re.I,
 )
 #: "Green card holders are not eligible", "no permanent residents": citizens only after all. The
@@ -624,10 +661,13 @@ def _eligibility(
         if me.highest_degree is None:
             uncertain.append(f"requires a {needed} degree; your degree level isn't known")
         elif rank(needed) > rank(me.highest_degree):
-            if fields.equivalent_experience_ok == "yes":
+            level = rank(me.highest_degree)
+            if fields.equivalent_experience_ok == "yes" or _EXPERIENCE_WILL_DO.search(posting):
                 uncertain.append(f"requires a {needed} degree (equivalent experience is accepted)")
-            elif rank(me.highest_degree) >= rank("bachelor") and _BACHELOR_WILL_DO.search(posting):
+            elif level >= rank("bachelor") and _BACHELOR_WILL_DO.search(posting):
                 uncertain.append(f"read as requiring a {needed} degree, but it names a bachelor's")
+            elif level >= rank("master") and _MASTER_WILL_DO.search(posting):
+                uncertain.append(f"read as requiring a {needed} degree, but it names a master's")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
     low, high = fields.graduation_earliest, fields.graduation_latest
@@ -641,10 +681,7 @@ def _eligibility(
             broken = high if high and _in_window(me.graduation, low, None) else low
             # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
             year_only = high is not None and high == date(me.graduation.year, 1, 1)
-            january = re.search(
-                r"\bjan|\b0?1/", posting, re.IGNORECASE
-            )  # the posting says so itself
-            if broken == high and year_only and not january:
+            if broken == high and year_only and not graduates_by_january(posting, high):
                 uncertain.append("targets a graduation window; its last year is yours")
             elif states_year(posting, broken):
                 reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
