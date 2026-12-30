@@ -138,7 +138,7 @@ def test_a_list_with_its_own_separator_inside_quotes_is_read(tmp_path: Path, mar
 def test_a_title_line_that_names_columns_does_not_decide_the_separator(tmp_path: Path) -> None:
     path = tmp_path / "alumni.csv"
     path.write_text(
-        'Columns: name; company; title; email\nFull Name,Employer,Phone\nAna Lee,"Acme, Inc.",555\n',
+        'Columns: name; company; title\nFull Name,Employer,Phone\nAna Lee,"Acme, Inc.",555\n',
         encoding="utf-8",
     )
     assert layouts.read_table(path).rows == [["Ana Lee", "Acme, Inc.", "555"]]
