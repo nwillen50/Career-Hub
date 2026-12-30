@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Application, Assessment, Job, PlanBlock
 from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.plan.weekly import WeekPlan
 
 PLAN_LENGTH = timedelta(days=7)
@@ -86,17 +87,18 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
         company[job.id] = job.company_id
         if job.status == "closed":
             gone.add(job.id)
-    # Hidden by the user's rules since, unless they chose the job themselves (CH-347).
-    chosen = select(Application.job_id).where(Application.status.in_(TO_APPLY_STATUSES))
-    gone |= set(
+    # Hidden by the user's rules since, unless they chose the job, perhaps in another source's
+    # posting of it (CH-347).
+    hidden = set(
         session.scalars(
             select(Assessment.job_id).where(
-                Assessment.job_id.in_(ids),
-                Assessment.filter_passed.is_(False),
-                Assessment.job_id.not_in(chosen),
+                Assessment.job_id.in_(ids), Assessment.filter_passed.is_(False)
             )
         )
     )
+    chosen = select(Application.job_id).where(Application.status.in_(TO_APPLY_STATUSES))
+    if hidden:
+        gone |= hidden - with_other_postings(session, set(session.scalars(chosen)))
     # One message covers every job at a company, so it counts while any of them is still to do.
     waiting = {
         company.get(block.job_id)

@@ -138,21 +138,31 @@ def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) ->
     return len(unmatched), removed
 
 
-def _without_skills(
-    snapshot: Mapping[str, list[str]], *known: Mapping[str, list[str]]
-) -> list[str]:
-    """Return the words of the resume facts that aren't in a skill of the `known` snapshots.
+def _without_skills(snapshot: Mapping[str, list[str]]) -> list[str]:
+    """Return the words of the resume facts without their "More skills: ..." line.
 
-    The facts list only skills that `profile.md` doesn't have, so copying one there takes it out of
-    them. The skills are compared on their own, as a list: they must not count twice (CH-347).
+    That line has only the skills that `profile.md` doesn't, so copying one there takes it out.
+    Skills are compared on their own, as a list, and must not count twice (CH-347). In projects, jobs
+    and courses every word counts, also one that is a skill.
     """
-    skills = {word for one in known for item in one.get("skills", []) for word in item.split()}
-    # "More skills:" is the heading of that line in `facts_text`.
-    return [w for w in snapshot.get("facts_words", []) if w not in skills | {"more", "skills"}]
+    words = snapshot.get("facts_words", [])
+    start = next((i for i in range(len(words)) if words[i : i + 2] == ["more", "skills"]), None)
+    if start is None:
+        return list(words)
+    skills = sorted((item.split() for item in snapshot.get("skills", [])), key=len, reverse=True)
+    end = start + 2
+    while skill := next((s for s in skills if words[end : end + len(s)] == s), None):
+        end += len(skill)
+    return [*words[:start], *words[end:]]
 
 
-def _word_change_percent(old: Sequence[str], new: Sequence[str], typo_distance: int) -> float:
-    """Return how many words changed, as a percent of the old text (100 if it was empty)."""
+def _word_change_percent(
+    old: Sequence[str], new: Sequence[str], typo_distance: int, size: int
+) -> float:
+    """Return how many words changed, as a percent of `size`, the length of the whole old text.
+
+    It is 100 if there was no old text.
+    """
     if not old and not new:
         return 0.0
     if not old:
@@ -162,7 +172,7 @@ def _word_change_percent(old: Sequence[str], new: Sequence[str], typo_distance: 
     changed = max(len(added), len(removed))
     if changed <= _FEW_WORDS:  # comparing every pair of words takes too long for a rewritten text
         changed = max(_list_changes(removed, added, typo_distance))
-    return 100.0 * changed / len(old)
+    return 100.0 * changed / size
 
 
 def meaningful_changes(
@@ -179,9 +189,12 @@ def meaningful_changes(
             parts = [f"{n} {what}" for n, what in ((added, "added"), (removed, "removed")) if n]
             reasons.append(f"{label}: {' and '.join(parts)}")
     about = old.get("about_words", []), new.get("about_words", [])
-    facts = _without_skills(old, old, new), _without_skills(new, old, new)
-    for (before, after), label in ((about, "About"), (facts, "accepted resume facts")):
-        percent = _word_change_percent(before, after, typo_distance)
+    facts = _without_skills(old), _without_skills(new)
+    for (before, after), name, label in (
+        (about, "about_words", "About"),
+        (facts, "facts_words", "accepted resume facts"),
+    ):
+        percent = _word_change_percent(before, after, typo_distance, len(old.get(name, [])))
         if percent >= free_percent and percent > 0:
             reasons.append(f"{label}: about {percent:.0f}% of the words changed")
     if "rubric" in old and "rubric" in new and old["rubric"] != new["rubric"]:
