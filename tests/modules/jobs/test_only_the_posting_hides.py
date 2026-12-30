@@ -78,6 +78,9 @@ def test_the_year_of_a_closing_date_is_not_a_graduation_year() -> None:
         ("B.S.E. or M.S.E.", "master"),
         ("Bachelor's degree required; Master's preferred.", "master"),
         ("B.S. (M.S. preferred)", "master"),
+        ("Required Education: Bachelor's degree\nPreferred Education: Master's degree", "master"),
+        ("BSEE with 2 years, or MSEE", "master"),
+        ("Master's degree in statistics or comparable experience", "master"),
         ("We are in Cambridge, MA.\nBS required. MS preferred.", "master"),
         (
             "Bachelor's degree in CS\nMaster's degree in a related field strongly preferred",
@@ -102,6 +105,7 @@ def test_a_bachelors_is_enough_when_the_posting_says_so(text: str, read_as: str)
         ("Master's degree or equivalent.", "master"),
         ("PhD required; Master's preferred.", "phd"),
         ("PhD in ML required\n3+ years with PyTorch or equivalent deep learning experience", "phd"),
+        ("MBA required\nTuition assistance toward a bachelor's, master's or PhD", "master"),
         ("MBA required\nSalesforce or equivalent CRM experience", "master"),
         ("Master's in Accounting; CPA or equivalent certification, audit experience", "master"),
         ("PhD in EE\nOther openings: Engineer (Bachelor's or equivalent experience)", "phd"),
@@ -125,6 +129,7 @@ def test_a_masters_is_enough_for_ms_or_phd() -> None:
         "MS/PhD in ML.",
         "PhD, or Master's with 2 years of experience.",
         "Currently pursuing a Master's or PhD.",
+        "PhD in physics or EE; or an MS and industry experience",
     ):
         assert not hidden(text, me, degree_required="phd"), text
     for text in (
@@ -150,6 +155,10 @@ def test_an_associate_sees_a_job_that_takes_experience_instead() -> None:
         ("Must be a U.S. citizen or hold lawful permanent residence.", False),
         ("Must be a United States person under ITAR.", False),
         ("U.S. citizens only.", True),
+        ("Must be legally authorized to work in the United States.", False),
+        ("Authorized to work in the US. We hire without regard to race or citizenship.", False),
+        ("U.S. citizenship is preferred but no condition.", False),
+        ("Only citizens. Non-citizens, including permanent residents, will not be hired.", True),
         ("U.S. citizens only. We do not sponsor permanent residency.", True),
         ("U.S. citizens only. No permanent residency sponsorship.", True),
         ("U.S. citizens only. Permanent residency is not sufficient.", True),
