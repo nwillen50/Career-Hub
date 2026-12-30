@@ -563,10 +563,10 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
 
 _BACHELOR = (
     r"(?<!\w)(?:(?i:bachelor)(?:['\u2019]?s)?|(?i:undergraduate)|B\.?S\.?(?:[Cc]\.?)?|B\.?A\.?"
-    r"|B\.?S\.?E\.?|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
+    r"|B\.?S\.?[ECM]\.?(?:E\.?)?|BLA|B\.?Arch\.?|B\.?Eng\.?|B\.?Tech\.?)(?!\w)"
 )
 _MASTER_WORDS = (
-    r"(?i:master)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?|M\.?S\.?E\.?"
+    r"(?i:master)(?:['\u2019]?s)?|M\.?S\.?(?:[Cc]\.?)?|M\.?A\.?|M\.?S\.?[ECM]\.?(?:E\.?)?|MLA|M\.?Arch\.?"
     r"|MBA|M\.?Eng\.?|M\.?Tech\.?"
 )
 _DOCTOR_WORDS = r"(?i:doctorate|ph\.?\s?d)(?:['\u2019]?s)?"
@@ -582,7 +582,9 @@ _OR = r"[^.;\n]{0,60}?(?:(?<!\w)(?i:or)\s|/)\s{0,3}(?:(?i:an?)\s)?\s{0,3}"
 _BACHELOR_WILL_DO = re.compile(
     rf"{_BACHELOR}{_OR}{_HIGHER}|{_HIGHER}{_OR}{_BACHELOR}|{_BACHELOR}\s*,\s*{_HIGHER}[^.;\n]{{0,20}}\bor\b"
 )
-_MASTER_WILL_DO = re.compile(rf"{_MASTER}{_OR}{_DOCTOR}|{_DOCTOR}{_OR}{_MASTER}")
+_MASTER_WILL_DO = re.compile(
+    rf"{_MASTER}{_OR}{_DOCTOR}|{_DOCTOR}{_OR}{_MASTER}|{_DOCTOR}[^.\n]{{0,60}};\s*or\s+(?:an?\s+)?{_MASTER}"
+)
 #: How a posting names each degree that a model can read as required.
 _NAMED = {
     "bachelor": _BACHELOR,
@@ -595,7 +597,7 @@ _GENERAL = r"(?:(?:practical|work|working|professional|industry|relevant|related
 #: about a tool, and "equivalent experience is not accepted" offers nothing.
 _EXPERIENCE_WILL_DO = {
     needed: re.compile(
-        rf"{named}[^.;\n]{{0,60}}?(?i:\bor\s+(?:an?\s+|the\s+)?equivalent\s+"
+        rf"{named}[^.;\n]{{0,60}}?(?i:\bor\s+(?:an?\s+|the\s+)?(?:equivalent|comparable)\s+"
         rf"(?:{_GENERAL}|combination\s+of\s+[^.;\n]{{0,40}}?)experience)\b"
         r"(?!\s+(?i:(?:is|are|will|does|may)\s+)?(?i:not|cannot)\b)"
     )
@@ -642,15 +644,29 @@ _WISHED = re.compile(
 )
 
 
+#: A benefit: "tuition assistance toward a bachelor's, master's or doctoral degree".
+_TUITION = re.compile(
+    r"\b(?:tuition|education(?:al)?\s+(?:stipend|assistance|benefits?|reimbursement))\b"
+    r"[^\n]*?(?=\.\s|\n|$)",
+    re.I,
+)
+#: "Preferred Education: Master's degree", "Education preferred: Masters".
+_WISHED_EDUCATION = re.compile(r"\b(?:preferred\s+education|education\s+preferred)\s*:[^\n]*", re.I)
+
+
 def _only_wished_for(posting: str, needed: str) -> bool:
     """Say whether a posting names the `needed` degree, and each time only as "preferred"."""
     posting = re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting)  # Massachusetts, not a degree
     named = [found.end() for found in re.finditer(_NAMED[needed], posting)]
-    return bool(named) and all(_WISHED.match(posting, end) for end in named)
+    wished = [found.span() for found in _WISHED_EDUCATION.finditer(posting)]
+    return bool(named) and all(
+        _WISHED.match(posting, end) or any(a < end <= b for a, b in wished) for end in named
+    )
 
 
 def _names_your_degree(posting: str, needed: str, highest: str) -> str | None:
     """Return the degree you have that a posting names as enough, though it was read otherwise."""
+    posting = _TUITION.sub(" ", posting)
     about_you = _NOT_ABOUT_YOU.sub(" ", posting)
     if rank(highest) >= rank("bachelor") and (
         _BACHELOR_WILL_DO.search(posting)
@@ -688,6 +704,7 @@ _NOT_AN_OFFER = re.compile(
 _HOLDERS = r"(?:permanent residents|green[ -]?card holders)"
 _STATUS = r"(?:permanent residen(?:t|ce|cy)(?: status)?|green[ -]?cards?(?: status)?)"
 _CITIZENS_ONLY = re.compile(
+    r"\bincluding\s+(?:lawful\s+)?permanent\s+residents,?\s+(?:will|are|may)\s+not\b|"
     rf"\b(?:no|not|excluding|except)\s+(?:U\.?S\.?\s+)?{_HOLDERS}\b"
     rf"|\b{_HOLDERS}\s+(?:(?:are|will|do|may)\s+not|cannot|can['\u2019]t|are\s+ineligible"
     r"|not\s+(?:accepted|eligible|considered))\b(?!\s+(?:be\s+)?sponsor)"
@@ -695,6 +712,30 @@ _CITIZENS_ONLY = re.compile(
     r"(?:accepted|eligible|sufficient|considered|enough|qualify)\b",
     re.I,
 )
+
+
+#: "Without regard to citizenship status" is a promise, not a requirement.
+_EQUAL_CHANCES = re.compile(
+    r"\b(?:without regard to|regardless of)\b[^\n]*?(?=\.\s|\n|$)|\bcitizenship status\b", re.I
+)
+_CITIZENS = re.compile(r"citizen|\bnationals?\b|\bU\.?S\.? persons?\b|clearance", re.I)
+_NOT_ONLY_CITIZENS = re.compile(
+    r"\bcitizen(?:s|ship)?\s+(?:is\s+|are\s+)?(?:strongly\s+)?preferred\b"
+    r"|\bopen to (?:anyone|everyone|all)[^.\n]{0,30}\b(?:authorized|eligible) to work\b",
+    re.I,
+)
+
+
+def _asks_for_citizens(posting: str) -> bool:
+    """Say whether a posting read as "US citizens only" says anything of the kind (CH-346).
+
+    A model takes "authorized to work in the United States" for it. Without a text there is nothing
+    to doubt.
+    """
+    if not posting:
+        return True
+    asked = _CITIZENS.search(_EQUAL_CHANCES.sub(" ", posting)) is not None
+    return asked and _NOT_ONLY_CITIZENS.search(posting) is None
 
 
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
@@ -759,6 +800,8 @@ def _eligibility(
             and not _CITIZENS_ONLY.search(posting)
         ):
             uncertain.append("open to US citizens and permanent residents only")
+        elif me.work_authorization != "us_citizen" and not _asks_for_citizens(posting):
+            uncertain.append("read as requiring US citizenship, but the posting doesn't say so")
         elif me.work_authorization != "us_citizen":
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")
 
