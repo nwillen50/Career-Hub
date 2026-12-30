@@ -14,6 +14,7 @@
   <form method="post" action="/browse/label">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="job" value="{{ job.id }}">
+    <input type="hidden" name="skip" value="{{ skip }}">
     <p><label for="reason">Why (one line, optional)</label>
     <input id="reason" name="reason" type="text" maxlength="300"></p>
     <p>
@@ -25,6 +26,6 @@
   </form>
 </article>
 {% else %}
-<p class="card">No more postings to label: every open job has a reaction or a label, or none are ranked yet.</p>
+<p class="card">{% if skip %}No more postings after the {{ skip }} you skipped. <a href="/browse/label">Go back to those</a>.{% else %}No more postings to label: every open job has a reaction or a label, or none are ranked yet.{% endif %}</p>
 {% endif %}
 {% endblock %}

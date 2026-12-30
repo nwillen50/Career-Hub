@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -37,7 +38,25 @@ class Job(TimestampMixin, Base):
         UniqueConstraint("source_id", "external_id", name="uq_job_source_posting"),
         CheckConstraint("status IN ('new', 'stale', 'closed')", name="status_valid"),
         Index("ix_job_dedupe_key", "dedupe_key"),
-        Index("ix_job_duplicate_of_id", "duplicate_of_id"),
+        Index(
+            "ix_job_duplicate_of_id",
+            "duplicate_of_id",
+            sqlite_where=text("duplicate_of_id IS NOT NULL"),
+        ),
+        # All that `same_job.py` reads. These columns stand after the posting's text in the row, so
+        # without the index SQLite decrypts every text to reach them (CH-331).
+        Index(
+            "ix_job_same_job",
+            "company_id",
+            "source_id",
+            "title",
+            "location",
+            "status",
+            "first_seen_at",
+            "last_seen_at",
+            "dedupe_key",
+            "duplicate_of_id",
+        ),
         Index("ix_job_company_id", "company_id"),
     )
 
