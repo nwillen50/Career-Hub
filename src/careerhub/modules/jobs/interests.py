@@ -39,7 +39,7 @@ def split_topics(focus: str) -> list[str]:
     return [part[:MAX_LENGTH] for part in parts if topic_words(part)]
 
 
-def _liked_topics(session: Session) -> dict[str, set[int]]:
+def _liked_topics(session: Session) -> dict[str, set[str]]:
     """Return each topic of the jobs whose newest reaction is Interested or Applied."""
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
     liked = session.scalars(
@@ -47,11 +47,13 @@ def _liked_topics(session: Session) -> dict[str, set[int]]:
         .join(Feedback, Feedback.job_id == Job.id)
         .where(Feedback.id.in_(newest), Feedback.reaction != "not_interested")
     )
-    found: dict[str, set[int]] = {}
+    found: dict[str, set[str]] = {}
     for job in liked:
+        linked = session.get(Job, job.duplicate_of_id) if job.duplicate_of_id else None
+        original = linked or job
         for topic in split_topics(role_focus(job)):
-            # The same job seen at two sources is one job.
-            found.setdefault(topic, set()).add(job.duplicate_of_id or job.id)
+            # The same job seen at two sources, or posted again, is one job (CH-345).
+            found.setdefault(topic, set()).add(original.dedupe_key)
     return found
 
 

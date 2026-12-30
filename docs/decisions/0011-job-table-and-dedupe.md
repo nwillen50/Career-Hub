@@ -84,3 +84,9 @@ titles not linked, and the database refusing a duplicate (source, external id).
 Titles and places were compared by a-z and digits only, so "C++ Developer" and "C# Developer" were one job, and
 so were any two titles in Japanese. They are now compared by the letters of any alphabet, without accents, and
 C++, C# and F# are words. The upgrade gives every job its new key and frees the ones hidden as copies by mistake.
+
+## Amendment (CH-345, Dec 30): the company's own board decides how many openings there are
+
+A search site is slow to notice that an opening ended. Its copy no longer stands in for a closed posting while the
+company's own board lists the same role in another posting with a card of its own; one job was shown twice for as
+long as both stayed listed. A new posting is also paired with an open copy before a closed one.

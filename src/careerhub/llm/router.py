@@ -163,6 +163,11 @@ class Router:
                 raise ValueError(f"Two providers are named {provider.name!r}.")
             self._providers[provider.name] = provider
 
+    def models(self, routes: Sequence[str]) -> list[str]:
+        """Return "name:model" for each route: a setting can change the model behind a name."""
+        known = self._providers
+        return [f"{name}:{known[name].model}" if name in known else name for name in routes]
+
     def provider(self, name: str) -> Provider:
         """Return the provider registered as `name`."""
         try:

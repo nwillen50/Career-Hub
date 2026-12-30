@@ -99,8 +99,9 @@ class RankingReport:
     def summary(self) -> str:
         """Render the report as plain text."""
         pairs = "n/a" if self.pair_accuracy is None else f"{self.pair_accuracy:.0%}"
+        verdict = "FAIL" if not self.passed else "INCOMPLETE" if self.unscored else "PASS"
         lines = [
-            f"Ranking eval: {self.total} postings, {'PASS' if self.passed else 'FAIL'}",
+            f"Ranking eval: {self.total} postings, {verdict}",
             f"  great postings filtered out: {len(self.great_filtered_out)}"
             f" {self.great_filtered_out or ''}".rstrip(),
             f"  'no' postings in the top {self.top}: {len(self.no_in_top)}"
@@ -250,9 +251,12 @@ def _measure(
     """Fill in the top-10, pair-ordering, and mean-score measures.
 
     A posting that could not be scored (the model's answer failed) is left out of the pairs: it says
-    nothing about the rubric (CH-282). One the filters removed counts as last, because it is.
+    nothing about the rubric (CH-282). One the filters removed counts as last, because it is. With
+    equal scores the worse label goes first: the file's order must not decide (CH-345).
     """
-    ranked = sorted(cases, key=lambda c: (scores[c.id] is None, -(scores[c.id] or 0.0)))
+    ranked = sorted(
+        cases, key=lambda c: (scores[c.id] is None, -(scores[c.id] or 0.0), _RANK[c.label])
+    )
     good = sum(case.label != "no" for case in cases)
     report.top = min(TOP_N, good) or TOP_N
     top = [c for c in ranked[: report.top] if scores[c.id] is not None]

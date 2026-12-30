@@ -338,12 +338,15 @@ def _original(session: Session, key: str, source: Source, here: Collection[str])
     copies, so that one of them is shown. Links always lead to the original, never to a copy.
 
     Each listed posting of `source` takes a different original, so two openings on a board pair up
-    with two on a search site.
+    with two on a search site. Open postings are tried first: a repost that a search site showed
+    before the board belongs with that new copy, not with the one that ended (CH-345).
     """
     matches = session.scalars(
         select(Job)
         .where(Job.dedupe_key == key, Job.source_id != source.id)
-        .order_by(Job.duplicate_of_id.is_not(None), Job.first_seen_at, Job.id)
+        .order_by(
+            Job.status == "closed", Job.duplicate_of_id.is_not(None), Job.first_seen_at, Job.id
+        )
     ).all()
     ended_there: Job | None = None
     for match in matches:
@@ -521,7 +524,9 @@ def only_visible_copies[Q](query: Q) -> Q:
     """Limit a query on `Job` to one copy of each job.
 
     A posting linked to an earlier one from another source (`duplicate_of_id`) is hidden, unless
-    that original has closed: then the copy is the only open one and must stay visible.
+    that original has closed: then the copy is the only open one and must stay visible. A search
+    site's copy doesn't stand in while the company's own board lists the same role in another
+    posting, which is on its own card: search sites are slow to notice that one ended (CH-345).
 
     A posting from a source the user stopped using counts as closed, because nothing checks it any
     more; it is back when the source is approved again. One in the Tracker stays (CH-261).
@@ -538,6 +543,45 @@ def only_visible_copies[Q](query: Q) -> Q:
 
     original = aliased(Job)
     select_query: Any = query  # SQLAlchemy's Select is generic over its columns
+
+    def replaced(copy: Any) -> Any:
+        """Say whether the board of `original` lists the role only in postings with their own card.
+
+        If it posted the job again and that repost is a copy of `original` too, `copy` stands for
+        that one, and keeps its card.
+        """
+        other, others_original, repost = aliased(Job), aliased(Job), aliased(Job)
+        paired = (
+            select(repost.id)
+            .where(
+                repost.duplicate_of_id == original.id,
+                repost.source_id == original.source_id,
+                is_open(repost),
+            )
+            .correlate(original)
+            .exists()
+        )
+        shown_elsewhere = (
+            select(other.id)
+            .outerjoin(others_original, others_original.id == other.duplicate_of_id)
+            .where(
+                other.dedupe_key == original.dedupe_key,
+                other.source_id == original.source_id,
+                other.id != original.id,
+                is_open(other),
+                # Only if it, or the posting it is a copy of, is sure to be shown.
+                or_(other.duplicate_of_id.is_(None), is_open(others_original)),
+            )
+            .correlate(original)
+            .exists()
+        )
+        return and_(
+            copy.source_id.in_(searches),
+            original.source_id.not_in(searches),
+            shown_elsewhere,
+            ~paired,
+        )
+
     sibling = aliased(Job)
     older_open_copy = (
         select(sibling.id)
@@ -545,13 +589,15 @@ def only_visible_copies[Q](query: Q) -> Q:
             sibling.duplicate_of_id == Job.duplicate_of_id,
             sibling.id < Job.id,
             is_open(sibling),
+            ~replaced(sibling),
         )
+        .correlate(Job, original)
         .exists()
     )
     visible = select_query.outerjoin(original, original.id == Job.duplicate_of_id).where(
         or_(
             Job.duplicate_of_id.is_(None),
-            and_(~is_open(original), ~older_open_copy),  # one copy stands in
+            and_(~is_open(original), ~older_open_copy, ~replaced(Job)),  # one stands in
             # Both listed by the company's own board: the first one came back, so two openings.
             and_(
                 is_open(original),

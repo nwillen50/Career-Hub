@@ -134,7 +134,7 @@ def tailor_job(
     # Only what is sent, not the digest: adding a contact must not pay for new notes (CH-324).
     hide = contact_remover(session)
     resume = resume_for_model(resume_text, doc.name, doc.aliases, hide)
-    with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, list(routes)):
+    with limited_tries(session, job, "tailoring", digest, PROMPT_VERSION, router.models(routes)):
         notes, response = complete_validated_detailed(
             router,
             request_without_contacts(session, build_request(job, doc, resume, facts, hide)),

@@ -28,6 +28,7 @@ from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
 from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
 from careerhub.modules.jobs.believable import believable_facts, states_year
+from careerhub.modules.jobs.extract import fitted
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
@@ -301,7 +302,7 @@ def build_request(
         title=job.title,
         preferences=preferences_text(doc, preferences, hide),
         facts=facts_line(job),
-        posting=(job.raw_text or "(no description)")[:MAX_POSTING_CHARS],
+        posting=fitted(job.raw_text or "(no description)", MAX_POSTING_CHARS),
     )
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=900, essential=True)
 
@@ -347,7 +348,7 @@ def score_job(
     hide = contact_remover(session)
     # What the model sees, and answers by name.
     safe = _told_apart(safe_rubric(rubric, doc.name, doc.aliases, hide))
-    question = (digest, PROMPT_VERSION, rubric.version, list(routes))
+    question = (digest, PROMPT_VERSION, rubric.version, router.models(routes))
     with limited_tries(session, job, "scoring", *question):
         answer, response = complete_validated_detailed(
             router,

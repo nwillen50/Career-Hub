@@ -46,3 +46,6 @@ postings are listed; bad files and bare `no` handled.
 
 **Changed Dec 29, 2026 (CH-340).** With fewer than ten postings labeled great or okay, only as many places are looked at
 as there are good ones. Before, the places left could only hold a "no", so even a perfect order failed.
+
+**Changed Dec 30, 2026 (CH-345).** With equal scores the worse label counts as higher, so the order of the file can't decide PASS or
+FAIL. When some postings could not be scored, the text says INCOMPLETE instead of PASS.

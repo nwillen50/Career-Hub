@@ -223,12 +223,12 @@ def posting_hash(job: Job) -> str:
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def fitted(text: str) -> str:
-    """Cut a long posting's middle: job boards state pay and work mode at the end (CH-296)."""
-    if len(text) <= MAX_POSTING_CHARS:
+def fitted(text: str, limit: int = MAX_POSTING_CHARS) -> str:
+    """Cut a long posting's middle: boards state pay, work mode and contract at the end (CH-296)."""
+    if len(text) <= limit:
         return text
     gap = "\n...\n"
-    return f"{text[: MAX_POSTING_CHARS - _KEPT_END - len(gap)]}{gap}{text[-_KEPT_END:]}"
+    return f"{text[: limit - _KEPT_END - len(gap)]}{gap}{text[-_KEPT_END:]}"
 
 
 def build_request(job: Job, company_name: str) -> LLMRequest:
