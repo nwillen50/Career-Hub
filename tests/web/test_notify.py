@@ -30,9 +30,9 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_the_message_counts_jobs_and_follow_ups_and_names_no_one() -> None:
     assert message_for(AttentionState(2, 3, False)) == Notification(
-        "Career Hub", "3 new top jobs and 2 follow-ups due. Open Today."
+        "Career Hub", "3 top jobs to look at and 2 follow-ups due. Open Today."
     )
-    assert message_for(AttentionState(0, 1, False)).body == "1 new top job. Open Today."  # type: ignore[union-attr]
+    assert message_for(AttentionState(0, 1, False)).body == "1 top job to look at. Open Today."  # type: ignore[union-attr]
     assert message_for(AttentionState(1, 0, False)).body == "1 follow-up due. Open Today."  # type: ignore[union-attr]
 
 
