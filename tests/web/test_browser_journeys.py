@@ -62,7 +62,7 @@ def test_after_undo_you_can_react_again(session: Session) -> None:
     client = web(session)
     post(client, f"/jobs/{job.id}/react", "reaction=interested", htmx=True)
     undone = post(client, f"/jobs/{job.id}/undo", "", htmx=True).text
-    assert "Reaction undone" in undone
+    assert "Reaction undone" in undone and "Role 1 at Acme" in undone  # which job the buttons mean
     assert 'value="applied"' in undone
 
 

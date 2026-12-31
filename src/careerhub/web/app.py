@@ -841,6 +841,8 @@ def create_app(
             taken_back = undo(session, job_id, feedback_id)
             reacted = job_id in reacted_job_ids(session)
             tracked = job_id in handled_job_ids(session)
+            job = session.get(Job, job_id)
+            about = f"{job.title} at {job.company.name}" if job is not None else None
         if not taken_back:
             message = "It is too late to undo that."
         elif reacted:
@@ -851,7 +853,7 @@ def create_app(
             message = "Reaction undone. The job can appear on Today again after a reload."
         again = job_id if taken_back and not reacted else None  # so it can be answered anew
         return reaction_page(
-            request, "note.html", message=message, again=again, reasons=REASON_LABELS
+            request, "note.html", message=message, again=again, about=about, reasons=REASON_LABELS
         )
 
     def tracker_context(request: Request, **extra: Any) -> dict[str, Any]:
