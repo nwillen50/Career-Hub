@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.localtime import user_day
 from careerhub.core.models import Application, Assessment, Job, Source, utcnow
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.applications import STATUS_LABELS
+from careerhub.modules.jobs.applications import STATUS_LABELS, open_posting
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
@@ -83,7 +83,8 @@ def _status_of(session: Session, job: Job) -> str | None:
     if application is not None:
         label = STATUS_LABELS.get(application.status, application.status)
         parts.append(f"in your Tracker: {label}")
-    if job.status == "closed":
+    # The same rule as the Tracker: closed only when no posting of it is still open (CH-360).
+    if open_posting(session, job) is None:
         parts.append("the posting has closed")
     return " \u00b7 ".join(parts) or None
 
@@ -109,7 +110,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         company=job.company.name,
         location=job.location,
         salary=salary_text(job),
-        link=safe_link(job.url),
+        link=safe_link((open_posting(session, job) or job).url),
         status=_status_of(session, job),
         first_seen=user_day(job.first_seen_at),
         score=fit,

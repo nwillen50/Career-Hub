@@ -17,7 +17,11 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Interaction, Job, Person, utcnow
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.applications import CLOSED_STATUSES, TO_APPLY_STATUSES
+from careerhub.modules.jobs.applications import (
+    CLOSED_STATUSES,
+    TO_APPLY_STATUSES,
+    open_posting,
+)
 from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
@@ -242,11 +246,16 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
     tracked = session.scalars(
         select(Job)
         .join(Application, Application.job_id == Job.id)
-        .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed", this_week)
+        .where(Application.status.in_(TO_APPLY_STATUSES), this_week)
         .order_by(Job.id)
     )
     seen: set[str] = {job.dedupe_key for job in ranked}
-    more = [job for job in tracked if job.dedupe_key not in seen]
+    # As the Tracker does: open while any posting of the job is (CH-360).
+    more = [
+        job
+        for job in tracked
+        if job.dedupe_key not in seen and open_posting(session, job) is not None
+    ]
     for job in (*ranked, *more):
         if job.id in settled:
             continue
@@ -256,5 +265,6 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
         except ValueError:
             continue
         if today <= when <= last:
-            found.append(Deadline(job.title, job.company.name, when, safe_link(job.url)))
+            link = safe_link((open_posting(session, job) or job).url)
+            found.append(Deadline(job.title, job.company.name, when, link))
     return sorted(found, key=lambda d: (d.when, d.title))
