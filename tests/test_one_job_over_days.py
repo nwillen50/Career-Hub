@@ -21,7 +21,7 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.applications import track, tracker_rows
-from careerhub.modules.jobs.manual import add_job
+from careerhub.modules.jobs.manual import add_job, manual_source
 from careerhub.modules.jobs.reactions import handled_job_ids, react
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.app import create_app
@@ -205,3 +205,52 @@ def test_a_split_does_not_make_two_cards_of_one_opening(session: Session) -> Non
     assert len(nights.shown()) == 1
     split_company(session, acme, "Acme Robotics")
     assert len(nights.shown()) == 1
+
+
+# --- What the second review found in the first version ---
+def a_source(session: Session, kind: str) -> Source:
+    row = Source(kind=kind, name=kind, url=kind, status="approved")
+    session.add(row)
+    session.commit()
+    return row
+
+
+def an_engineer(number: str, place: str | None = "Boston, MA") -> NormalizedJob:
+    return NormalizedJob("Acme", number, "Engineer", f"https://e.x/{number}", place, "t")
+
+
+def posting(session: Session, number: str) -> Job:
+    return session.scalars(select(Job).where(Job.external_id == number)).one()
+
+
+def shown(session: Session) -> set[str]:
+    query = only_visible_copies(select(Job).where(Job.status != "closed"))
+    return {found.external_id for found in session.scalars(query)}
+
+
+def test_the_tracker_says_closed_when_only_a_hidden_stale_search_copy_is_open(
+    session: Session,
+) -> None:
+    """The board has two openings; the tracked one ends, and the search site hasn't noticed."""
+    board, muse = a_source(session, "greenhouse"), a_source(session, "themuse")
+    store_jobs(session, board, [an_engineer("a1"), an_engineer("a2")])
+    store_jobs(session, muse, [an_engineer("m1")], partial=True)  # a copy of a1
+    track(session, posting(session, "a1").id, "interested")
+    store_jobs(session, board, [an_engineer("a2")])
+    store_jobs(session, muse, [an_engineer("m1")], partial=True)  # still listed there
+    assert shown(session) == {"a2"}  # Today knows that m1 is stale
+    assert [row.posting_closed for row in tracker_rows(session)] == [True]
+
+
+def test_a_pasted_job_is_not_tied_to_one_of_two_openings_on_a_bad_night(
+    session: Session,
+) -> None:
+    """One of the board's two "Engineer" records can't be read; which one was pasted is unknown."""
+    store_jobs(session, manual_source(session), [an_engineer("pasted", None)], close_missing=False)
+    board = a_source(session, "greenhouse")
+    store_jobs(
+        session, board, [an_engineer("p1")], partial=True, close_missing=False
+    )  # one skipped
+    store_jobs(session, board, [an_engineer("p1"), an_engineer("p2")])  # both are read
+    store_jobs(session, board, [an_engineer("p2")])  # p1 ends
+    assert posting(session, "pasted").status != "closed"

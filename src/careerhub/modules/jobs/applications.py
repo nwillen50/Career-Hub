@@ -26,7 +26,7 @@ from careerhub.core.models import (
     Person,
     utcnow,
 )
-from careerhub.modules.jobs.store import stopped_sources
+from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.network import warm_paths
 
 #: Saved views, as (key, label). "all" shows every application.
@@ -384,11 +384,10 @@ def _has_ended(session: Session, job: Job) -> bool:
         return False
     root = job.duplicate_of_id or job.id
     copies = select(Job.id).where(
-        or_(Job.id == root, Job.duplicate_of_id == root),
-        Job.status != "closed",
-        Job.source_id.not_in(stopped_sources()),
+        or_(Job.id == root, Job.duplicate_of_id == root), Job.status != "closed"
     )
-    return session.scalar(copies.limit(1)) is None
+    # Not a search site's old copy, which Today hides too.
+    return session.scalar(only_visible_copies(copies).limit(1)) is None
 
 
 def _in_view(session: Session, view: str, a: Application, job: Job, now: datetime) -> bool:
