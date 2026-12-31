@@ -33,7 +33,7 @@ import httpx
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.backup import backup_database
+from careerhub.core.backup import BackupExistsError, backup_database
 from careerhub.core.companies import names_of
 from careerhub.core.models import Job, utcnow
 from careerhub.core.names import company_key
@@ -354,7 +354,7 @@ def _costs_nothing(settings: Settings, name: str) -> bool:
 def _backup(engine: Engine, settings: Settings, report: NightlyReport) -> None:
     try:
         backup_database(engine, keep=settings.backup_keep)
-    except FileExistsError:
+    except BackupExistsError:
         pass  # another run made one in this very second
     except Exception as caught:  # a failed backup must not hide the rest of the run
         report.problems.append(f"backup failed: {type(caught).__name__}")
