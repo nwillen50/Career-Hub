@@ -26,7 +26,7 @@ from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.lenient import LenientAnswer
 from careerhub.llm.validated import complete_validated_detailed
-from careerhub.modules.jobs.age import age_days, days_left, deadline_passed
+from careerhub.modules.jobs.age import age_days, days_left, deadline_passed, posting_date
 from careerhub.modules.jobs.believable import believable_facts, states_year
 from careerhub.modules.jobs.extract import fitted
 from careerhub.modules.jobs.store import only_visible_copies
@@ -438,13 +438,14 @@ def ranked_jobs(
     today = now or utcnow()
     rows = [(job, assessment) for job, assessment in session.execute(query)]
 
-    def adjusted(row: tuple[Job, Assessment]) -> tuple[bool, float, int]:
+    def adjusted(row: tuple[Job, Assessment]) -> tuple[bool, float, int, int]:
         job, assessment = row
         score = assessment.fit_score or 0.0
         score -= internship_penalty * PENALTY_SCALE * is_internship(job)
         score -= stale_penalty * (age_days(job, today, zone) > stale_after_days)
         left = days_left(job, today, zone)
         score += urgency_bonus * (left is not None and left <= urgent_within_days)
-        return (deadline_passed(job, today, zone), -score, job.id)
+        newest = -posting_date(job, zone)[0].toordinal()  # of equal scores, as in Browse (CH-349)
+        return (deadline_passed(job, today, zone), -score, newest, job.id)
 
     return sorted(rows, key=adjusted)[:limit]

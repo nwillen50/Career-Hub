@@ -418,11 +418,8 @@ def _understand_and_rank(
     for job in jobs:
         step = "reading"
         try:
-            if (
-                extract_routes
-                and not job.structured_fields.get("fields")
-                and prefilter(session, job, constraints, aliases)
-            ):
+            unread = not job.structured_fields.get("fields")
+            if unread and prefilter(session, job, constraints, aliases):
                 report.filtered_out += 1  # ruled out by title, company or place; no model needed
                 continue
             # A page you pasted while signed in shows your name, which can't be removed until it is
@@ -449,13 +446,14 @@ def _understand_and_rank(
                 ):
                     report.filtered_out += 1
                 raise
+            if not job.structured_fields.get("fields"):
+                # Its listed place alone rules nothing out that `prefilter` let through: the posting
+                # may say more. It waits until a model can read it (CH-349).
+                continue
             assessment = assess_filters(session, job, constraints, eligibility, aliases)
             if not assessment.filter_passed:
                 report.filtered_out += 1
                 continue
-            no_reading = waits or "reading" in paused or not extract_routes
-            if no_reading and not job.structured_fields.get("fields"):
-                continue  # it is scored once it has been read
             step = "scoring"
             if (
                 doc

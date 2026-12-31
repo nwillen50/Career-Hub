@@ -46,3 +46,7 @@ facts pass (the "never drop a good job" rule), and one saved row per job.
 **Changed Dec 30, 2026 (CH-346).** The posting's own words now also put these answers of the model in doubt, so the job is shown
 with a note: a master's is enough for "MS or PhD"; "or equivalent experience", even when the model missed it; plain lists such as
 "BS, MS, PhD". A date in January hides a graduate of that year only when the posting says it about graduating.
+
+**Changed Dec 31, 2026 (CH-349).** A posting that no model has read gets no assessment from its listed place, beyond what `prefilter`
+rules out: when reading was paused, jobs were hidden that the next night would have shown. The visible copy of a job is judged by the
+places of all its open copies. "Class of 2027" with no month is shown, with a note, to those who graduate from July 2026 on.

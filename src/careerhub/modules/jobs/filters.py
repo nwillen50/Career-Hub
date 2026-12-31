@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.companies import names_of
@@ -37,6 +37,7 @@ from careerhub.modules.jobs.places import (
     city_country,
     country_matches,
     drop_accents,
+    join_places,
     may_be_in,
     names_no_place,
     parse_place,
@@ -44,6 +45,7 @@ from careerhub.modules.jobs.places import (
     place_key,
     state_code,
 )
+from careerhub.modules.jobs.store import stopped_sources
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
 from careerhub.profile.models import HardConstraints
@@ -492,6 +494,69 @@ def _could_include(place: Place, wanted: Place) -> bool:
     return place.country == home and (here is None or there is None or here == there)
 
 
+#: "Seattle area", "Greater Chicago", "Denver metro area".
+_AROUND_A_CITY = re.compile(
+    r"(?:the\s+)?(?:greater\s+)?(\S.*?)(?:\s+(?:metro(?:politan)?(?:\s+area)?|area))?", re.I
+)
+
+
+def _as_a_place(wanted: str) -> str:
+    """Spell a wanted place the way postings do: "MA" is Massachusetts, "Seattle area" is Seattle.
+
+    Read as the names of cities, those matched no job, and every job there was hidden (CH-349).
+    """
+    text = wanted.strip()
+    if text in US_STATES:
+        return US_STATES[text].title()
+    if any(place_key(text) in group for group in BUILT_IN_PLACES):  # "Bay Area" is a name itself
+        return wanted
+    around = _AROUND_A_CITY.fullmatch(text)
+    if around is None or around[1] == text or around[1].lower().endswith("bay"):
+        return wanted
+    return around[1]
+
+
+def _with_plain_places(constraints: HardConstraints) -> HardConstraints:
+    """Return the constraints with each wanted place spelled as in `_as_a_place`."""
+    plain = {wanted: _as_a_place(wanted) for wanted in constraints.locations}
+    if all(wanted == place for wanted, place in plain.items()):
+        return constraints
+    names = dict(constraints.location_aliases)
+    for wanted, place in plain.items():
+        if wanted in names:
+            names[place] = (
+                [*names.get(place, []), *names[wanted]] if place != wanted else names[place]
+            )
+    return constraints.model_copy(
+        update={"locations": list(plain.values()), "location_aliases": names}
+    )
+
+
+def _listed_places(session: Session, job: Job) -> str | None:
+    """Return where `job` is, by its own listing and those of its open copies at other sources.
+
+    The Muse may name one office of a job for which the company's board names three. Only one of
+    the two is shown, and it stands for both (CH-349).
+    """
+    root = job.duplicate_of_id or job.id
+    copies = session.scalars(
+        select(Job.location)
+        .where(
+            or_(Job.duplicate_of_id == root, Job.id == root),
+            Job.id != job.id,
+            Job.status != "closed",
+            Job.source_id.not_in(stopped_sources()),
+            Job.location.is_not(None),
+        )
+        .order_by(Job.id)
+    ).all()
+    if not copies:
+        return job.location
+    return join_places(
+        part for text in (job.location or "", *copies) for part in (text or "").split(";")
+    )
+
+
 def _location_ok(
     constraints: HardConstraints,
     job_places: list[str],
@@ -738,6 +803,25 @@ def _asks_for_citizens(posting: str) -> bool:
     return asked and _NOT_ONLY_CITIZENS.search(posting) is None
 
 
+def _a_whole_year(low: date | None, high: date | None) -> int | None:
+    """Return the year when a window is all of one: what "class of 2027" is read as."""
+    whole = (
+        low and high and low == date(low.year, 1, 1) and (high.year, high.month) == (low.year, 12)
+    )
+    return low.year if low and whole else None
+
+
+def _to_the_end_of_spring(posting: str, high: date | None) -> date | None:
+    """Move an end in March or April to June when the posting says "Spring" of that year.
+
+    Degrees of a spring term are given in May or June (CH-349).
+    """
+    if high is None or high.month not in (3, 4):
+        return high
+    spring = rf"\bspring\s*(?:/\s*summer\s*)?(?:of\s+)?(?:{high.year}|['\u2018\u2019]{high:%y})\b"
+    return date(high.year, 6, 30) if re.search(spring, posting, re.I) else high
+
+
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:
     """Say whether `graduation` is in the window, by month: a May date often means "May 2027"."""
     month = (graduation.year, graduation.month)
@@ -772,7 +856,8 @@ def _eligibility(
                 uncertain.append(f"read as requiring a {needed} degree, but it names a {enough}")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
-    low, high = fields.graduation_earliest, fields.graduation_latest
+    low = fields.graduation_earliest
+    high = _to_the_end_of_spring(posting, fields.graduation_latest)
     if low or high:
         if me.graduation is None:
             uncertain.append("targets a graduation window; your graduation date isn't known")
@@ -783,8 +868,13 @@ def _eligibility(
             broken = high if high and _in_window(me.graduation, low, None) else low
             # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
             year_only = high is not None and high == date(me.graduation.year, 1, 1)
+            # "Class of 2027" and "New Grad 2027" also want who finishes in December 2026 (CH-349).
+            year = _a_whole_year(low, high)
+            just_before = year == me.graduation.year + 1 and me.graduation.month >= 7
             if broken == high and year_only and not graduates_by_january(posting, high):
                 uncertain.append("targets a graduation window; its last year is yours")
+            elif just_before and not graduates_by_january(posting, low):
+                uncertain.append(f"for the class of {year}; you graduate {me.graduation}")
             elif states_year(posting, broken):
                 reasons.append(f"targets graduates between {window}; you graduate {me.graduation}")
             else:
@@ -806,14 +896,34 @@ def _eligibility(
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")
 
 
+def _also_remote(constraints: HardConstraints, mode: str, location: str | None) -> str | None:
+    """Return a note if a job read as hybrid is also listed as remote, and you accept remote.
+
+    The model has one word for "hybrid in New York, or fully remote". The board must list "Remote"
+    as a place of its own: "Boston, MA (Hybrid Remote)" offers nothing (CH-349).
+    """
+    if mode != "hybrid" or not constraints.remote_ok:
+        return None
+    apart = [place for place in parse_places([location or ""]) if place.city is None]
+    if any(place.remote and "hybrid" not in place.text.lower() for place in apart):
+        return f"read as hybrid, but it is listed as {location}"
+    return None
+
+
 def apply_filters(
     job: Job,
     fields: JobFields | None,
     constraints: HardConstraints,
     eligibility: Eligibility | None = None,
     aliases: Mapping[str, str] | None = None,
+    listed_at: str | None = None,
 ) -> FilterResult:
-    """Check `job` against `constraints`. `fields` are the extracted facts, if any."""
+    """Check `job` against `constraints`. `fields` are the extracted facts, if any.
+
+    `listed_at` is where the job boards say it is, when that is more than `job.location`.
+    """
+    constraints = _with_plain_places(constraints)
+    location = listed_at or job.location
     reasons: list[str] = []
     uncertain: list[str] = []
     excluded = {company_key(name, aliases) for name in constraints.excluded_companies}
@@ -828,15 +938,13 @@ def apply_filters(
     # A wrong hard filter hides a job silently, so a loose match only raises a flag.
     uncertain.extend(loose_hits)
     places = (
-        list(fields.locations)
-        if fields and fields.locations
-        else ([job.location] if job.location else [])
+        list(fields.locations) if fields and fields.locations else ([location] if location else [])
     )
     mode = fields.remote if fields else "unknown"
     switched_off = _mode_switched_off(constraints, mode)
     if switched_off:
         # The model has one word for "New York, NY; Remote", so the office may be a choice (CH-312).
-        listed = parse_places([*places, job.location or ""])
+        listed = parse_places([*places, location or ""])
         offices = [place.text for place in listed if not place.remote and place.city]
         choice = mode == "remote" and any(place.remote for place in listed) and offices
         if choice and constraints.locations and _location_ok(constraints, offices, None)[0]:
@@ -844,11 +952,13 @@ def apply_filters(
                 f"{switched_off}, but it also lists {', '.join(dict.fromkeys(offices))}"
             )
         else:
-            reasons.append(switched_off)  # one clear reason; the location rule would repeat it
+            also = _also_remote(constraints, mode, location)
+            (uncertain if also else reasons).append(also or switched_off)  # not the place as well
     else:
-        ok, why = _location_ok(constraints, places, fields, job.location, job.title or "")
+        ok, why = _location_ok(constraints, places, fields, location, job.title or "")
         if ok is False:
-            reasons.append(why)
+            also = _also_remote(constraints, mode, location)
+            (uncertain if also else reasons).append(also or why)
         elif ok is None:
             uncertain.append(why)
     if mode == "unknown" and not (
@@ -885,7 +995,8 @@ def assess_filters(
     """Run the filters on `job` and save the result (replacing any earlier one)."""
     saved = job.structured_fields.get("fields")
     fields = JobFields.model_validate(saved) if saved else None
-    result = apply_filters(job, fields, constraints, eligibility, aliases)
+    listed_at = _listed_places(session, job)
+    result = apply_filters(job, fields, constraints, eligibility, aliases, listed_at)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None:
         assessment = Assessment(job_id=job.id)
@@ -917,20 +1028,22 @@ def prefilter(
     location that is outside every wanted place and doesn't mention remote or hybrid. Anything
     unsure passes on to extraction, so a good job is never dropped for a guess.
     """
+    constraints = _with_plain_places(constraints)
+    location = _listed_places(session, job) or ""
     pre = constraints.model_copy(update={"min_salary_usd": None, "hide_no_visa_abroad": False})
     # A place is final only when both sides are "City, Region" shaped: a bare "Munich" for a wanted
     # "Germany" is a guess, and a model may find the posting is remote.
     # "Austin, Texas, United States" names one, and "United States" may be anywhere in it.
-    listed = parse_places([job.location or ""])
+    listed = parse_places([location])
     sure = all(
         (place.city or place.region) and place.country and "," in place.text for place in listed
     ) and all("," in wanted for wanted in constraints.locations)
     # A title may say more than the one place a board lists: "(Remote)", "(NYC or SF)" (CH-343).
     names = {n for w in constraints.locations for n in (_city(w), *_metro_names(_city(w)))}
     told = _REMOTE_TITLE.search(job.title) or _says(names, place_key(job.title))
-    if not listed or not sure or told or _REMOTE_HINTS.search(job.location or ""):
+    if not listed or not sure or told or _REMOTE_HINTS.search(location):
         pre = pre.model_copy(update={"locations": []})
-    result = apply_filters(job, None, pre, None, aliases)
+    result = apply_filters(job, None, pre, None, aliases, location)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if result.passed:
         if assessment is not None and not assessment.filter_passed:
