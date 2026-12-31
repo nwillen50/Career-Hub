@@ -163,6 +163,7 @@ def test_an_accepted_course_reaches_scoring(session: Session) -> None:
     [
         "Maya Thornton, Boston, MA 2100 Silk Road 3.0 A",  # a state is no subject
         "MAYA WU 456 Maple Road Boston",
+        "MAYA CHEN 456 Maple Road B, Boston",  # a surname is no subject, an apartment no grade
         "Lives at 2100 Silk Road A",
         "Student ID: CS101",
     ],
@@ -184,3 +185,24 @@ def test_only_usernames_go_from_a_page_not_words_or_companies() -> None:
         "Nick the page. linkedin.com/company/acme, github.com/acme, github.com/[name], @nick-labs"
     )
     assert redact_profile_links("(https://uk.linkedin.com/in/maya-t-1?x=1)") == "([link])"
+
+
+def test_a_contact_in_capitals_is_removed_from_a_list_of_names() -> None:
+    text = "People you know: CHEN, Bo, LI, Wei, ZHOU, Min"
+    assert "Wei" not in remove_first_and_last(text, "Wei", "Li")
+
+
+@pytest.mark.parametrize(
+    ("name", "text", "kept"),
+    [
+        ("Sam Sung", "Partners such as Samsung Health, samsung.com", True),
+        ("Chris Tian", "Christian Dior", True),
+        ("Maya Thornton", "Signed in as mayathornton", False),
+        ("Maya Thornton", "By MayaThornton", False),
+        ("Maya Thornton", "GitHub: Mayathornton", False),
+    ],
+)
+def test_a_word_that_is_both_names_joined_stays_in_a_posting(
+    name: str, text: str, kept: bool
+) -> None:
+    assert (remove_usernames(text, name) == text) is kept

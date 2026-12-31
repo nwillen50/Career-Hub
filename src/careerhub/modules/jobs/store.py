@@ -225,7 +225,10 @@ def store_jobs(
     if not close_missing or (own_board and partial):
         # A cut-off listing: what is missing from it has not ended.
         here |= {i for i, job in existing.items() if job.status != "closed"}
-    by_role = _added_without_a_place(session, jobs) if own_board else {}
+    # With a record missing, a title seen once may be there twice: the pasted job could be
+    # tied to the wrong one, and close with it.
+    whole = close_missing and not still_listed
+    by_role = _added_without_a_place(session, jobs) if own_board and whole else {}
     by_link = _added_by_link(session, here) if own_board else {}
     # Postings the user added by link go first: each finds its own copy there, so that another
     # opening with the same title doesn't take it, or the job it is linked to (CH-280).

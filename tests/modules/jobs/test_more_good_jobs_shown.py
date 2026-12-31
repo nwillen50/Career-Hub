@@ -242,3 +242,50 @@ def test_a_closed_copy_says_nothing_about_where_the_job_is(session: Session) -> 
     session.commit()
     job = session.scalars(select(Job).where(Job.external_id == "m1")).one()
     assert prefilter(session, job, HardConstraints(locations=["Boston, MA"])) is not None
+
+
+# --- What the second review found in the first version of these rules ---
+def _onsite(wanted: str, place: str) -> FilterResult:
+    job = Job(company=Company(name="Acme"), title="Engineer", location=place, raw_text="Build.")
+    fields = JobFields(locations=[place], remote="onsite")
+    return apply_filters(job, fields, HardConstraints(locations=[wanted]))
+
+
+@pytest.mark.parametrize("place", ["Los Angeles, CA", "Los Angeles"])
+def test_wanted_la_still_means_los_angeles(place: str) -> None:
+    result = _onsite("LA", place)
+    assert result.passed, result.reasons
+
+
+@pytest.mark.parametrize("place", ["Washington, D.C.", "Washington"])
+def test_wanted_dc_still_matches_washington(place: str) -> None:
+    result = _onsite("DC", place)
+    assert result.passed, result.reasons
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"), [("WA", "Washington, DC"), ("GA", "Tbilisi, Georgia")]
+)
+def test_a_state_code_does_not_match_another_place_of_that_name(wanted: str, place: str) -> None:
+    assert not _onsite(wanted, place).passed
+
+
+def test_a_march_limit_is_not_moved_by_a_spring_start_date() -> None:
+    text = "You must graduate by March 2027. The role starts in Spring 2027."
+    job = Job(company=Company(name="Acme"), title="Engineer", raw_text=text)
+    fields = JobFields(graduation_latest=date(2027, 3, 31))
+    me = Eligibility("bachelor", date(2027, 6, 15), "us_citizen")
+    result = apply_filters(job, fields, HardConstraints(), me)
+    assert not result.passed or any("graduat" in note for note in result.uncertain)
+
+
+def test_an_area_may_name_its_state_too() -> None:
+    assert _onsite("Seattle area, WA", "Seattle, WA").passed
+    assert not _onsite("Greater Portland, ME", "Portland, OR").passed
+
+
+def test_your_own_names_for_a_state_count() -> None:
+    job = Job(company=Company(name="Acme"), title="Engineer", location="Springfield", raw_text="B.")
+    rules = HardConstraints(locations=["MA"], location_aliases={"MA": ["Springfield"]})
+    fields = JobFields(locations=["Springfield"], remote="onsite")
+    assert apply_filters(job, fields, rules).passed

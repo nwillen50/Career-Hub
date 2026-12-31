@@ -96,9 +96,10 @@ until the search site drops it. That is rare, and hiding across boards risks hid
 
 ## Amendment (CH-350, Dec 31): the same after a bad night
 
-- A listing with an unreadable record still finds the jobs you added by link. Only closing is left out on such a night.
+- A listing with an unreadable record still finds the jobs you added by link, by their address. Closing is left out on such a
+  night, and so is pairing a pasted job by its title: the unreadable record may be another opening of that name.
 - After a merge or a split, a posting joins an open original before a closed one, whichever source it is from.
-- A tracked job counts as closed only when every copy of it has closed.
+- A tracked job counts as closed only when no copy of it that Today would show is open.
 
 Left: when a search site lists a job again under a new id, and only then the company's board lists it, both show until the
 search site's old posting closes (14 days). A search never lists everything, so "missing" doesn't mean that it ended.

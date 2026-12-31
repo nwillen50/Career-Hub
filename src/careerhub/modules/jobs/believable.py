@@ -101,6 +101,26 @@ def graduates_by_january(text: str, day: date | None) -> bool:
     return _near_graduating(text, january, strict=True)
 
 
+def graduates_in_spring(text: str, day: date) -> bool:
+    """Say whether an end of March or April stands for the spring term of that year (CH-349).
+
+    Only if the posting says "Spring 2027" about graduating, and not the month itself: "graduate by
+    March 2027. The role starts in Spring 2027" has a real limit.
+    """
+    if day.month not in (3, 4):
+        return False
+    year = rf"(?:{day.year}|['\u2018\u2019]{day:%y})(?!\d)"
+    spring = re.compile(rf"\bspring\s*(?:/\s*summer\s*)?(?:of\s+)?{year}", re.I)
+    month = re.compile(
+        rf"\b(?:mar(?:ch)?|apr(?:il)?)\b\.?,?\s+(?:\d{{1,2}},?\s+)?(?:of\s+)?{year}"
+        rf"|(?<![\d/])0?[34]/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])",
+        re.I,
+    )
+    return _near_graduating(text, spring, strict=True) and not _near_graduating(
+        text, month, strict=True
+    )
+
+
 def _is_another_date(part: str, at: int, strict: bool) -> bool:
     """Say whether the date at `at` is one for applying (with `strict`, also for starting)."""
     before = part[max(at - _CLOSE, 0) : at]
