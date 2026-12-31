@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from itertools import groupby
 from math import prod
 from pathlib import Path
 from typing import Any
@@ -71,13 +72,15 @@ class IcsCalendar:
         self._doubtful = [
             event
             for event in self._calendar.walk("VEVENT")
-            if _is_busy(event) and (not _has_usable_start(event) or self._zone_is_lost(event))
+            if _is_busy(event)
+            and (not _has_usable_start(event) or self._zone_is_lost(event) or _lost_parts(event))
         ]
         self._calendar.subcomponents = [
             part
             for part in self._calendar.subcomponents
             if part.name != "VEVENT" or (_has_usable_start(part) and not _never_ends(part))
         ]
+        _tell_apart(self._calendar.walk("VEVENT"))
         for part in self._calendar.walk("VEVENT"):
             if "RRULE" in part and not _repeats_sensibly(part):
                 del part["RRULE"]  # counted once: expanding it could take forever
@@ -217,7 +220,41 @@ def _may_touch(event: Any, start: datetime, end: datetime) -> bool:
     except (KeyError, AttributeError):
         return True
     recent = start.date() - timedelta(days=31)
-    return ("RRULE" in event or day >= recent) and day <= end.date() + _ANY_ZONE
+    repeats = "RRULE" in event or bool(_lost_parts(event) & {"RRULE", "RDATE"})
+    return (repeats or day >= recent) and day <= end.date() + _ANY_ZONE
+
+
+#: What says how long an event lasts and when it comes back.
+_WHEN = frozenset(("DTEND", "DURATION", "RRULE", "RDATE"))
+
+
+def _lost_parts(event: Any) -> set[str]:
+    """Return which of `_WHEN` an event has in the file, but the library couldn't read (CH-351).
+
+    It leaves such a part out and only notes it. "Until midnight" written as 24:00 then has no
+    length, and a class with an odd last day is held once.
+    """
+    return {str(name).upper() for name, _ in getattr(event, "errors", [])} & _WHEN
+
+
+def _tell_apart(events: list[Any]) -> None:
+    """Give events that wrongly share a UID one of their own, or only one would count (CH-351).
+
+    Some timetables use one UID for every class of a course. A changed date of a series
+    (RECURRENCE-ID) shares it rightly, and so does a newer version of an event (SEQUENCE).
+    """
+
+    def key(event: Any) -> tuple[str, str]:
+        return str(event.get("UID")), str(event.get("SEQUENCE", 0))
+
+    alone = [e for e in events if "UID" in e and "RECURRENCE-ID" not in e]
+    for (uid, _), group in groupby(sorted(alone, key=key), key=key):
+        starts: set[str] = set()
+        for number, event in enumerate(group):
+            begins = str(event["DTSTART"].dt)
+            if starts and begins not in starts:
+                event["UID"] = icalendar.vText(f"{uid}#{number}")
+            starts.add(begins)
 
 
 def _has_usable_start(event: icalendar.Event) -> bool:
@@ -283,6 +320,8 @@ def _repeats_sensibly(event: icalendar.cal.Component) -> bool:
         if any(str(f).upper() in ("SECONDLY", "MINUTELY") for f in _values(rule, "FREQ")):
             return False
         times = [max(1, len(_values(rule, f"BY{unit}"))) for unit in ("HOUR", "MINUTE", "SECOND")]
+        if not _values(rule, "BYHOUR") and "HOURLY" in map(str.upper, _values(rule, "FREQ")):
+            times[0] = 24
         if prod(times) > _MOST_TIMES_A_DAY:
             return False
     return True

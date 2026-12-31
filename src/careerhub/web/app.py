@@ -145,6 +145,15 @@ from careerhub.web.tracker_view import (
 
 #: A job id the database can hold (SQLite integers are 64-bit); anything else is a 422, not a 500.
 JobId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
+
+def row_id(text: str) -> int | None:
+    """Return the row number a form sent, or None when it isn't one ("²", or too large) (CH-351)."""
+    if not (text.isascii() and text.isdigit() and len(text) < 20):
+        return None
+    return number if 0 < (number := int(text)) < 2**63 else None
+
+
 SESSION_COOKIE = "ch_session"  # the port is added to it
 SECTION_COOKIE = "ch_today_section"
 REACTION_LABELS = {
@@ -572,11 +581,8 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         raw, skip = form.get("job", [""])[0], skipped(form.get("skip", [""])[0])
         with open_session() as session:
-            job = (
-                session.get(Job, int(raw))
-                if raw.isascii() and raw.isdigit() and int(raw) < 2**62
-                else None
-            )
+            number = row_id(raw)
+            job = session.get(Job, number) if number is not None else None
             if job is None:
                 return label_page(request, session, skip, "That posting is gone.")
             try:
@@ -828,7 +834,7 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
         given = form.get("feedback_id", [""])[0]
-        feedback_id = int(given) if given.isdigit() else None
+        feedback_id = row_id(given)
         with open_session() as session:
             taken_back = undo(session, job_id, feedback_id)
             reacted = job_id in reacted_job_ids(session)
@@ -1056,7 +1062,7 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         raw = form.get("person", [""])[0]
-        person_id = int(raw) if raw.isdigit() and 0 < int(raw) < 2**63 else None
+        person_id = row_id(raw)
         typed = {key: form.get(key, [""])[0] for key in ("channel", "summary", "follow_up")}
         with open_session() as session:
             try:
@@ -1124,14 +1130,14 @@ def create_app(
         )
 
     @app.get("/conversation", response_class=HTMLResponse)
-    def conversation(request: Request, job: int | None = None, done: str | None = None) -> Response:
+    def conversation(request: Request, job: str = "", done: str | None = None) -> Response:
         if open_session is None:
             return tab("/today")(request)
         opened["ok"] = opened["ok"] or check_database()
         if not opened["ok"]:
             return tab("/today")(request)
         with open_session() as session:
-            return conversation_page(request, session, job, done=done)
+            return conversation_page(request, session, row_id(job), done=done)
 
     @app.post("/conversation")
     async def ask_question(request: Request) -> Response:
@@ -1140,7 +1146,7 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
         question = form.get("question", [""])[0]
         raw_job = form.get("job", [""])[0]
-        job_id = int(raw_job) if raw_job.isdigit() and int(raw_job) < 2**63 else None
+        job_id = row_id(raw_job)
         # In a thread: a model can take a minute, and the other pages must keep answering (CH-287).
         return await run_in_threadpool(answer_question, request, open_session, question, job_id)
 

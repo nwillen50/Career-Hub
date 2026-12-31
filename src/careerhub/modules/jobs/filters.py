@@ -973,6 +973,8 @@ def apply_filters(
             uncertain.append(why)
     me = eligibility or Eligibility()
     posting = f"{job.title}\n{job.raw_text}" if job.raw_text else ""
+    # Thousands of spaces or empty lines in a row would keep the patterns busy for hours (CH-351).
+    posting = re.sub(r"\n[ \n]{2,}", "\n\n", re.sub(r"[^\S\n]+", " ", posting))
     _eligibility(fields, me, reasons, uncertain, posting)
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)

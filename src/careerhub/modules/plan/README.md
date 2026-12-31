@@ -12,7 +12,7 @@ Free time and the weekly time budget become suggested work blocks (build step 8,
 | `apple` | Busy times from the Mac's Calendar app (times only) | CH-83 | Built |
 
 Only *when* you are busy is read from a calendar: event titles, places, and attendees are never read
-or kept. An event that can't be read is left out, and Plan says so (CH-326). Put the path of an exported `.ics` file in the `calendar_files` setting and your
+or kept. An event that can't be read is left out, and Plan says so (CH-326). So is one whose end or repeat rule can't be read: Plan warns that it may double-book you (CH-351). Events that wrongly share one UID, as in some timetables, all count. Put the path of an exported `.ics` file in the `calendar_files` setting and your
 `timezone` (for example `"America/New_York"`) in `settings.json`. Live Google and Outlook sync
 needs app registration (CH-30). See [ADR-0026](../../../../docs/decisions/0026-free-busy-from-calendar-files.md).
 

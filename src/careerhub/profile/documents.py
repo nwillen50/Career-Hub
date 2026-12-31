@@ -34,6 +34,8 @@ TEXTUTIL_FORMATS = {".doc", ".rtf", ".odt"}
 SUPPORTED = (".tex", ".pdf", ".docx", ".txt", ".md", *sorted(TEXTUTIL_FORMATS))
 
 
+#: The address of a link, where "%" is a character: "\\href{https://example.com/my%20site}{...}".
+_ADDRESS = re.compile(r"\\(?:href|url|nolinkurl)\s*\{[^{}\n]*\}")
 _COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%.*")
 #: A line break: "\\" or "\\[2pt]". Read first, since "\\Python" holds no command "\Python".
 _LINE_BREAK = re.compile(r"\\\\\*?(?:\[[^\]\n]{0,40}\])?")
@@ -50,6 +52,15 @@ _ACCENTS = {
 }  # fmt: skip
 _ACCENT = re.compile(r"\\(?:([`'^~=.\"])\s*\{?\\?([A-Za-z])\}?|([uvHcrk])\s*\{([A-Za-z])\})")
 _SPECIAL = {r"\ss": "ß", r"\o": "ø", r"\O": "Ø", r"\ae": "æ", r"\AE": "Æ", r"\l": "ł"}
+_SPECIAL |= {
+    r"\L": "Ł",
+    r"\aa": "å",
+    r"\AA": "Å",
+    r"\oe": "œ",
+    r"\OE": "Œ",
+    r"\dj": "đ",
+    r"\DJ": "Đ",
+}
 
 
 #: The end of one argument and the start of the next, or of another command: "}{", "}\\textbf". They
@@ -84,6 +95,7 @@ _MAX_PARTS = 50
 
 def _without_comments(source: str) -> str:
     """Remove what LaTeX skips: `%` comments and switched-off blocks."""
+    source = _ADDRESS.sub(lambda m: re.sub(r"(?<!\\)%", r"\\%", m[0]), source)  # (CH-351)
     text = _COMMENT_BLOCK.sub("\n", _COMMENT.sub(r"\1", source))
     kept, position, depth = [], 0, 0  # depth: how many conditions are open since "\iffalse"
     for found in _CONDITION.finditer(text):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 
 #: One character as UTF-8 writes it in several bytes, or a single byte that isn't UTF-8.
@@ -55,3 +57,19 @@ def decode_text(data: bytes) -> str:
         parts += (data[end : match.start()].decode("ascii"), char)
         end = match.end()
     return "".join(parts) + data[end:].decode("ascii")
+
+
+def unclosed_quote(text: str, delimiter: str) -> int | None:
+    """Return the line where a CSV text opens a quote that it never closes, or None (CH-351).
+
+    The reader takes all that follows, thousands of rows, for the inside of one cell, and says
+    nothing.
+    """
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)
+    began = 1
+    try:
+        for _ in reader:
+            began = reader.line_num + 1
+    except csv.Error as error:  # others, such as a quote inside a cell, lose nothing
+        return began if "unexpected end of data" in str(error) else None
+    return None

@@ -28,7 +28,7 @@ from careerhub.core.models import Company, Person
 from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
 from careerhub.core.people import PeopleIndex, different_profiles, note_move
-from careerhub.core.textfile import decode_text
+from careerhub.core.textfile import decode_text, unclosed_quote
 from careerhub.profile.files import ProfileFileError
 
 CONNECTIONS_FILENAME = "Connections.csv"
@@ -121,6 +121,12 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
     header = _HEADER.search(text)
     if header is None:
         raise ProfileFileError(f"{path.name} has no header row starting with 'First Name'.")
+    if (line := unclosed_quote(text[header.start("row") :], header["delimiter"])) is not None:
+        line += text.count("\n", 0, header.start("row"))
+        raise ProfileFileError(
+            f'{path.name} opens a quote (") in the row at line {line} and never closes it, so the '
+            "rows after it can't be read. Correct that row and import the file again."
+        )
     try:
         # A StringIO rather than a list of lines: only the CSV reader knows which line breaks end
         # a row and which are inside a quoted job title.

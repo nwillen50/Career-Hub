@@ -19,7 +19,7 @@ from itertools import islice
 from pathlib import Path
 
 from careerhub.core.people import first_name_first
-from careerhub.core.textfile import decode_text
+from careerhub.core.textfile import decode_text, unclosed_quote
 from careerhub.profile.files import ProfileFileError
 
 #: Field -> the column names that mean it (already normalized: lowercase letters and digits only).
@@ -112,6 +112,11 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
         delimiter = guess
         if _best_header(sample, guess) < 2:
             delimiter = max((guess, *_DELIMITERS), key=lambda mark: _best_header(sample, mark))
+    if (line := unclosed_quote(text, delimiter)) is not None:
+        raise ProfileFileError(
+            f'{path.name} opens a quote (") in the row at line {line} and never closes it, so the '
+            "rows after it can't be read. Correct that row and import the file again."
+        )
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     rows: list[list[str]] = []
     for row in reader:

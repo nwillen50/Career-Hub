@@ -32,7 +32,10 @@ TIMEOUT_SECONDS = 30.0
 
 
 #: Tags whose start and end each begin a new line of text.
-_NEW_LINE = frozenset("br p li ul ol div tr td th h1 h2 h3 h4 h5 h6".split())
+_NEW_LINE = frozenset(
+    "br p li ul ol div tr td th h1 h2 h3 h4 h5 h6 dl dt dd section article aside header footer hr "
+    "pre blockquote".split()
+)
 
 
 class _TextOnly(HTMLParser):
