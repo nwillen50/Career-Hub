@@ -108,7 +108,10 @@ def _fact_lines(facts: object, doc: ProfileDoc | None) -> list[str]:
     """Describe one set of stored facts; a set that no longer fits the schema says so."""
     try:
         shown = facts_text(
-            ProfileFacts.model_validate(facts), doc or ProfileDoc(name=""), limit=None
+            ProfileFacts.model_validate(facts),
+            doc or ProfileDoc(name=""),
+            limit=None,
+            every_school=True,
         )
     except ValueError:
         return ["These facts were saved by an older version and cannot be shown. Reject them."]

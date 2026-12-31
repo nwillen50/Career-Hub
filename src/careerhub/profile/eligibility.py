@@ -139,9 +139,22 @@ def rank(level: str | None) -> int:
     return DEGREE_ORDER.index(level) if level in DEGREE_ORDER else -1
 
 
-def _same_school(one: str, other: str) -> bool:
-    """Say whether two school names are the same but for capitals and spaces."""
-    return " ".join(one.casefold().split()) == " ".join(other.casefold().split())
+#: Words that people leave out of a school's name.
+_LEFT_OUT = frozenset(("the", "university", "univ", "college", "of", "at"))
+
+
+def same_school(one: str, other: str) -> bool:
+    """Say whether two school names are the same but for capitals and spaces, or one is short.
+
+    "Tufts" is Tufts University (CH-355). "Boston College" isn't Boston University: only a name
+    without any such word is taken for a short one.
+    """
+    a, b = one.casefold().split(), other.casefold().split()
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    is_short = bool(short) and not _LEFT_OUT & set(short)
+    return is_short and short == [word for word in long if word not in _LEFT_OUT]
 
 
 def _same_degree(
@@ -152,7 +165,7 @@ def _same_degree(
     Without both dates, only when the entry is `alone` at its school in `profile.md`.
     """
     name, graduation = entry
-    if not _same_school(name, school):
+    if not same_school(name, school):
         return False
     if graduation is None or when is None:
         return alone
@@ -185,7 +198,9 @@ def eligibility_from(
             and (graduation is None or entry.graduation > graduation)
         ):
             graduation = entry.graduation
+    typed = graduation is not None
     # Accepted resume facts: profile.md wins, so they only raise the level or fill a missing date.
+    # Among themselves the latest date counts, in whatever order the resume lists them (CH-355).
     for fact in extra_education or []:
         level, when = education_level(fact), parse_graduation(fact.graduation)
         # The resume may word a degree clearly that profile.md doesn't, unless it is one that
@@ -193,7 +208,7 @@ def eligibility_from(
         here = [
             e
             for e in doc.education
-            if _same_school(e.school, fact.school) and not _NO_DEGREE.search(e.degree)
+            if same_school(e.school, fact.school) and not _NO_DEGREE.search(e.degree)
         ]
         if level is not None and level not in {degree_level(e.degree) for e in here}:
             same = [e for e in unread if _same_degree(e, fact.school, when, alone=len(here) == 1)]
@@ -203,8 +218,8 @@ def eligibility_from(
             if not _NO_DEGREE.search(f"{fact.degree or ''} {fact.school}"):
                 unread.append((fact.school, when))
         elif rank(level) > rank(best):
-            best, graduation = level, when
-        elif level == best and graduation is None:
+            best, graduation, typed = level, when, False
+        elif level == best and when and not typed and (graduation is None or when > graduation):
             graduation = when
     if unread and best != "phd":
         best = None

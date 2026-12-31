@@ -104,6 +104,8 @@ def import_alumni(
         name = table.person_name(row)
         company_name = table.get(row, "company")
         row_group = (table.get(row, "group") or (group or "")).strip()
+        if group and group.strip() and table.has_degree_program:
+            row_group = group.strip()  # not "Computer Science" (CH-355)
         if _placeholder(company_name):
             company_name = ""  # "N/A" is not an employer; every such person would share one
         if not (name and company_name and row_group):

@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import ProfileExtraction
+from careerhub.profile.eligibility import degree_level, education_level, same_school
 from careerhub.profile.extract import EducationFact, ProfileFacts, file_sha256
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import ProfileDoc
@@ -96,24 +97,49 @@ def accepted_facts(session: Session) -> ProfileFacts | None:
     return merged
 
 
+def new_education(facts: ProfileFacts, doc: ProfileDoc) -> list[EducationFact]:
+    """Return the degrees of a resume that `profile.md` doesn't have.
+
+    `profile.md` wins for the same degree at the same school, also if it writes the school shorter.
+    A master's there beside a bachelor's you typed is another degree (CH-355).
+    """
+
+    def is_typed(fact: EducationFact) -> bool:
+        level = education_level(fact)
+        return any(
+            same_school(entry.school, fact.school)
+            and (level is None or degree_level(entry.degree) in (None, level))
+            for entry in doc.education
+        )
+
+    return [fact for fact in facts.education if not is_typed(fact)]
+
+
+def _education_line(fact: EducationFact) -> str:
+    when = f", graduation {fact.graduation}" if fact.graduation else ""
+    return f"Education: {fact.degree or fact.level or 'degree not stated'}, {fact.school}{when}"
+
+
 def facts_text(
-    facts: ProfileFacts | None, doc: ProfileDoc, limit: int | None = MAX_FACTS_CHARS
+    facts: ProfileFacts | None,
+    doc: ProfileDoc,
+    limit: int | None = MAX_FACTS_CHARS,
+    every_school: bool = False,
 ) -> str:
     """Describe accepted facts for a prompt, leaving out what `profile.md` already says.
 
     Short facts (education, GPA, skills, awards) come first. When everything together is longer than
     `limit`, projects, courses, and each job's points are shortened, so a long transcript never
     pushes a skill or a project out (CH-285). `limit=None` (pages where you review facts) cuts
-    nothing.
+    nothing. With `every_school`, degrees that `profile.md` has are listed too: accepting one also
+    accepts its graduation date, which decides what jobs you see (CH-355).
     """
     if facts is None:
         return ""
-    typed_schools = {e.school.strip().lower() for e in doc.education}
     typed_skills = {s.strip().lower() for s in doc.skills}
     short: list[str] = []
-    for school in facts.education:
-        if school.school.strip().lower() not in typed_schools:
-            short.append(f"Education: {school.degree or 'degree not stated'}, {school.school}")
+    for school in facts.education if every_school else new_education(facts, doc):
+        short.append(_education_line(school))
     if facts.gpa is not None:
         short.append(f"GPA: {facts.gpa}")
     extra_skills = [s for s in facts.skills if s.strip().lower() not in typed_skills]

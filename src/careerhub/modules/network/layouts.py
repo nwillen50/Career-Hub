@@ -78,6 +78,12 @@ class Table:
         return row[index].strip() if index is not None and index < len(row) else ""
 
     @property
+    def has_degree_program(self) -> bool:
+        """Say whether the group column is headed "Program": often a degree, not a club."""
+        index = self.mapping.get("group")
+        return index is not None and normalize(self.header[index]) in ("program", "programme")
+
+    @property
     def has_name(self) -> bool:
         """Say whether a person's name can be built (a name column, or first plus last)."""
         return "name" in self.mapping or {"first", "last"} <= self.mapping.keys()

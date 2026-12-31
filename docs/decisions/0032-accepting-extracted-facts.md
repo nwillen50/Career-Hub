@@ -32,3 +32,7 @@ facts count only after the user accepts them, and that what the user typed wins.
 
 Accepting facts triggers a one-time re-score of the shortlist (a model cost); rejected and
 superseded rows stay in the table.
+
+**Changed Dec 31, 2026 (CH-355).** `profile.md` wins for a degree, not for a whole school: a master's from the resume counts beside the
+bachelor's you typed there, and "Tufts" in `profile.md` is the resume's "Tufts University". The review lists every degree with its
+graduation date, also of schools you typed, because accepting it accepts the date that decides which jobs you see.
