@@ -21,18 +21,6 @@ uv run hub web
 If you use the menu-bar icon, write `uv sync --group dev --extra menubar` here and after every update:
 without it, uv removes the icon's library again.
 
-Before an update (`git pull`), stop `hub web`, quit the menu-bar icon, and copy the database, because the first
-command after the update changes it to the new version:
-
-```bash
-cd "$HOME/Library/Application Support/CareerHub"
-mkdir -p before-update && cp -p careerhub.db* before-update/
-cd -
-```
-
-After the update, start `hub web` again, run
-`uv run hub schedule install` again, and paste what it prints under each job: both lines after "Updated", only the first after "Wrote".
-
 Open the link it prints. macOS may ask to use the Keychain; choose **Always Allow**. This makes your
 encrypted database, in `~/Library/Application Support/CareerHub`. Its key is only in your Keychain (the
 `database-key` item under `CareerHub`): without it, neither the database nor its backups can be opened, so
@@ -141,3 +129,20 @@ missed run starts when you next open the Mac (not if the Mac was shut down: then
 On battery the run is skipped, and Today says so; it is made up for if you plug the Mac in before 08:00. While a run works, Career Hub keeps the Mac from going
 to sleep on its own. [`settings.md`](settings.md) lists the times and every other
 setting.
+
+## 8. Update it later
+
+The first command after an update changes the database to the new version, and the menu-bar icon runs one every
+minute. So copy the database first. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then:
+
+```bash
+cd "$HOME/Library/Application Support/CareerHub"
+mkdir -p before-update && cp -p careerhub.db* before-update/
+cd -
+git pull
+uv sync --group dev                  # with the icon: uv sync --group dev --extra menubar
+uv run hub web
+```
+
+Then, in a second terminal window, run `uv run hub schedule install` again and paste what it prints under each job: both lines after
+"Updated", only the first after "Wrote".
