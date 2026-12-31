@@ -24,11 +24,34 @@ _LINKEDIN = re.compile(
 )  # also uk.linkedin.com, m.linkedin.com
 
 _FORMERLY = "Formerly at "
+_NAMED = "Formerly named "
 
 
 def name_key(name: str) -> str:
     """Fold case (all alphabets, not just ASCII) and collapse spaces, so names compare fairly."""
     return " ".join(unicodedata.normalize("NFC", name).split()).casefold()
+
+
+#: What may follow a whole name after a comma. As written: "Lee, MA" has a degree, "Lee, Ma" a name.
+_CREDENTIALS = frozenset(
+    "MBA PhD PHD MD JD MPH RN CPA CFA PMP PE Esq MA MS MSc BA BS BSc LLM Jr Sr II III IV".split()
+)
+#: Small words that begin a last name: "de la Cruz, Ana".
+_BEFORE_A_LAST_NAME = frozenset("de la del der den van von da du dos das bin al el le".split())
+
+
+def first_name_first(name: str) -> str:
+    """Turn "Lee, Di" around (CH-337). "Di Lee, MBA" stays: before its comma is a whole name.
+
+    So does "Garcia Lopez, Maria", because "Di Lee, Recruiter" looks the same.
+    """
+    last, *rest = (part.strip() for part in name.split(","))
+    *small, _ = last.split() or [""]
+    if not last or not rest or not rest[0] or rest[0].replace(".", "") in _CREDENTIALS:
+        return name
+    if any(word.lower() not in _BEFORE_A_LAST_NAME for word in small):
+        return name
+    return ", ".join((f"{rest[0]} {last}", *rest[1:]))
 
 
 def profile_key(url: str | None) -> str:
@@ -64,6 +87,23 @@ def employer_before(person: Person) -> set[str]:
     return {company_key(n.removeprefix(_FORMERLY)) for n in lines if n.startswith(_FORMERLY)}
 
 
+def names_before(notes: str | None) -> list[str]:
+    """Return the names a person was saved under before, from their notes (see `rename`)."""
+    return [n.removeprefix(_NAMED) for n in (notes or "").splitlines() if n.startswith(_NAMED)]
+
+
+def rename(person: Person, name: str) -> None:
+    """Give `person` a new name and remember the old one.
+
+    An older list still finds them by it, and it is still removed before a model reads your resume,
+    which may name them the old way (CH-355).
+    """
+    if person.full_name not in names_before(person.notes):
+        line = f"{_NAMED}{person.full_name}"
+        person.notes = f"{person.notes}\n{line}" if person.notes else line
+    person.full_name = name
+
+
 def note_move(person: Person) -> None:
     """Remember the employer `person` is leaving, so an older list still finds them there."""
     if person.company is not None and person.company.name_key not in employer_before(person):
@@ -86,6 +126,8 @@ class PeopleIndex:
     def add(self, person: Person) -> None:
         """Remember `person` (again after a change: every spelling seen keeps finding them)."""
         found = [(self._names, name_key(person.full_name))]
+        found.append((self._names, name_key(first_name_first(person.full_name))))
+        found += [(self._names, name_key(name)) for name in names_before(person.notes)]
         if person.profile_url:
             self._exact.setdefault(person.profile_url, person)
             found.append((self._links, profile_key(person.profile_url)))

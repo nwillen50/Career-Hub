@@ -34,3 +34,6 @@ user can confirm or correct it.
 ## Consequences
 
 `hub eval` and the web app's "Check the effect" still read `profile.md` alone.
+
+**Changed since (noted Dec 29, 2026, CH-335):** the ranking eval and "Check the effect" also use confirmed interests and accepted facts (CH-318). The
+pairs eval still reads `profile.md` alone.

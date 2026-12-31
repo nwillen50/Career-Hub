@@ -50,3 +50,8 @@ a training provider is refused for Personal; a refusal doesn't reach a second pr
 - Callers choose providers by name until the routing table exists.
 - The tier of a call is only as accurate as its caller's tagging; the code that builds prompts
   must tag them, and reviewers should look for that.
+
+**Changed Dec 27, 2026 (CH-319).** `routes_for` leaves a provider that may train on data out of a
+personal task's route when another model remains. Before, it was tried after one failed answer of the
+model ahead of it, and its refusal ended the night's scoring. `check_allowed` is unchanged and still
+decides every call; a route with only such providers is still refused, and the run says why.
