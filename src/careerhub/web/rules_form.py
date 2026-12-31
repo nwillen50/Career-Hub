@@ -55,7 +55,8 @@ _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
 
 #: What people write in Places when any place will do.
 _ANYWHERE = re.compile(
-    r"(?:remote\s+)?(?:any\s?where|every\s?where|world\s?wide|any(?: (?:place|city|location))?|all|no preference)"
+    r"(?:remote\s+)?(?:any\s?where|every\s?where|world\s?wide|any(?: (?:place|city|location))?"
+    r"|all|no preference)"
     r"(?:\s+(?:in|within)\b.*|\s*[,(].*)?$",
     re.I,
 )
