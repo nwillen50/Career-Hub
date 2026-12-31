@@ -354,6 +354,8 @@ def _costs_nothing(settings: Settings, name: str) -> bool:
 def _backup(engine: Engine, settings: Settings, report: NightlyReport) -> None:
     try:
         backup_database(engine, keep=settings.backup_keep)
+    except FileExistsError:
+        pass  # another run made one in this very second
     except Exception as caught:  # a failed backup must not hide the rest of the run
         report.problems.append(f"backup failed: {type(caught).__name__}")
 
