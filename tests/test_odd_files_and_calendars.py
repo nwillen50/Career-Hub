@@ -249,3 +249,51 @@ def test_a_real_latex_comment_is_still_removed() -> None:
         "Python % \\href{https://example.com/a%20b}{secret} note\n50\\% faster % old"
     )
     assert text == "Python\n50% faster"
+
+
+# --- What the second review found in the first version ---
+TUESDAY = "UID:cs\nDTSTART:20261201T150000Z\nDTEND:20261201T160000Z\nRRULE:FREQ=WEEKLY"
+THURSDAY = "UID:cs\nDTSTART:20261203T170000Z\nDTEND:20261203T180000Z\nRRULE:FREQ=WEEKLY"
+
+
+def test_a_cancelled_class_of_the_second_series_with_a_shared_id_is_free() -> None:
+    off = (
+        "UID:cs\nRECURRENCE-ID:20270107T170000Z\nSTATUS:CANCELLED\n"
+        "DTSTART:20270107T170000Z\nDTEND:20270107T180000Z"
+    )
+    assert [b.start.day for b in calendar(TUESDAY, THURSDAY, off).busy(MONDAY, NEXT_MONDAY)] == [5]
+
+
+def test_an_edited_class_with_a_shared_id_does_not_hide_another() -> None:
+    read = calendar(TUESDAY, f"{THURSDAY}\nSEQUENCE:1")
+    assert len(read.busy(MONDAY, NEXT_MONDAY)) == 2 or read.unread
+
+
+def test_an_open_quote_after_a_quote_inside_a_cell_is_reported(
+    session: Session, tmp_path: Path
+) -> None:
+    path = tmp_path / "people.csv"
+    path.write_text(
+        'Name,Company\n"Ada "Ace" Sample",Acme\n'
+        'Dee Made,"Beta\nBo Example,Gamma\nCy Invented,Delta\n'
+    )
+    try:
+        import_alumni(session, path, group="Sample College")
+    except ProfileFileError:
+        return
+    assert "Cy Invented" in set(session.scalars(select(Person.full_name)))
+
+
+def test_an_open_quote_in_the_last_cell_loses_nothing_so_the_file_is_read(
+    session: Session, tmp_path: Path
+) -> None:
+    path = tmp_path / "people.csv"
+    path.write_text('Name,Company\nBo Example,Beta\nAda Sample,"Acme\n')
+    import_alumni(session, path, group="Sample College")
+    assert len(session.scalars(select(Person)).all()) == 2
+
+
+def test_a_moved_class_of_the_second_series_with_a_shared_id_counts_once() -> None:
+    moved = "UID:cs\nRECURRENCE-ID:20270107T170000Z\nDTSTART:20270108T170000Z\nDURATION:PT1H"
+    busy = calendar(TUESDAY, THURSDAY, moved).busy(MONDAY, NEXT_MONDAY)
+    assert [b.start.day for b in busy] == [5, 8]

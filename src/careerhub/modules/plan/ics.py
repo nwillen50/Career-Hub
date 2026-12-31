@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from itertools import groupby
 from math import prod
 from pathlib import Path
 from typing import Any
@@ -80,7 +79,7 @@ class IcsCalendar:
             for part in self._calendar.subcomponents
             if part.name != "VEVENT" or (_has_usable_start(part) and not _never_ends(part))
         ]
-        _tell_apart(self._calendar.walk("VEVENT"))
+        self._doubtful += _tell_apart(self._calendar.walk("VEVENT"))
         for part in self._calendar.walk("VEVENT"):
             if "RRULE" in part and not _repeats_sensibly(part):
                 del part["RRULE"]  # counted once: expanding it could take forever
@@ -240,24 +239,51 @@ def _lost_parts(event: Any) -> set[str]:
     return lost
 
 
-def _tell_apart(events: list[Any]) -> None:
+def _tell_apart(events: list[Any]) -> list[Any]:
     """Give events that wrongly share a UID one of their own, or only one would count (CH-351).
 
     Some timetables use one UID for every class of a course. A changed date of a series
-    (RECURRENCE-ID) shares it rightly, and so does a newer version of an event (SEQUENCE).
+    (RECURRENCE-ID) shares it rightly, and goes with the series that has that day and time.
+    A newer version of an event (SEQUENCE) also shares it. Whether it replaces the older one or is
+    another class can't be told, so the older ones at other times are returned, as doubtful.
     """
+    series: dict[str, list[Any]] = {}
+    changes: dict[str, list[Any]] = {}
+    for event in events:
+        if "UID" in event:
+            kind = changes if "RECURRENCE-ID" in event else series
+            kind.setdefault(str(event["UID"]), []).append(event)
+    doubtful = []
+    for uid, same in series.items():
+        apart: list[Any] = []  # one for each start
+        newest = max(_version(event) for event in same)
+        for event in same:
+            if event["DTSTART"].dt in [other["DTSTART"].dt for other in apart]:
+                continue
+            if _version(event) < newest:
+                doubtful.append(event)
+                continue
+            if apart:
+                event["UID"] = icalendar.vText(f"{uid}#{len(apart)}")
+            apart.append(event)
+        for change in changes.get(uid, []) if len(apart) > 1 else []:
+            for event in apart:
+                if _slot(change["RECURRENCE-ID"].dt) == _slot(event["DTSTART"].dt):
+                    change["UID"] = event["UID"]
+                    break
+    return [event for event in doubtful if _is_busy(event)]
 
-    def key(event: Any) -> tuple[str, str]:
-        return str(event.get("UID")), str(event.get("SEQUENCE", 0))
 
-    alone = [e for e in events if "UID" in e and "RECURRENCE-ID" not in e]
-    for (uid, _), group in groupby(sorted(alone, key=key), key=key):
-        starts: set[str] = set()
-        for number, event in enumerate(group):
-            begins = str(event["DTSTART"].dt)
-            if starts and begins not in starts:
-                event["UID"] = icalendar.vText(f"{uid}#{number}")
-            starts.add(begins)
+def _version(event: Any) -> int:
+    try:
+        return int(event.get("SEQUENCE", 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _slot(moment: date | datetime) -> tuple[int, time | None]:
+    """Return the weekday and, for a time, the time of day in its own zone."""
+    return moment.weekday(), moment.time() if isinstance(moment, datetime) else None
 
 
 def _has_usable_start(event: icalendar.Event) -> bool:
