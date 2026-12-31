@@ -9,17 +9,18 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 ## 0. Setup
 
+- [ ] Before an update, make a copy (CH-264, CH-356): the first command after it upgrades the database and makes no backup
+  first, and the menu-bar icon runs one every minute. Stop `hub web` (Ctrl-C) and quit the menu-bar icon, then copy the database:
+  `cd "$HOME/Library/Application Support/CareerHub" && mkdir -p before-update && cp -p careerhub.db* before-update/`, and
+  go back to the repo.
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
-  menu-bar library again). Stop any `hub web` that was running before the update. If the schedule was
+  menu-bar library again). If the schedule was
   installed before, run `uv run hub schedule install` again and for each job it says "Updated",
   paste both lines it prints; for one it says "Wrote", only the `bootstrap` line, which starts it. If a second line says "Bootstrap failed: 5", wait 5 seconds and run it again. Note it
   on CH-339 if that happens.
 - [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
   name it gives: before #270 a misspelled task or model name was ignored.
-- [ ] CH-264: the first command that opens the database after an update upgrades it, and makes no backup first. Quit
-  `hub web` and the menu-bar icon, then run `uv run hub backup list`. If it lists no recent backup, copy the
-  database: `cd "$HOME/Library/Application Support/CareerHub" && mkdir -p before-update && cp -p careerhub.db* before-update/`,
-  then go back to the repo. Run `uv run hub web`. Success: Tracker and Contacts still show everything.
+- [ ] CH-264: run `uv run hub web`. Success: Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.
 
 ## 1. Keychain (core, ADR-0001)

@@ -19,7 +19,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from careerhub.core.paths import data_dir
+from careerhub.core.paths import DATA_DIR_ENV, data_dir
 
 LABEL = "com.careerhub.nightly"
 REFRESH_LABEL = "com.careerhub.refresh"
@@ -60,6 +60,17 @@ def logs_dir() -> Path:
     return folder
 
 
+def _environment() -> dict[str, dict[str, str]]:
+    """Return the setting that makes a job use the data folder the user chose, if they chose one.
+
+    launchd starts jobs without the terminal's variables: they would work on the default folder, and
+    the chosen one would get no runs and no backups (CH-356).
+    """
+    if not os.environ.get(DATA_DIR_ENV):
+        return {}
+    return {"EnvironmentVariables": {DATA_DIR_ENV: str(data_dir().absolute())}}
+
+
 def render_plist(
     run_time: str,
     python: str | None = None,
@@ -89,6 +100,7 @@ def render_plist(
                 "StandardOutPath": str(logs / "menubar.out.log"),
                 "StandardErrorPath": str(logs / "menubar.err.log"),
                 "ProcessType": "Interactive",
+                **_environment(),
             }
         )
     job = {
@@ -114,6 +126,7 @@ def render_plist(
         "ProcessType": "Background",
         "LowPriorityIO": True,
         "Nice": 10,
+        **_environment(),
     }
     return plistlib.dumps(job)
 

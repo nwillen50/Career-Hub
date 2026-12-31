@@ -46,7 +46,7 @@ Design decisions: [ADR-0001, encrypted storage](../../../docs/decisions/0001-enc
   data folder is `rwx------`.
 - `session_factory(engine)` gives ORM sessions.
 - The data folder is `~/Library/Application Support/CareerHub` on a Mac. Set
-  `CAREERHUB_DATA_DIR` to use another folder.
+  `CAREERHUB_DATA_DIR` to use another folder. Run `hub schedule install` with it set too: the jobs then get it (CH-356).
 
 ## `settings` and `logging` in brief
 

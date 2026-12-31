@@ -88,6 +88,10 @@ def message_for(state: AttentionState) -> Notification | None:
         )
     # A skip is newer than any run that failed before it.
     first = "Last night's run was skipped: the Mac was on battery. " if state.skipped else ""
+    if state.never_started and not state.skipped:  # nothing was recorded, so nothing else says so
+        first = "Last night's run did not start. Run hub nightly now. "
+    if state.backup_failed:
+        first += "The last backup failed: see System status. "
     if state.count == 0:
         return Notification("Career Hub", first + "Open Today.") if first else None
     parts = []

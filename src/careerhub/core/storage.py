@@ -21,8 +21,11 @@ Typical use::
 
 from __future__ import annotations
 
+import fcntl
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +81,10 @@ class WrongKeyError(StorageError):
     """The key doesn't open this database (or the file isn't a Career Hub database)."""
 
 
+class CantOpenError(StorageError):
+    """The database can't be opened now, though the key may be right: a full disk, or a lock."""
+
+
 def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> Engine:
     """Return a SQLAlchemy engine for the encrypted database at ``path``.
 
@@ -90,6 +97,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
     Raises:
         ValueError: ``key`` is not a valid database key.
         WrongKeyError: the key doesn't open an existing database at ``path``.
+        CantOpenError: something else is in the way, such as a full disk.
 
     """
     if not is_valid_database_key(key):
@@ -114,6 +122,12 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         conn.create_function("fold", 1, lambda t: None if t is None else fold(str(t)))
         try:
             conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        except sqlcipher3.OperationalError as error:  # a wrong key is "file is not a database"
+            conn.close()
+            raise CantOpenError(
+                f"{path.name} can't be opened now ({error}). Your data and its key are not the "
+                "problem. If the disk is full, free some space; then try again."
+            ) from None
         except sqlcipher3.DatabaseError:
             conn.close()
             raise WrongKeyError(
@@ -162,6 +176,28 @@ def open_database(
     good ones (CH-321).
     """
     path = path if path is not None else database_path()
+    if not path.exists():
+        with _one_at_a_time(path.parent):  # the second of two first commands finds the first's key
+            return _open_or_create(store, path, one_connection_per_use)
+    return _open_or_create(store, path, one_connection_per_use)
+
+
+@contextmanager
+def _one_at_a_time(folder: Path) -> Iterator[None]:
+    """Hold a lock in `folder`: two processes must not each make a key for a new database.
+
+    The key saved last would win, and might not be the one the file was made with (CH-356).
+    """
+    descriptor = os.open(folder / "setup.lock", os.O_RDWR | os.O_CREAT, _PRIVATE_FILE_MODE)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)  # this also releases the lock
+
+
+def _open_or_create(store: KeyStore, path: Path, one_connection_per_use: bool) -> Engine:
+    """Do the work of `open_database`."""
     from careerhub.core.backup import list_backups  # it needs this module
 
     folder = path.parent / "backups"

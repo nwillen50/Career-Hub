@@ -9,6 +9,7 @@ import shlex
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
@@ -44,6 +45,7 @@ from careerhub.core.secrets import (
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.core.storage import (
+    CantOpenError,
     DataMissingError,
     StorageError,
     WrongKeyError,
@@ -324,8 +326,8 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
     except DataMissingError as error:
         print(error)  # says what is missing and what to do; it holds no secret
         return 1
-    except (StorageError, SecretsError) as error:
-        print(f"Can't open the database ({type(error).__name__}).")
+    except (StorageError, SecretsError) as error:  # their messages hold no secret
+        print(f"Can't open the database ({type(error).__name__}). {error}")
         return 1
     except EOFError:  # Ctrl-D at a question, or no terminal to answer from
         print("\nNo answer, so nothing was changed.")
@@ -613,7 +615,7 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
         return 1
     try:
         report = restore_backup(backup, folder, key)
-    except (RestoreError, WrongKeyError, ValueError) as error:
+    except (RestoreError, WrongKeyError, CantOpenError, ValueError) as error:
         print(f"Restore failed: {error}")
         return 1
     total = sum(report.counts.values())
@@ -755,6 +757,8 @@ def _notify(
         migrate(engine)
         with session_factory(engine)() as session:
             state = attention_state(session)
+        if wait and not _tonights_run_started(store):  # a locked Keychain, or the Mac was off
+            state = replace(state, never_started=True)
         today = user_day(utcnow())
     except (SettingsError, ProfileFileError) as error:
         print(f"Problem with a settings or profile file: {error}")
