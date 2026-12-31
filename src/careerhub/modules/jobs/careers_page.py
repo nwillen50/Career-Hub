@@ -18,7 +18,6 @@ import socket
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib import robotparser
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -28,10 +27,13 @@ from careerhub.core.names import company_key
 from careerhub.modules.jobs.find_boards import BoardHit, find_boards
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.never import is_never_requested, request_host
-from careerhub.modules.jobs.sources import approval_note, propose_source
+from careerhub.modules.jobs.robots import Robots, parse_robots
+from careerhub.modules.jobs.sources import approval_note, propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
 
-USER_AGENT = "CareerHub/1.0 (personal job search tool; reads one careers page)"
+#: The name a site's robots.txt can give rules for.
+PROGRAM = "CareerHub"
+USER_AGENT = f"{PROGRAM}/1.0 (personal job search tool; reads one careers page)"
 TIMEOUT_SECONDS = 15.0
 MAX_BYTES = 1_000_000
 MAX_ROBOTS_BYTES = 500_000
@@ -89,6 +91,20 @@ def find_board_in_page(html: str) -> PageResult:
         if mark in lowered:
             return PageResult(unsupported=name)
     return PageResult()
+
+
+#: Where the boards themselves are.
+BOARD_HOSTS = frozenset(
+    ("boards.greenhouse.io", "job-boards.greenhouse.io", "jobs.lever.co", EU_HOST)
+    + ("jobs.ashbyhq.com",)
+)
+
+
+def board_at(url: str) -> BoardHit | None:
+    """Return the board an address is on, or None. The address says it, so nothing is requested."""
+    if request_host(url) not in BOARD_HOSTS:
+        return None
+    return find_board_in_page(url).board
 
 
 def resolve_host(host: str) -> list[str]:
@@ -175,12 +191,11 @@ def _new_host(url: str, moved: str) -> bool:
     return urlsplit(url).netloc != urlsplit(moved).netloc
 
 
-def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser | str:
+def _load_robots(url: str, client: httpx.Client) -> Robots | str:
     """Return the site's parsed robots.txt, or the reason it could not be read."""
     parts = urlsplit(url)
     current = f"{parts.scheme}://{parts.netloc}/robots.txt"
     unreadable = "robots.txt could not be read, so the page was not fetched."
-    parser = robotparser.RobotFileParser()
     for _ in range(MAX_REDIRECTS + 1):
         try:
             status, headers, text = _read_capped(client, current, MAX_ROBOTS_BYTES)
@@ -195,10 +210,8 @@ def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser 
         if status >= 500:
             return unreadable
         if status >= 400:
-            parser.parse([])  # no robots.txt: nothing is disallowed
-            return parser
-        parser.parse(text.splitlines())
-        return parser
+            return Robots()  # no robots.txt: nothing is disallowed
+        return parse_robots(text, PROGRAM)
     return unreadable
 
 
@@ -211,6 +224,8 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
     Every address is checked first, and every redirect (same site, https only, at most three)
     is checked again against the address rules and robots.txt.
     """
+    if own := board_at(url):  # it is the board, not a page that shows it (CH-357)
+        return PageResult(board=own)
     why = allowed_address(url)
     if why:
         return PageResult(problem=why)
@@ -219,7 +234,7 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
         return PageResult(problem=robots)
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        if not robots.can_fetch(USER_AGENT, current):
+        if not robots.allows(current):
             return PageResult(problem=_ROBOTS_NO)
         try:
             status, headers, text = _read_capped(client, current, MAX_BYTES)
@@ -228,6 +243,8 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
             if moved is None:
+                if own := board_at(headers["location"]):
+                    return PageResult(board=own)
                 return PageResult(
                     problem="The page redirected somewhere not allowed, so it was skipped."
                 )
@@ -277,6 +294,9 @@ def track_company(
         target.enabled = True
         target.matched_on = None  # followed on purpose now, so "disable --matched-on" leaves it
         lines.append(f"{target.name} was already in your list; it is followed now.")
+    if (target.board_kind, target.board) in rejected_boards(session):
+        lines.append(f"You rejected its board {target.board!r}, so another one is looked for.")
+        target.board_kind = target.board = None
     if target.board:
         return [*lines, f"Its board is already known ({target.board_kind}:{target.board})."]
     if careers_url:

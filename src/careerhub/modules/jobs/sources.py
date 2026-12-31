@@ -95,3 +95,13 @@ def approved_sources(session: Session, kind: str | None = None) -> list[Source]:
 def list_sources(session: Session) -> list[Source]:
     """Return every source, oldest first."""
     return list(session.scalars(select(Source).order_by(Source.id)))
+
+
+def rejected_boards(session: Session) -> set[tuple[str | None, str | None]]:
+    """Return the (kind, board name) of the boards the user rejected.
+
+    A company they were found for has no board yet: the right one can still be looked for (CH-357).
+    """
+    rows = session.scalars(select(Source).where(Source.status == "rejected"))
+    found = {(row.kind, (row.config or {}).get("board")) for row in rows}
+    return {(kind, board) for kind, board in found if board}

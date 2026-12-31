@@ -233,14 +233,16 @@ _TRACKING = re.compile(r"(?:utm_\w+|gh_src|lever-(?:source|origin)\w*|fbclid|gcl
 def _without_tracking(url: str) -> str:
     """Return `url` without its tracking parts, to compare two links to one page.
 
-    "#apply" is a place on the page, but "#/job/101" is a page of its own.
+    "#apply" is a place on the page, but "#/job/101" is a page of its own, and "#job-102" is one of
+    the jobs on it (CH-357).
     """
     link, _, place = url.partition("#")
     address, _, query = link.partition("?")
     kept = [
         part for part in query.split("&") if part and not _TRACKING.fullmatch(part.split("=")[0])
     ]
-    page = f"#{place}" if place.startswith(("/", "!")) else ""
+    numbered = re.search(r"\d", place) and not place.startswith(":~:")  # ":~:" marks some text
+    page = f"#{place}" if place.startswith(("/", "!")) or numbered else ""
     return "?".join((address.rstrip("/"), "&".join(kept))) + page
 
 

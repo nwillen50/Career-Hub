@@ -20,7 +20,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.modules.jobs.lever import EU_HOST
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.sources import propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
 
 TIMEOUT_SECONDS = 15.0
@@ -125,7 +125,8 @@ def _mentions(body: object, name: str) -> bool:
     words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in _GENERIC]
     if not words:
         return False
-    text = str(body).lower()
+    # Not in an address: that holds the name we guessed, whoever's board it is (CH-357).
+    text = re.sub(r"https?://\S+", " ", str(body)).lower()
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
 
 
@@ -173,6 +174,10 @@ def find_boards(
     say = progress or (lambda _line: None)
     http = client or httpx.Client(timeout=TIMEOUT_SECONDS)
     report = FindReport()
+    rejected = rejected_boards(session)
+    for target in targets:
+        if target.enabled and (target.board_kind, target.board) in rejected:
+            target.board_kind = target.board = None  # the user said it is another company's
     todo = [t for t in targets if t.enabled and not t.board and not t.unsupported_ats]
     if todo:
         worst = len(todo) * MAX_TOKENS * len(BOARD_URLS) * REQUEST_DELAY_SECONDS
@@ -201,6 +206,8 @@ def find_boards(
         try:
             for token in candidate_tokens(target.name):
                 for kind in BOARD_URLS:
+                    if (kind, token) in rejected:
+                        continue
                     if not first:
                         sleep(REQUEST_DELAY_SECONDS)
                     first = False

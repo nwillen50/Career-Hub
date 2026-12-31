@@ -22,6 +22,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `ashby` | Same for Ashby (`api.ashbyhq.com`), with stated pay added to the text; `hub ingest ashby` | CH-94 | Built |
 | `muse` | The Muse search (partial listing; shortlist says "via The Muse"); `themuse` sources | CH-95 | Built |
 | `manual` | `hub add-job <url>`: a link from an ATS, or any site with pasted text | CH-96 | Built |
+| `robots` | Reads robots.txt as RFC 9309 says: groups put together, the longest rule wins, `*` and `$` | CH-357 | Built |
 | `never` | The sites that are never requested (LinkedIn, Handshake), and how an address is read | CH-267 | Built |
 | `find_boards` | `hub targets find-boards`: guess each followed company's board, verify by name, propose a source (on demand only) | CH-112 | Built |
 | `ingest`, `adapters` | The shared fetch-and-store routine and the adapter registry | CH-93 | Built |
@@ -96,7 +97,9 @@ sector; a later sector counts only when the interest names it (the same words, o
 "AI" does not switch on every biotech that also lists AI (CH-215). It prints `matched: <why>` per company,
 `--preview` lists them and changes nothing, and `hub targets disable --matched-on <date>` (printed after a run)
 undoes that run without touching companies you followed by hand. `hub targets find-boards` then looks for
-each followed company's job board.
+each followed company's job board. A board counts as the company's own only when its postings
+name the company; their addresses don't count, because they hold the name that was guessed. A board you reject is let go, and the
+right one is looked for (CH-357).
 
 ## When a board lists no jobs
 

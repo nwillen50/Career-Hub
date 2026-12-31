@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+import re
 import shlex
 import sys
 import time
@@ -74,7 +75,7 @@ from careerhub.modules.jobs import (
     reject_source,
 )
 from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
-from careerhub.modules.jobs.careers_page import track_company
+from careerhub.modules.jobs.careers_page import BOARD_HOSTS, board_at, track_company
 from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
 from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.lever import EU_HOST
@@ -87,6 +88,8 @@ from careerhub.modules.jobs.manual import (
     set_manual_job_closed,
     with_scheme,
 )
+from careerhub.modules.jobs.muse import MAX_PAGES
+from careerhub.modules.jobs.never import request_host
 from careerhub.modules.jobs.scoring import profile_snapshot
 from careerhub.modules.jobs.sources import approval_note
 from careerhub.modules.jobs.targets import (
@@ -936,12 +939,12 @@ def _add_job(
             title = title or ask("Job title: ").strip() or None
     text: str | None = None
     try:
+        if "--text-file" in flags:  # its city tells two openings with one title apart (CH-357)
+            text = decode_text(Path(flags["--text-file"]).read_bytes())
         try:
-            result = add_job(session, url, company, title, None, client, aliases=_aliases())
+            result = add_job(session, url, company, title, text, client, aliases=_aliases())
         except ManualJobError:
-            if "--text-file" in flags:
-                text = decode_text(Path(flags["--text-file"]).read_bytes())
-            elif not stdin.isatty():
+            if text is None and not stdin.isatty():
                 text = stdin.read()
             result = add_job(session, url, company, title, text, client, aliases=_aliases())
     except (ManualJobError, OSError) as error:
@@ -1403,16 +1406,34 @@ def _sources_add(
     if kind not in ADAPTERS:  # nothing would ever read it, and no run would say so
         print(f"Career Hub can't read {kind!r} sources. Choose one of: {', '.join(ADAPTERS)}.")
         return 2
-    # A board's name is the last part of its address (jobs.lever.co/acme, jobs.ashbyhq.com/acme).
-    config = {"board": urlparse(url).path.strip("/").split("/")[-1]} if kind in BOARD_KINDS else {}
-    if kind == "lever" and urlparse(url).hostname == EU_HOST:
-        config["region"] = "eu"
+    config: dict[str, Any] = {}
     pairs = options or []
     for flag, value in zip(pairs[::2], pairs[1::2], strict=True):
         if kind != "themuse" or flag not in ("--category", "--level", "--location", "--pages"):
             print(f"Option {flag!r} is not valid for {kind}.")
             return 2
-        config[flag[2:]] = value
+        name_of = flag[2:]
+        if name_of == "pages":
+            if not (value.isascii() and value.isdigit() and 1 <= int(value) <= MAX_PAGES):
+                print(f"--pages takes a number from 1 to {MAX_PAGES}. Nothing was saved.")
+                return 2
+            config[name_of] = value
+        elif name_of in config:  # given twice: The Muse finds jobs of either
+            before = config[name_of]
+            config[name_of] = [*(before if isinstance(before, list) else [before]), value]
+        else:
+            config[name_of] = value
+    if kind in BOARD_KINDS:
+        board = _board_name(kind, url)
+        if board is None:
+            print(
+                f"Can't read a {kind} board's name from that address, so nothing was saved. Give "
+                "the address of the company's list of jobs, such as https://jobs.lever.co/acme."
+            )
+            return 2
+        config["board"] = board
+    if kind == "lever" and urlparse(url).hostname == EU_HOST:
+        config["region"] = "eu"
     source = propose_source(session, kind, name, url, config)
     if pairs and source.config != config:
         print(
@@ -1425,6 +1446,16 @@ def _sources_add(
         f"Source {source.id} is {source.status}. Approve it with: hub sources approve {source.id}"
     )
     return 0
+
+
+def _board_name(kind: str, url: str) -> str | None:
+    """Return the company's name in a board's address, also from an embedded board or one job."""
+    hit = board_at(url)
+    if hit is not None:
+        return hit.token if hit.kind == kind else None
+    last = urlparse(url).path.strip("/").split("/")[-1]
+    known_site = request_host(url) in BOARD_HOSTS
+    return last if re.fullmatch(r"[A-Za-z0-9_-]+", last) and not known_site else None
 
 
 def _ingest(
