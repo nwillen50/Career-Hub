@@ -16,6 +16,7 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.applications import track, tracker_rows
 from careerhub.modules.jobs.reactions import react
+from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.plan.weekly import build_tasks
 from careerhub.web.today import gather_today
 
@@ -104,3 +105,31 @@ def test_interest_in_a_copy_does_not_reopen_an_application(session: Session) -> 
     track(session, own.id, "applied")
     assert applications_planned(session) == []
     assert gather_today(session).jobs == []
+
+
+def test_an_opening_that_ended_leaves_no_card_when_the_search_site_had_it_first(
+    session: Session,
+) -> None:
+    """The case of CH-345 the other way round: here The Muse's posting is the original."""
+    muse, board = source(session, "themuse"), source(session, "greenhouse")
+    (first,) = list_jobs(session, muse, "m1")
+    _, second = list_jobs(session, board, "b1", "b2")
+    list_jobs(session, board, "b2")  # the first one ended
+    list_jobs(session, muse, "m1")  # The Muse hasn't noticed
+    assert [e.job_id for e in gather_today(session).jobs] == [second.id]
+    track(session, first.id, "interested")  # a job the user tracks is never hidden
+    shown = session.scalars(only_visible_copies(select(Job.id).where(Job.status != "closed")))
+    assert set(shown) == {first.id, second.id}
+
+
+def test_a_search_sites_first_posting_stays_while_no_other_opening_is_listed(
+    session: Session,
+) -> None:
+    """The board's list may have missed it, so the one open posting left must stay."""
+    muse, board = source(session, "themuse"), source(session, "greenhouse")
+    (first,) = list_jobs(session, muse, "m1")
+    list_jobs(session, board, "b1")
+    list_jobs(session, board)
+    assert [e.job_id for e in gather_today(session).jobs] == [first.id]
+    list_jobs(session, board, "b2")  # posted again: the same job, so still one card
+    assert [e.job_id for e in gather_today(session).jobs] == [first.id]

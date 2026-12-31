@@ -103,3 +103,11 @@ until the search site drops it. That is rare, and hiding across boards risks hid
 
 Left: when a search site lists a job again under a new id, and only then the company's board lists it, both show until the
 search site's old posting closes (14 days). A search never lists everything, so "missing" doesn't mean that it ended.
+
+## Amendment (CH-360, Dec 31): which opening a search site's posting belongs to
+
+- When the search site had an opening before the board did, its posting is the original. It loses its card when the
+  board closed its own posting of it and lists the role only in another one, unless the user tracks it.
+- A search site's posting linked to one opening at a board is not a copy of the second one there. Turning down one
+  opening no longer hides the other.
+- A repost of a settled job is wanted again when the user puts that repost in the Tracker as one to apply to.

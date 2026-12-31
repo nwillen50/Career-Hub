@@ -532,6 +532,8 @@ def only_visible_copies[Q](query: Q) -> Q:
     that original has closed: then the copy is the only open one and must stay visible. A search
     site's copy doesn't stand in while the company's own board lists the same role in another
     posting, which is on its own card: search sites are slow to notice that one ended (CH-345).
+    Nor does the search site's posting keep its card in that case when it was the first one seen,
+    unless the user tracks it (CH-360).
 
     A posting from a source the user stopped using counts as closed, because nothing checks it any
     more; it is back when the source is approved again. One in the Tracker stays (CH-261).
@@ -599,6 +601,31 @@ def only_visible_copies[Q](query: Q) -> Q:
             ~paired,
         )
 
+    ended, still, second = aliased(Job), aliased(Job), aliased(Job)
+    on_the_board = (  # a posting linked to this one that its company's board still lists
+        select(still.id)
+        .where(still.duplicate_of_id == Job.id, still.source_id.not_in(searches), is_open(still))
+        .correlate(Job)
+        .exists()
+    )
+    only_second_left = (  # the board closed its posting of this one, and shows another opening
+        select(ended.id)
+        .join(second, second.source_id == ended.source_id)
+        .where(
+            ended.duplicate_of_id == Job.id,
+            ended.status == "closed",
+            ended.source_id.not_in(searches),
+            second.dedupe_key == Job.dedupe_key,
+            second.duplicate_of_id.is_(None),
+            is_open(second),
+        )
+        .correlate(Job)
+        .exists()
+    )
+    outlived = and_(
+        Job.source_id.in_(searches), Job.id.not_in(tracked), only_second_left, ~on_the_board
+    )
+
     sibling = aliased(Job)
     older_open_copy = (
         select(sibling.id)
@@ -613,7 +640,7 @@ def only_visible_copies[Q](query: Q) -> Q:
     )
     visible = select_query.outerjoin(original, original.id == Job.duplicate_of_id).where(
         or_(
-            Job.duplicate_of_id.is_(None),
+            and_(Job.duplicate_of_id.is_(None), ~outlived),
             and_(~is_open(original), ~older_open_copy, ~replaced(Job)),  # one stands in
             # Both listed by the company's own board: the first one came back, so two openings.
             and_(
