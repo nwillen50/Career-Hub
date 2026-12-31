@@ -12,8 +12,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Before an update, make a copy (CH-264, CH-356): the first command after it upgrades the database and makes no backup
   first, and the menu-bar icon runs one every minute. Stop `hub web` (Ctrl-C) and quit the menu-bar icon, then copy the database:
   use the commands in step 8 of [`setup.md`](setup.md), up to `cd -`.
-- [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
-  menu-bar library again). If the schedule was
+- [ ] `git pull` on `main`, then, before anything else, `uv sync --group dev --extra menubar --reinstall-package sqlcipher3` (without
+  the extra, uv removes the menu-bar library again; without the last part, the database package can go missing, CH-358). If the schedule was
   installed before, run `uv run hub schedule install` again and for each job it says "Updated",
   paste both lines it prints; for one it says "Wrote", only the `bootstrap` line, which starts it. If a second line says "Bootstrap failed: 5", wait 5 seconds and run it again. Note it
   on CH-339 if that happens.
