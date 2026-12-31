@@ -17,10 +17,12 @@ explanation, model, and prompt version (CH-26). Hard constraints come from `pref
    `prompt_version`, `rubric_version`). Odds and urgency (in the PRD's entity) are added when
    something computes them.
 2. **Filters are pure code** (no model): excluded companies, excluded title words (whole words;
-   an entry of several words matches only as that phrase, CH-224),
+   an entry of several words matches only as that phrase, CH-224; a level offered beside an early one the user didn't
+   exclude, such as "Intern/New Grad", is only noted, CH-311),
    locations by city or remote, minimum salary against the top of the listed range.
 3. **Reject only on facts we have.** A missing location or salary is recorded under `uncertain`
-   and the job passes. Every rejection stores a plain-English reason in `filter_results`.
+   and the job passes. So is a fact that the posting's own words put in doubt: a graduation year it
+   never states, "BS/MS" read as a master's, or "U.S. person" read as citizens only (CH-311). Every rejection stores a plain-English reason in `filter_results`.
 4. **Extracted locations take priority** over the listed one; remote jobs pass the location rule
    only when `remote_ok` is true.
 5. Reruns overwrite the job's row, so changing preferences re-filters cleanly.
@@ -40,3 +42,11 @@ facts pass (the "never drop a good job" rule), and one saved row per job.
 - Ranking (CH-67) scores only jobs where `filter_passed` is true and the job is open and not a
   duplicate; the ranking eval (CH-68) checks that no labeled "great" posting is filtered out.
 - City matching is simple (substring of the city name); it can be refined with the evals.
+
+**Changed Dec 30, 2026 (CH-346).** The posting's own words now also put these answers of the model in doubt, so the job is shown
+with a note: a master's is enough for "MS or PhD"; "or equivalent experience", even when the model missed it; plain lists such as
+"BS, MS, PhD". A date in January hides a graduate of that year only when the posting says it about graduating.
+
+**Changed Dec 31, 2026 (CH-349).** A posting that no model has read gets no assessment from its listed place, beyond what `prefilter`
+rules out: when reading was paused, jobs were hidden that the next night would have shown. The visible copy of a job is judged by the
+places of all its open copies. "Class of 2027" with no month is shown, with a note, to those who graduate from July 2026 on.

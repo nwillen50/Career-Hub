@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% from "macros.html" import with_code %}
 {% block content %}
   <section class="card{% if error %} error{% endif %}"{% if error %} role="alert"{% endif %}>
-    <p>{{ message }}</p>
+    <p>{{ with_code(message) }}</p>
     {% if empty %}<p class="muted">Nothing to show yet.</p>{% endif %}
   </section>
   {% if back %}<p><a href="{{ back }}">&larr; Back to the job</a></p>{% endif %}
