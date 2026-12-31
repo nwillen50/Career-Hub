@@ -7,6 +7,7 @@ data, and nothing is sent.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -20,7 +21,7 @@ from careerhub.modules.jobs.applications import CLOSED_STATUSES, TO_APPLY_STATUS
 from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
-from careerhub.modules.jobs.store import only_visible_copies
+from careerhub.modules.jobs.store import only_visible_copies, stopped_sources
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
@@ -96,6 +97,8 @@ class TodayData:
     local_now: datetime | None = None
     #: True when jobs are ranked but the user has dealt with every one of them.
     all_handled: bool = False
+    #: True when none is shown, and some are hidden because their source was stopped (CH-354).
+    some_stopped: bool = False
 
     @property
     def jobs(self) -> list[ShortlistEntry]:
@@ -132,8 +135,25 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
         deadlines=_deadlines(session, local.date(), settled),
         local_now=local,
         all_handled=not entries_left and bool(ranked_jobs(session, 1)),
+        some_stopped=not entries_left and _hidden_with_their_source(session, handled),
         explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
+
+
+def _hidden_with_their_source(session: Session, handled: Collection[int]) -> bool:
+    """Say whether a source the user stopped using has ranked jobs nobody has dealt with."""
+    waiting = (
+        select(Job.id)
+        .join(Assessment, Assessment.job_id == Job.id)
+        .where(
+            Assessment.filter_passed.is_(True),
+            Assessment.fit_score.is_not(None),
+            Job.status != "closed",
+            Job.source_id.in_(stopped_sources()),
+            Job.id.not_in(handled),
+        )
+    )
+    return session.scalar(waiting.limit(1)) is not None
 
 
 def _assessment(session: Session, job: Job) -> Assessment | None:

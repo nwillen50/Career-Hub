@@ -54,6 +54,12 @@ _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
 
 
 #: Names of the form's boxes that say what was asked about before (see `read_changes`).
+#: What people write in Places when any place will do.
+_ANYWHERE = re.compile(
+    r"(?:any\s?where|every\s?where|world\s?wide|any(?: (?:place|city|location))?|all|no preference)"
+    r"(?:\s+(?:in|within)\b.*)?$",
+    re.I,
+)
 ASKED = {name: f"asked_{name}" for name in ("locations", "excluded_companies")}
 
 
@@ -112,6 +118,13 @@ def read_changes(
             new = [item for item in value if item not in known]
             # Asked once: a name may really have such commas, so the same text saves the next time.
             asked = many_lines(typed.get(ASKED.get(name, ""), "")) == text
+            anywhere = next((i for i in new if name == "locations" and _ANYWHERE.match(i)), None)
+            if anywhere:  # saved as a town, it hid the jobs of every city (CH-354)
+                errors[name] = (
+                    f"\u201c{anywhere}\u201d isn't a place. Leave this empty for anywhere, or "
+                    "name a country, such as United States."
+                )
+                continue
             several = next((item for item in new if looks_like_several(name, item)), None)
             if several and not asked:
                 errors[name] = (

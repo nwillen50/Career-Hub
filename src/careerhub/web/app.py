@@ -136,6 +136,7 @@ from careerhub.web.today import SECTIONS, clean_section, gather_today, job_cards
 from careerhub.web.tracker_view import (
     STATUS_CHOICES,
     VIEW_CHOICES,
+    RowView,
     TrackerQuery,
     clean_query,
     csv_for,
@@ -491,6 +492,7 @@ def create_app(
                 "section": chosen,
                 "jobs": cards,
                 "all_handled": data.all_handled,
+                "some_stopped": data.some_stopped,
                 "by_place": by_place,
                 "place_groups": group_by_place([c.entry.location for c in cards])
                 if by_place
@@ -847,7 +849,10 @@ def create_app(
             message = "Reaction undone. The job is still in your Tracker, so it stays off Today."
         else:
             message = "Reaction undone. The job can appear on Today again after a reload."
-        return reaction_page(request, "note.html", message=message)
+        again = job_id if taken_back and not reacted else None  # so it can be answered anew
+        return reaction_page(
+            request, "note.html", message=message, again=again, reasons=REASON_LABELS
+        )
 
     def tracker_context(request: Request, **extra: Any) -> dict[str, Any]:
         return {
@@ -857,6 +862,35 @@ def create_app(
             "status_choices": STATUS_CHOICES,
             **extra,
         }
+
+    def tracker_answer(
+        request: Request,
+        query: TrackerQuery,
+        rows: list[RowView],
+        refused: dict[int, tuple[RowView, str]] | None = None,
+    ) -> Response:
+        """Show the Tracker. `refused` holds, by row, what is saved and why the change was not."""
+        return templates.TemplateResponse(
+            request,
+            "tracker.html",
+            tracker_context(
+                request,
+                title="Tracker",
+                heading="Tracker",
+                query=query,
+                rows=rows,
+                refused=refused or {},
+                groups=group_by_place([r.location for r in rows]) if query.group else [],
+                views=VIEW_CHOICES,
+                columns=(
+                    ("company", "Company"),
+                    ("title", "Role"),
+                    ("status", "Status"),
+                    ("applied", "Applied"),
+                    ("follow_up", "Follow-up"),
+                ),
+            ),
+        )
 
     @app.get("/tracker", response_class=HTMLResponse)
     def tracker_tab(
@@ -876,26 +910,7 @@ def create_app(
         query = clean_query(view, q, status or [], sort, dir, group)
         with open_session() as session:
             rows = gather_tracker(session, query, utcnow())
-        return templates.TemplateResponse(
-            request,
-            "tracker.html",
-            tracker_context(
-                request,
-                title="Tracker",
-                heading="Tracker",
-                query=query,
-                rows=rows,
-                groups=group_by_place([r.location for r in rows]) if query.group else [],
-                views=VIEW_CHOICES,
-                columns=(
-                    ("company", "Company"),
-                    ("title", "Role"),
-                    ("status", "Status"),
-                    ("applied", "Applied"),
-                    ("follow_up", "Follow-up"),
-                ),
-            ),
-        )
+        return tracker_answer(request, query, rows)
 
     @app.get("/tracker.csv")
     def tracker_csv(
@@ -950,7 +965,8 @@ def create_app(
                 error = BAD_DATE
             rows = gather_tracker(session, TrackerQuery(), utcnow())
             row = next((r for r in rows if r.application_id == application_id), None)
-        if request.headers.get("hx-request") != "true" or row is None:
+        whole_page = request.headers.get("hx-request") != "true"
+        if row is None or (whole_page and not error):
             return RedirectResponse("/tracker", status_code=303)
         saved = row
         if error:  # keep what was typed; only the reason it was refused is new
@@ -958,6 +974,10 @@ def create_app(
                 key: form[key][0] for key in ("status", "follow_up", "next_step") if key in form
             }
             row = replace(row, **typed)
+            if whole_page:  # without JavaScript the reason would be lost (CH-354)
+                shown = [row if r.application_id == application_id else r for r in rows]
+                refused = {application_id: (saved, error)}
+                return tracker_answer(request, TrackerQuery(), shown, refused)
         return templates.TemplateResponse(
             request, "tracker_row.html", tracker_context(request, row=row, saved=saved, error=error)
         )

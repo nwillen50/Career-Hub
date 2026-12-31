@@ -92,3 +92,7 @@ The Get started page (CH-203, `/get-started`, reachable from the Profile tab) li
 written, so comments and layout stay. If the file is a different one by then, nothing is saved. The boxes and
 messages come from `templates/form_fields.html`; the writing is `profile/edit.py`. See
 [ADR-0053](../../../docs/decisions/0053-editing-the-profile-in-a-form.md).
+
+Seen by whole journeys in a browser (CH-354): when a stopped source hides ranked jobs and nothing else is left, Today says so. Without
+JavaScript, a refused change shows the Tracker again with the reason and what was typed. The note after Undo has the reaction
+buttons. "Anywhere" is refused as a place, because an empty box means that.

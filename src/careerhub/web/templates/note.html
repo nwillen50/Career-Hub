@@ -1,1 +1,1 @@
-<article class="card job" role="status"><p>{{ message }}</p></article>
+<article class="card job" role="status"><p>{{ message }}</p>{% if again %}{% from "macros.html" import reactions %}{{ reactions(again, csrf, reasons) }}{% endif %}</article>
