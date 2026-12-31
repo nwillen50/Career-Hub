@@ -134,17 +134,20 @@ setting.
 
 The first command after an update changes the database to the new version, and the menu-bar icon runs one every
 minute. So copy the database first, while no nightly run is working. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then
-(with the icon, write `uv sync --group dev --extra menubar`):
+(with the icon, add `--extra menubar` to the `uv sync` line):
 
 ```bash
 cd "$HOME/Library/Application Support/CareerHub"
 copy="before-update-$(date +%Y%m%d-%H%M%S)" && mkdir "$copy" && cp -p careerhub.db* "$copy/"
 cd -
 git pull
-uv sync --group dev
+uv sync --group dev --reinstall-package sqlcipher3
 uv run hub web
 ```
 
 Then, in a second terminal window, run `uv run hub schedule install` again and paste what it prints under each job: both lines after
-"Updated", only the first after "Wrote". Each update makes a new folder, because an old copy's `-wal` file beside a
+"Updated", only the first after "Wrote". Run nothing else between `git pull` and `uv sync`: `uv run` would put
+the new database package beside the old one, and the next `uv sync` would then remove both. The line above also repairs that.
+
+Each update makes a new folder, because an old copy's `-wal` file beside a
 newer copy would spoil it. Delete the old ones when all is well.

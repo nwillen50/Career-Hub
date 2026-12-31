@@ -94,3 +94,6 @@ at once, and `sqlcipher3-wheels` 0.5.7, its last release, bundles 3.51.1.
   SQLCipher's integrity checks passing, so going back is possible too.
   That check was made by hand on Dec 31, on Linux: databases stay out of this repository, so no old file is kept for a test.
 - `tests/core/test_sqlite_version.py` fails for an SQLite with the bug.
+- Both packages install into one folder, `sqlcipher3`. `uv run` after a `git pull` adds the new one and leaves the old one recorded; the
+  next plain `uv sync` removes the old one, and the folder with it. `uv sync --reinstall-package sqlcipher3` is right from every
+  state (tested), so the update steps use it, and the app names it when the package is missing.
