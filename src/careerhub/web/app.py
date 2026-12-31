@@ -41,11 +41,12 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
+from careerhub.catchup import missed_night
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Job, Proposal, utcnow
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import SettingsError, load_settings
-from careerhub.core.storage import StorageError, open_database, session_factory
+from careerhub.core.storage import DataMissingError, StorageError, open_database, session_factory
 from careerhub.llm import BudgetExceeded, PrivacyViolation, Router
 from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
@@ -60,6 +61,7 @@ from careerhub.modules.jobs.applications import (
 from careerhub.modules.jobs.applications import track as change_status
 from careerhub.modules.jobs.careers_page import new_client, track_company
 from careerhub.modules.jobs.evals import EvalError
+from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.labeling import LabelError, next_to_label, save_label
 from careerhub.modules.jobs.labeling import counts as label_counts
 from careerhub.modules.jobs.reactions import (
@@ -98,10 +100,11 @@ from careerhub.modules.rubric_effect import (
     load_labels,
     rubric_before,
 )
-from careerhub.profile.facts import UnknownExtraction, decide
+from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
 from careerhub.profile.models import HardConstraints
-from careerhub.profile.rubric import load_rubric
+from careerhub.profile.rubric import load_rubric, write_starter_rubric
+from careerhub.web import rules_form
 from careerhub.web.add_job import AddJobForm, add_job_routes
 from careerhub.web.browse_view import (
     AGES,
@@ -118,18 +121,22 @@ from careerhub.web.people_view import (
     count_contacts,
     gather_contacts,
     gather_interactions,
+    older_interactions,
     people_choices,
 )
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
+from careerhub.web.profile_form import ABOUT_YOU, FormPage, add_form_routes, open_form, read_typed
 from careerhub.web.profile_view import gather_profile
 from careerhub.web.setup_view import gather_setup
+from careerhub.web.shortlist import score_tier
 from careerhub.web.source_actions import add_source_routes
 from careerhub.web.status_view import gather_status
 from careerhub.web.today import SECTIONS, clean_section, gather_today, job_cards
 from careerhub.web.tracker_view import (
     STATUS_CHOICES,
     VIEW_CHOICES,
+    RowView,
     TrackerQuery,
     clean_query,
     csv_for,
@@ -139,6 +146,15 @@ from careerhub.web.tracker_view import (
 
 #: A job id the database can hold (SQLite integers are 64-bit); anything else is a 422, not a 500.
 JobId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
+
+def row_id(text: str) -> int | None:
+    """Return the row number a form sent, or None when it isn't one ("²", or too large) (CH-351)."""
+    if not (text.isascii() and text.isdigit() and len(text) < 20):
+        return None
+    return number if 0 < (number := int(text)) < 2**63 else None
+
+
 SESSION_COOKIE = "ch_session"  # the port is added to it
 SECTION_COOKIE = "ch_today_section"
 REACTION_LABELS = {
@@ -167,6 +183,11 @@ CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 )
+#: For a refused change. Not "reload": that would send the same refused request again.
+NOT_SAVED = (
+    "Not saved: this page was opened before Career Hub was restarted or its session ended. In "
+    "another tab, open the newest link that `hub web` printed. Then press Back here and save again."
+)
 #: The tabs, in order: (path, label).
 TABS = (
     ("/today", "Today"),
@@ -180,6 +201,19 @@ TABS = (
 )
 #: Held while a model answers a question (the other pages don't wait for it).
 _ASKING = Lock()
+BAD_DATE = "That date was not understood. Use YYYY-MM-DD, with all four digits of the year."
+#: One "Check the effect" at a time: a second press waits, then reads the saved answers (CH-333).
+_CHECKING = Lock()
+NO_NAME = (
+    "Put your own name in About you on the Profile page first, so it can be removed from what a "
+    "model reads. Nothing was sent."
+)
+#: What the Conversation page says after a button on a suggestion was pressed.
+DECIDED = {
+    "accept": "Accepted.",
+    "reject": "Declined. You can reopen it below.",
+    "reopen": "It is back among the suggestions.",
+}
 PAGES = {
     "/today": ("Today", "Your top jobs, follow-ups, and deadlines will appear here."),
     "/browse": ("Browse", "Every open job will appear here."),
@@ -280,6 +314,7 @@ def create_app(
         directory=str(resources.files("careerhub.web").joinpath("templates"))
     )
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
+    templates.env.globals["score_tier"] = score_tier
     sessions: dict[str, str] = {}  # session id -> CSRF token
     # Browsers share cookies between ports, so the port is in the name: the demo and the real app
     # must not end each other's session when both are open (CH-258).
@@ -318,7 +353,11 @@ def create_app(
                     request,
                     403,
                     title="Open Career Hub with its link",
-                    message="Open Career Hub with the link `hub web` printed in your terminal.",
+                    message=(
+                        "Open Career Hub with the link `hub web` printed in your terminal."
+                        if request.method not in UNSAFE_METHODS
+                        else NOT_SAVED
+                    ),
                     heading="Open Career Hub with its link",
                     plain=True,
                 )
@@ -330,7 +369,7 @@ def create_app(
                     403,
                     title="Request refused",
                     heading="Request refused",
-                    message="That request did not come from this page. Reload and try again.",
+                    message=NOT_SAVED,
                     plain=True,
                 )
             else:
@@ -397,8 +436,9 @@ def create_app(
                     heading="Career Hub can't open its data",
                     message=(
                         "The encrypted database could not be opened. Check that the Keychain item "
-                        "is there and that the data folder is intact, then reload. Nothing was "
-                        "changed."
+                        "is there and that the data folder is intact, then reload. If careerhub.db "
+                        "is missing, run hub backup list to see the copies you can restore. "
+                        "Nothing was changed."
                     ),
                     error=True,
                 )
@@ -429,6 +469,7 @@ def create_app(
         chosen = clean_section(section or request.cookies.get(SECTION_COOKIE))
         with open_session() as session:
             data = gather_today(session)
+            missed = missed_night(session, utcnow(), load_settings())
         shortlist = data.shortlist
         cards = job_cards(data.jobs)
         by_place = group == "place"
@@ -444,12 +485,14 @@ def create_app(
                 "built": f"{data.local_now or data.now:%a %b %d, %H:%M}",
                 "last_run": local_stamp(shortlist.last_success, ZoneInfo(load_settings().timezone)),
                 "last_error": shortlist.last_error,
+                "missed": missed,
                 "waiting_for": shortlist.waiting_for,
                 "reasons": REASON_LABELS,
                 "sections": SECTION_LABELS,
                 "section": chosen,
                 "jobs": cards,
                 "all_handled": data.all_handled,
+                "some_stopped": data.some_stopped,
                 "by_place": by_place,
                 "place_groups": group_by_place([c.entry.location for c in cards])
                 if by_place
@@ -462,7 +505,9 @@ def create_app(
                     )
                 ),
                 "follow_ups": data.follow_ups,
+                "picks_on": load_settings().exploration_picks > 0,
                 "more_overdue": data.more_overdue,
+                "more_applications": data.more_applications,
                 "all_overdue": data.all_overdue,
                 "deadlines": data.deadlines,
             },
@@ -519,35 +564,35 @@ def create_app(
             },
         )  # fmt: skip
 
+    def skipped(value: str | None) -> int:
+        """Read how many postings the user skipped; anything unexpected is 0."""
+        ok = value and value.isascii() and value.isdigit() and int(value) < 10_000
+        return int(value) if value and ok else 0
+
     @app.get("/browse/label", response_class=HTMLResponse)
     def label_view(request: Request, skip: str | None = None) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
-        number = (
-            int(skip) if skip and skip.isascii() and skip.isdigit() and int(skip) < 10_000 else 0
-        )
         with open_session() as session:
-            return label_page(request, session, number)
+            return label_page(request, session, skipped(skip))
 
     @app.post("/browse/label")
     async def save_job_label(request: Request) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
-        raw = form.get("job", [""])[0]
+        raw, skip = form.get("job", [""])[0], skipped(form.get("skip", [""])[0])
         with open_session() as session:
-            job = (
-                session.get(Job, int(raw))
-                if raw.isascii() and raw.isdigit() and int(raw) < 2**62
-                else None
-            )
+            number = row_id(raw)
+            job = session.get(Job, number) if number is not None else None
             if job is None:
-                return label_page(request, session, 0, "That posting is gone.")
+                return label_page(request, session, skip, "That posting is gone.")
             try:
                 save_label(job, form.get("label", [""])[0], form.get("reason", [""])[0])
             except LabelError as error:
-                return label_page(request, session, 0, str(error))
-        return RedirectResponse("/browse/label", status_code=303)
+                return label_page(request, session, skip, str(error))
+        # The posting just labeled leaves the list, so the same number is the next one.
+        return RedirectResponse(f"/browse/label{f'?skip={skip}' if skip else ''}", status_code=303)
 
     @app.get("/plan", response_class=HTMLResponse)
     def plan_tab(request: Request, over: bool = False) -> Response:
@@ -573,7 +618,7 @@ def create_app(
         )
 
     @app.get("/profile", response_class=HTMLResponse)
-    def profile_tab(request: Request) -> Response:
+    def profile_tab(request: Request, saved: str = "") -> Response:
         if open_session is None:
             return tab("/profile")(request)
         opened["ok"] = opened["ok"] or check_database()
@@ -591,6 +636,7 @@ def create_app(
                 "title": "Profile",
                 "heading": "Profile",
                 "profile": view,
+                "saved": saved,
             },
         )
 
@@ -657,6 +703,38 @@ def create_app(
         return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
 
     add_job_routes(app, open_session, track_client, add_job_page)
+
+    def form_page(template: str, heading: str) -> Callable[[Request, FormPage], Response]:
+        def render(request: Request, form: FormPage) -> Response:
+            problem = bool(form.errors or form.problem)
+            context = {
+                "tabs": TABS,
+                "current": "/profile",
+                "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
+                "title": f"{'Problem: ' if problem else 'Not saved yet: ' if form.rescore else ''}"
+                f"{heading}",
+                "heading": heading,
+                "form": form,
+                "authorizations": rules_form.AUTHORIZATIONS,
+            }
+            return templates.TemplateResponse(request, template, context)
+
+        return render
+
+    add_form_routes(
+        app, open_session, "you", ABOUT_YOU, open_form, read_typed,
+        form_page("profile_form.html", "Edit about you"),
+    )  # fmt: skip
+    add_form_routes(
+        app, open_session, "rules", rules_form.RULES, rules_form.open_form, rules_form.read_typed,
+        form_page("rules_form.html", "Edit your rules"),
+    )  # fmt: skip
+
+    @app.post("/profile/rubric/start")
+    def start_rubric() -> Response:
+        """Write the starter rubric, when there is none yet and the user asks for it."""
+        write_starter_rubric()
+        return RedirectResponse("/profile#rubric-h", status_code=303)
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job_page(request: Request, job_id: JobId, listed: str = "") -> Response:
@@ -758,11 +836,13 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
         given = form.get("feedback_id", [""])[0]
-        feedback_id = int(given) if given.isdigit() else None
+        feedback_id = row_id(given)
         with open_session() as session:
             taken_back = undo(session, job_id, feedback_id)
             reacted = job_id in reacted_job_ids(session)
             tracked = job_id in handled_job_ids(session)
+            job = session.get(Job, job_id)
+            about = f"{job.title} at {job.company.name}" if job is not None else None
         if not taken_back:
             message = "It is too late to undo that."
         elif reacted:
@@ -771,7 +851,10 @@ def create_app(
             message = "Reaction undone. The job is still in your Tracker, so it stays off Today."
         else:
             message = "Reaction undone. The job can appear on Today again after a reload."
-        return reaction_page(request, "note.html", message=message)
+        again = job_id if taken_back and not reacted else None  # so it can be answered anew
+        return reaction_page(
+            request, "note.html", message=message, again=again, about=about, reasons=REASON_LABELS
+        )
 
     def tracker_context(request: Request, **extra: Any) -> dict[str, Any]:
         return {
@@ -781,6 +864,35 @@ def create_app(
             "status_choices": STATUS_CHOICES,
             **extra,
         }
+
+    def tracker_answer(
+        request: Request,
+        query: TrackerQuery,
+        rows: list[RowView],
+        refused: dict[int, tuple[RowView, str]] | None = None,
+    ) -> Response:
+        """Show the Tracker. `refused` holds, by row, what is saved and why the change was not."""
+        return templates.TemplateResponse(
+            request,
+            "tracker.html",
+            tracker_context(
+                request,
+                title="Tracker",
+                heading="Tracker",
+                query=query,
+                rows=rows,
+                refused=refused or {},
+                groups=group_by_place([r.location for r in rows]) if query.group else [],
+                views=VIEW_CHOICES,
+                columns=(
+                    ("company", "Company"),
+                    ("title", "Role"),
+                    ("status", "Status"),
+                    ("applied", "Applied"),
+                    ("follow_up", "Follow-up"),
+                ),
+            ),
+        )
 
     @app.get("/tracker", response_class=HTMLResponse)
     def tracker_tab(
@@ -800,26 +912,7 @@ def create_app(
         query = clean_query(view, q, status or [], sort, dir, group)
         with open_session() as session:
             rows = gather_tracker(session, query, utcnow())
-        return templates.TemplateResponse(
-            request,
-            "tracker.html",
-            tracker_context(
-                request,
-                title="Tracker",
-                heading="Tracker",
-                query=query,
-                rows=rows,
-                groups=group_by_place([r.location for r in rows]) if query.group else [],
-                views=VIEW_CHOICES,
-                columns=(
-                    ("company", "Company"),
-                    ("title", "Role"),
-                    ("status", "Status"),
-                    ("applied", "Applied"),
-                    ("follow_up", "Follow-up"),
-                ),
-            ),
-        )
+        return tracker_answer(request, query, rows)
 
     @app.get("/tracker.csv")
     def tracker_csv(
@@ -827,14 +920,16 @@ def create_app(
         view: str | None = None,
         q: str | None = None,
         status: Annotated[list[str] | None, Query()] = None,
+        sort: str | None = None,
+        direction: Annotated[str | None, Query(alias="dir")] = None,
     ) -> Response:
         if open_session is None:
             return HTMLResponse("No data.", status_code=404)
-        query = clean_query(view, q, status or [], None, None)
+        query = clean_query(view, q, status or [], sort, direction)
         with open_session() as session:
             text = csv_for(session, query, utcnow())
         return Response(
-            text,
+            "\ufeff" + text,  # Excel reads accents and dashes right only with this mark (CH-323)
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="applications.csv"'},
         )
@@ -847,7 +942,10 @@ def create_app(
         error: str | None = None
         with open_session() as session:
             application = session.get(Application, application_id)
-            if application is None:
+            # A removed row's number is given to the next one, so a page left open could save its
+            # note on another job (CH-350).
+            meant = form.get("job_id", [""])[0]
+            if application is None or (meant and meant != str(application.job_id)):
                 return reaction_page(request, "note.html", message="That application is gone.")
             drop_unchanged(form, ("status", "follow_up", "next_step"))
             try:
@@ -866,10 +964,11 @@ def create_app(
                 error = str(problem)
             except ValueError:  # a date that is not YYYY-MM-DD
                 session.rollback()
-                error = "That date was not understood. Use YYYY-MM-DD."
+                error = BAD_DATE
             rows = gather_tracker(session, TrackerQuery(), utcnow())
             row = next((r for r in rows if r.application_id == application_id), None)
-        if request.headers.get("hx-request") != "true" or row is None:
+        whole_page = request.headers.get("hx-request") != "true"
+        if row is None or (whole_page and not error):
             return RedirectResponse("/tracker", status_code=303)
         saved = row
         if error:  # keep what was typed; only the reason it was refused is new
@@ -877,6 +976,10 @@ def create_app(
                 key: form[key][0] for key in ("status", "follow_up", "next_step") if key in form
             }
             row = replace(row, **typed)
+            if whole_page:  # without JavaScript the reason would be lost (CH-354)
+                shown = [row if r.application_id == application_id else r for r in rows]
+                refused = {application_id: (saved, error)}
+                return tracker_answer(request, TrackerQuery(), shown, refused)
         return templates.TemplateResponse(
             request, "tracker_row.html", tracker_context(request, row=row, saved=saved, error=error)
         )
@@ -903,6 +1006,7 @@ def create_app(
         request: Request, session: Session, text: str = "", note: str | None = None,
         person_id: int | None = None, typed: dict[str, Any] | None = None,
     ) -> Response:  # fmt: skip
+        """Show the contacts. With `person_id`, `note` says why that row was not saved."""
         contacts = gather_contacts(session, text)
         saved = {c.id: c for c in contacts}
         if typed:  # a refused edit: show what was typed, not what is saved
@@ -910,16 +1014,20 @@ def create_app(
         return people_page(
             request, "/contacts", "contacts.html", session,
             contacts=contacts, saved=saved, total=count_contacts(session, text), text=text,
-            note=note,
+            # HTMX swaps the row alone, and the top of the page may be out of sight (CH-334).
+            note=note if person_id is None or request.headers.get("hx-request") != "true" else None,
+            refused=person_id, why=note,
         )  # fmt: skip
 
     def interactions_page(
         request: Request, session: Session, person_id: int | None = None, note: str | None = None,
         typed: dict[str, str] | None = None,
     ) -> Response:  # fmt: skip
+        shown = gather_interactions(session, utcnow())
         return people_page(
             request, "/interactions", "interactions.html", session,
-            interactions=gather_interactions(session, utcnow()), people=people_choices(session),
+            interactions=shown, people=people_choices(session),
+            older=older_interactions(session, len(shown)),
             channels=CHANNELS, person_id=person_id, note=note, typed=typed or {},
         )  # fmt: skip
 
@@ -976,7 +1084,7 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         raw = form.get("person", [""])[0]
-        person_id = int(raw) if raw.isdigit() and 0 < int(raw) < 2**63 else None
+        person_id = row_id(raw)
         typed = {key: form.get(key, [""])[0] for key in ("channel", "summary", "follow_up")}
         with open_session() as session:
             try:
@@ -998,7 +1106,7 @@ def create_app(
                     request,
                     session,
                     person_id,
-                    "That date was not understood. Use YYYY-MM-DD.",
+                    BAD_DATE,
                     typed,
                 )
         return RedirectResponse("/interactions", status_code=303)
@@ -1018,7 +1126,7 @@ def create_app(
 
     def conversation_page(
         request: Request, session: Session, job_id: int | None, note: str | None = None,
-        question: str = "",
+        question: str = "", done: str | None = None,
     ) -> Response:  # fmt: skip
         job = session.get(Job, job_id) if job_id is not None else None
         return templates.TemplateResponse(
@@ -1034,6 +1142,7 @@ def create_app(
                 "job": job,
                 "job_id": job.id if job is not None else None,
                 "note": note,
+                "done": DECIDED.get(done or ""),
                 "question": question,  # one that could not be answered stays in the box
                 "ready": open_router is not None,
                 "proposals": pending_proposals(session),
@@ -1043,14 +1152,14 @@ def create_app(
         )
 
     @app.get("/conversation", response_class=HTMLResponse)
-    def conversation(request: Request, job: int | None = None) -> Response:
+    def conversation(request: Request, job: str = "", done: str | None = None) -> Response:
         if open_session is None:
             return tab("/today")(request)
         opened["ok"] = opened["ok"] or check_database()
         if not opened["ok"]:
             return tab("/today")(request)
         with open_session() as session:
-            return conversation_page(request, session, job)
+            return conversation_page(request, session, row_id(job), done=done)
 
     @app.post("/conversation")
     async def ask_question(request: Request) -> Response:
@@ -1059,7 +1168,7 @@ def create_app(
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
         question = form.get("question", [""])[0]
         raw_job = form.get("job", [""])[0]
-        job_id = int(raw_job) if raw_job.isdigit() and int(raw_job) < 2**63 else None
+        job_id = row_id(raw_job)
         # In a thread: a model can take a minute, and the other pages must keep answering (CH-287).
         return await run_in_threadpool(answer_question, request, open_session, question, job_id)
 
@@ -1086,7 +1195,9 @@ def create_app(
                     question,
                 )
             doc = load_profile_doc()
-            name, aliases = (doc.name, doc.aliases) if doc else ("", [])
+            if doc is None or not doc.has_real_name:
+                return conversation_page(request, session, job_id, NO_NAME, question)
+            name, aliases = doc.name, doc.aliases
             context = build_context(session, load_rubric(), name, aliases, job_id)
             answer = ask(session, router, routes, question, context, name, aliases, job_id)
             if answer.ok:
@@ -1152,7 +1263,7 @@ def create_app(
         """Run the ranking eval twice. Spends model calls, so only this button starts it."""
         if open_session is None:
             return HTMLResponse("Not found.", status_code=404)
-        with open_session() as session:
+        with _CHECKING, open_session() as session:
             proposal = session.get(Proposal, proposal_id)
             if proposal is None or proposal.kind != RUBRIC_KIND or proposal.status != "accepted":
                 return HTMLResponse("Not found.", status_code=404)
@@ -1164,12 +1275,14 @@ def create_app(
                 return effect_page(request, session, proposal_id, problem=str(error))
             if open_eval is None or not labels or old is None or new is None or doc is None:
                 return effect_page(request, session, proposal_id)
+            if not doc.has_real_name:
+                return effect_page(request, session, proposal_id, problem=NO_NAME)
             try:
                 router, extract_routes, score_routes = open_eval()
                 report = check_effect(
-                    router, labels, doc, old, new,
+                    session, router, labels, with_confirmed(session, doc), old, new,
                     preferences.hard_constraints if preferences else HardConstraints(),
-                    extract_routes, score_routes,
+                    extract_routes, score_routes, preferences, accepted_facts(session),
                 )  # fmt: skip
             except (NoRoute, EvalError) as error:
                 return effect_page(request, session, proposal_id, problem=str(error))
@@ -1200,7 +1313,7 @@ def create_app(
                     reopen_proposal(session, proposal_id)
             except ProposalError as problem:
                 return conversation_page(request, session, None, str(problem))
-        return RedirectResponse("/conversation", status_code=303)
+        return RedirectResponse(f"/conversation?done={decision}#prop-h", status_code=303)
 
     @app.post("/session/end")
     def end_session(request: Request) -> Response:
@@ -1215,6 +1328,18 @@ def create_app(
         )
         response.delete_cookie(session_cookie)
         return response
+
+    @app.exception_handler(DataMissingError)
+    def data_missing(request: Request, error: Exception) -> Response:
+        """Say that the database went missing while the app was running, and what to do."""
+        return page(
+            request,
+            503,
+            title="Career Hub can't open its data",
+            heading="Career Hub can't open its data",
+            message=str(error),
+            error=True,
+        )
 
     @app.exception_handler(SettingsError)
     @app.exception_handler(ProfileFileError)
@@ -1264,9 +1389,11 @@ def _start_session(request: Request, token: str, sessions: dict[str, str], cooki
             "Use the newest link in your terminal.",
             status_code=403,
         )
+    response = RedirectResponse("/today", status_code=303)
+    if request.cookies.get(cookie, "") in sessions:
+        return response  # a second tab: a new session would refuse every change in the first one
     sid = secrets.token_urlsafe(32)
     sessions[sid] = secrets.token_urlsafe(32)
-    response = RedirectResponse("/today", status_code=303)
     response.set_cookie(cookie, sid, httponly=True, samesite="strict", path="/")
     return response
 

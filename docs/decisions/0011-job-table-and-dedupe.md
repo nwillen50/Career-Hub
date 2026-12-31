@@ -35,6 +35,9 @@ returns. An empty search from a partial source is normal, not a "glitch" (the in
 jobs open and marks the source failing applies to complete listings only). Whether the API reports a
 job as gone is not used yet.
 
+The 14 days count only while Career Hub is looking (CH-315). After more than 8 days without a fetch
+(`BREAK_DAYS`), they start over, so one cut-off listing after a holiday doesn't close every job it leaves out.
+
 ## Amendment (CH-244, Dec 23): reposts
 
 A posting that closes and comes back under a new id is a new row, as before. Its card says "Reposted: the
@@ -75,3 +78,28 @@ titles not linked, and the database refusing a duplicate (source, external id).
 
 - Reposts under a new external id at the same source are not yet detected (later stale ticket).
 - Location differences ("Boston" vs "Boston, MA") will miss duplicates; acceptable for now.
+
+## Amendment (CH-316, Dec 26): every letter counts
+
+Titles and places were compared by a-z and digits only, so "C++ Developer" and "C# Developer" were one job, and
+so were any two titles in Japanese. They are now compared by the letters of any alphabet, without accents, and
+C++, C# and F# are words. The upgrade gives every job its new key and frees the ones hidden as copies by mistake.
+
+## Amendment (CH-345, Dec 30): the company's own board decides how many openings there are
+
+A search site is slow to notice that an opening ended. Its copy no longer stands in for a closed posting while the
+company's own board lists the same role in another posting with a card of its own; one job was shown twice for as
+long as both stayed listed. A new posting is also paired with an open copy before a closed one.
+
+Left: a company with two followed boards can still show a search site's stale copy beside the other board's posting,
+until the search site drops it. That is rare, and hiding across boards risks hiding a job that is open.
+
+## Amendment (CH-350, Dec 31): the same after a bad night
+
+- A listing with an unreadable record still finds the jobs you added by link, by their address. Closing is left out on such a
+  night, and so is pairing a pasted job by its title: the unreadable record may be another opening of that name.
+- After a merge or a split, a posting joins an open original before a closed one, whichever source it is from.
+- A tracked job counts as closed only when no copy of it that Today would show is open.
+
+Left: when a search site lists a job again under a new id, and only then the company's board lists it, both show until the
+search site's old posting closes (14 days). A search never lists everything, so "missing" doesn't mean that it ended.

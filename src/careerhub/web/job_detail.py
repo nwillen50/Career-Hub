@@ -15,14 +15,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.localtime import user_day
-from careerhub.core.models import Assessment, Job, Source, utcnow
+from careerhub.core.models import Application, Assessment, Job, Source, utcnow
 from careerhub.core.settings import load_settings
+from careerhub.modules.jobs.applications import STATUS_LABELS
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
 from careerhub.modules.jobs.store import first_listed
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
+from careerhub.profile.eligibility import work_rights_of
 from careerhub.profile.files import load_preferences
 from careerhub.web.shortlist import (
     deadline_of,
@@ -49,7 +51,8 @@ class JobDetail:
     location: str | None
     salary: str | None
     link: str | None
-    status: str
+    #: The status in the user's Tracker, in words, or that the posting has closed.
+    status: str | None
     first_seen: date
     score: float | None
     reason: str | None
@@ -71,6 +74,18 @@ class JobDetail:
     #: A work-visa note for a job abroad, as on the cards (CH-234).
     visa_flag: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _status_of(session: Session, job: Job) -> str | None:
+    """Say where the job stands for the user. "new" and "stale" are words for the program only."""
+    application = session.scalars(select(Application).where(Application.job_id == job.id)).first()
+    parts = []
+    if application is not None:
+        label = STATUS_LABELS.get(application.status, application.status)
+        parts.append(f"in your Tracker: {label}")
+    if job.status == "closed":
+        parts.append("the posting has closed")
+    return " \u00b7 ".join(parts) or None
 
 
 def gather_job(session: Session, job_id: int, now: datetime | None = None) -> JobDetail | None:
@@ -95,7 +110,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         location=job.location,
         salary=salary_text(job),
         link=safe_link(job.url),
-        status=job.status,
+        status=_status_of(session, job),
         first_seen=user_day(job.first_seen_at),
         score=fit,
         reason=first_sentence(assessment.explanation)
@@ -118,7 +133,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         source_credit=VIA if from_muse(session, job) else (source.name if source else None),
         reaction=current_reaction(session, job.id),
         posting=job.raw_text or "",
-        visa_flag=visa_note(job, preferences.work_rights if preferences else []),
+        visa_flag=visa_note(job, work_rights_of(preferences)),
     )
 
 
