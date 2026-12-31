@@ -110,7 +110,7 @@ apostrophe or none, "Sample, Jane" and "Nicholas (Nick) Willen" match by their p
 nickname ("TJ") only with the same capitals (CH-306). "Müller" and "Mueller" are one name. Labelled birth dates
 and SSN-shaped numbers go too. In a question, and in a page pasted as a job, full names are
 removed: your contacts' ("[contact]") and yours, with a middle name, a nickname, or the last name first. A pasted
-page loses emails and phone numbers too. In a question a contact's first name alone goes wherever it has a
+page loses emails, phone numbers, links to LinkedIn profiles and your usernames too (CH-348). In a question a contact's first name alone goes wherever it has a
 capital letter ("Is Priya a good referral?", CH-333), except inside a longer name ("San Francisco"). One that is also a word, a city or a month goes only where the
 sentence is about a person ("ask Grace"), and one that is part of a saved company's name stays where it may be the
 company ("How is Harvey?"). Without the capital, "is priya a good referral" is not caught.
@@ -125,6 +125,7 @@ Two more rules hold for everything personal (CH-319):
 - **No name in `profile.md`, nothing is sent.** With the name blank or still "YOUR NAME", there is
   nothing to look for, so the nightly run reads no resume or transcript, and scores nothing. `hub eval`
   skips the ranking and the pairs, and a question or "Check the effect" asks for your name first (CH-324).
+  A page you pasted isn't read either until your name is there, because it may show it (CH-348).
 - **Your contacts' full names are removed from the whole prompt** (`request_without_contacts`), also
   where they stand in About, a rubric line, or your resume's references. Pasted pages are cleaned
   again each night, because contacts are often imported after the first jobs are pasted.

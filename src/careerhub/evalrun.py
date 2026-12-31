@@ -103,6 +103,10 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     path = _find("extraction.yaml", "extraction/real.yaml", "extraction/sample.yaml")
     if path is None:
         return "no eval file"
+    if not path.is_relative_to(REPO_EVALS):  # your own file may hold pages you pasted (CH-348)
+        doc = load_profile_doc()
+        if doc is None or not doc.has_real_name:
+            return _NO_NAME
     cases, routes = load_cases(path), routes_for(settings, "extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:

@@ -233,6 +233,11 @@ def _phone_or_keep(match: re.Match[str]) -> str:
     return "[phone]"
 
 
+#: A subject code ("HIST ") that is no state, and what a transcript prints after a course's title.
+_COURSE_BEFORE = re.compile(rf"\b[A-Z]{{2,5}}[ \t]{_NO_PLACE_BEFORE}$")
+_CREDITS_AFTER = re.compile(r"[ \t|]+(?:\d{1,2}\.\d{1,3}\b|\(?[A-DF][+-]?\)?(?=[\s,;|)]|$))")
+
+
 def _address_or_keep(match: re.Match[str]) -> str:
     """Return the placeholder, or the words themselves when they only look like a street.
 
@@ -253,6 +258,11 @@ def _address_or_keep(match: re.Match[str]) -> str:
     course = course and re.match(r"\s+\w", after)
     if course and re.search(r"\s(?:dr|ct|pl|way|place)\.?$", found, re.I):
         return found
+    # "HIST 2100 The Silk Road 3.0 A", but not "Boston, MA 2100 Silk Road": credits or a grade must
+    # follow, and a state can't stand before it (CH-348).
+    if _COURSE_BEFORE.search(before) and re.match(r"\d{3,4}[A-Z]?[ \t]", found):
+        if "\n" not in found and _CREDITS_AFTER.match(after):
+            return found
     if _YEAR_FIRST.match(found) and found.endswith("Dr.") and re.match(r"\s+[A-Z]", after):
         return found
     if re.search(r"\n\s*(?:drive|way|place|court|dr)\.?$", found, re.I):  # a new line's first word
@@ -404,9 +414,14 @@ def _under_headings(text: str) -> str:
     return "\n".join(lines)
 
 
+_COURSE_ID = re.compile(r"(?i)\b(?:course|class|section)[ \t]{1,2}$")
+
+
 def _id_or_keep(match: re.Match[str]) -> str:
     """Return the placeholder, or the words for Idaho and course codes ("Boise, ID 2019")."""
     label = match.group(1).strip()
+    if _COURSE_ID.search(match.string[: match.start()][-10:]):  # "Course ID: CS101" (CH-348)
+        return match.group(0)
     if label == "ID" and re.fullmatch(r"ID[\s|]+\d{1,4}", match.group(0)):
         return match.group(0)
     return f"{label}: [id]"
@@ -443,6 +458,18 @@ def redact_contacts(text: str, own: Sequence[str] = ()) -> str:
 def redact_emails_and_phones(text: str) -> str:
     """Remove only email addresses and phone numbers, for a page that isn't about the user."""
     return _phones(_emails(normalize(text)))
+
+
+#: A person's page on LinkedIn, whoever it belongs to. "linkedin.com/company/acme" is no person.
+_PROFILE_LINK = re.compile(
+    r"(?:https?://)?(?<![\w-])(?:[a-z]{2,3}\.)?linkedin\.com/(?:in|pub)/[^\s<>()\[\]\"',;]+",
+    re.IGNORECASE,
+)
+
+
+def redact_profile_links(text: str) -> str:
+    """Replace links to people's LinkedIn profiles, whose address holds their name (CH-348)."""
+    return _PROFILE_LINK.sub("[link]", text)
 
 
 def _emails(text: str) -> str:
@@ -621,6 +648,25 @@ _HANDLE_LABEL = (
 )
 
 
+def remove_usernames(text: str, name: str, aliases: Sequence[str] = ()) -> str:
+    """Remove usernames from a page that isn't about the user: listed ones, and any made of `name`.
+
+    A listed one may also be a word ("Nick", "rivers"), so it needs a sign that it is a username:
+    "@", "/", or a label such as "GitHub:" (CH-348).
+    """
+    for alias in map(normalize, aliases):
+        handle = alias.rstrip("/ ").rpartition("/")[2].strip(_AROUND)
+        if len(handle) > 1 and " " not in handle:
+            text = re.sub(
+                rf"{_HANDLE_LABEL}(?<!\w){re.escape(handle)}(?![\w-])",
+                lambda m: f"{m[1]}[name]" if m[1] else m[0],
+                text,
+                flags=re.IGNORECASE,
+            )
+    pieces = [plain_word(p) for p in re.split(rf"[\s\-{re.escape(_AROUND)}]+", normalize(name))]
+    return _remove_handles(text, [p for p in pieces if len(p) > 1])
+
+
 def _remove_handles(text: str, parts: Sequence[str]) -> str:
     """Remove usernames made of the name: "janesample99", "jane_sample", "JSample" (CH-313).
 
@@ -668,9 +714,15 @@ def remove_first_and_last(text: str, first: str, last: str, marker: str = "[name
         r"[\s-]+".join(_letters_pattern(part) for part in name.split("-") if part)
         for name in (first, last)
     )
-    whole = rf"{one}[\s-]+{_MIDDLE}{two}|{two},\s{{0,3}}{one}"
+    whole = rf"{one}[\s-]+{_MIDDLE}{two}"
+    if len(last) > 1:  # "R, Julia" is two skills, not the contact "Julia R." (CH-348)
+        whole += rf"|{two},\s{{0,3}}{one}"
 
     def named(found: re.Match[str]) -> str:
+        # "Boston, MA, Austin, TX" doesn't hold the contact Austin Ma.
+        state = re.match(r"[A-Z]{2},", found[0]) and not found[0].isupper()
+        if state and re.search(r",\s{0,3}$", found.string[: found.start()][-4:]):
+            return found[0]
         # "I will work remotely" is not the contact Will Work, but "ask will young" is a person.
         verb = first.lower() in ("will", "may") and last.lower() in _EVERYDAY
         if not (verb and found[0].islower()):

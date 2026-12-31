@@ -50,7 +50,12 @@ from careerhub.profile.contact_names import (
     without_contacts,
 )
 from careerhub.profile.files import load_profile_doc
-from careerhub.profile.redact import redact_emails_and_phones, remove_name
+from careerhub.profile.redact import (
+    redact_emails_and_phones,
+    redact_profile_links,
+    remove_name,
+    remove_usernames,
+)
 
 MANUAL_URL = "manual://added-by-you"
 TIMEOUT_SECONDS = 30.0
@@ -410,12 +415,13 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
 
 
 def without_people(session: Session, text: str) -> str:
-    """Remove your name, your contacts' names, and any email and phone from a pasted page.
+    """Remove what a pasted page says about you and your contacts.
 
+    That is your name and usernames, their names, and any email, phone or LinkedIn profile.
     LinkedIn and Handshake print them for someone signed in ("People you know"), and a posting may
     go to a model that trains on what it reads.
     """
-    text = redact_emails_and_phones(text)
+    text = redact_profile_links(redact_emails_and_phones(text))
     doc = load_profile_doc()
     if doc is not None and doc.name.strip():
         given = doc.name.replace(",", " ").split()
@@ -424,6 +430,7 @@ def without_people(session: Session, text: str) -> str:
         text = remove_people(text, People.named([doc.name, *others, *whole]), "[name]", False)
         for handle in (n for n in (doc.name, *doc.aliases) if is_unlike_a_word(n)):
             text = remove_name(text, handle)
+        text = remove_usernames(text, doc.name, doc.aliases)
     return without_contacts(session, text, firsts=False)
 
 

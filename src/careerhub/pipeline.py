@@ -66,7 +66,7 @@ from careerhub.modules.jobs.explore import pick_for
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.interests import with_confirmed
-from careerhub.modules.jobs.manual import clean_pasted_again
+from careerhub.modules.jobs.manual import PASTED, clean_pasted_again
 from careerhub.modules.jobs.scoring import (
     ScoringError,
     profile_snapshot,
@@ -372,7 +372,8 @@ def _understand_and_rank(
     eligibility = (
         eligibility_from(doc, preferences, _accepted_education(session)) if doc else Eligibility()
     )
-    if doc is not None and not doc.has_real_name:
+    unnamed = doc is None or not doc.has_real_name
+    if doc is not None and unnamed:
         # The name is removed from everything a model reads. With none to look for, the resume
         # would be sent with it, so nothing about the user is sent (CH-319).
         doc, no_scoring = None, "put your own name in profile.md, so no model sees it"
@@ -410,7 +411,7 @@ def _understand_and_rank(
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()
     step = "reading"
-    failures = postponed = tomorrow = 0
+    failures = postponed = tomorrow = unread_pages = 0
     # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
     scoring = readiness.on and not light
     epoch = profile_epoch(session, settings, doc, preferences) if scoring else None
@@ -424,9 +425,15 @@ def _understand_and_rank(
             ):
                 report.filtered_out += 1  # ruled out by title, company or place; no model needed
                 continue
+            # A page you pasted while signed in shows your name, which can't be removed until it is
+            # known. Reading it would send the name to a model that may train on it (CH-348).
+            waits = unnamed and job.raw_payload == PASTED
+            if waits and extract_routes and not job.structured_fields.get("fields"):
+                unread_pages += 1
             try:
                 if (
                     extract_routes
+                    and not waits
                     and "reading" not in paused
                     and extract_and_save(session, setup.router, job, extract_routes)
                 ):
@@ -446,7 +453,7 @@ def _understand_and_rank(
             if not assessment.filter_passed:
                 report.filtered_out += 1
                 continue
-            no_reading = "reading" in paused or not extract_routes
+            no_reading = waits or "reading" in paused or not extract_routes
             if no_reading and not job.structured_fields.get("fields"):
                 continue  # it is scored once it has been read
             step = "scoring"
@@ -487,6 +494,11 @@ def _understand_and_rank(
             session.rollback()
             _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
+    if unread_pages:
+        report.notes.append(
+            f"{unread_pages} jobs you pasted wait until your own name is in profile.md, "
+            "so it can be removed from them"
+        )
     if failures:
         report.problems.append(f"{failures} jobs could not be understood or scored")
     if tomorrow:
