@@ -3,6 +3,7 @@
   <td>
     <form id="row-{{ row.application_id }}" method="post" action="/applications/{{ row.application_id }}" hx-post="/applications/{{ row.application_id }}" hx-target="closest tr" hx-swap="outerHTML">
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="job_id" value="{{ row.job_id }}">
       {# the ids below let HTMX put the focus back after a save #}
       {# what this page showed, so that only edited fields are saved #}
       <input type="hidden" name="was_status" value="{{ was.status }}">

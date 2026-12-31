@@ -12,7 +12,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -26,6 +26,7 @@ from careerhub.core.models import (
     Person,
     utcnow,
 )
+from careerhub.modules.jobs.store import stopped_sources
 from careerhub.modules.network import warm_paths
 
 #: Saved views, as (key, label). "all" shows every application.
@@ -367,10 +368,27 @@ def tracker_rows(
                 application.next_step,
                 _deadline(job),
                 job.location,
-                job.status == "closed" and application.status in TO_APPLY_STATUSES,
+                application.status in TO_APPLY_STATUSES and _has_ended(session, job),
             )
         )
     return rows
+
+
+def _has_ended(session: Session, job: Job) -> bool:
+    """Say whether a tracked job is over: its posting closed, and so did every copy of it.
+
+    A job added by link closes with its company's board. When the board lists it again, only the
+    board's own posting opens (CH-350).
+    """
+    if job.status != "closed":
+        return False
+    root = job.duplicate_of_id or job.id
+    copies = select(Job.id).where(
+        or_(Job.id == root, Job.duplicate_of_id == root),
+        Job.status != "closed",
+        Job.source_id.not_in(stopped_sources()),
+    )
+    return session.scalar(copies.limit(1)) is None
 
 
 def _in_view(session: Session, view: str, a: Application, job: Job, now: datetime) -> bool:
@@ -392,7 +410,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "interviewing":
         return a.status == "interviewing"
     if view == "deadlines_week":
-        if a.status in CLOSED_STATUSES or job.status == "closed":
+        if a.status in CLOSED_STATUSES or _has_ended(session, job):
             return False
         try:
             due = date.fromisoformat((_deadline(job) or "")[:10])  # "...T17:00" is that day
@@ -402,7 +420,8 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
         return today <= due <= today + timedelta(days=7)
     if view == "interested_stale":
         long_ago = now - timedelta(days=STALE_INTEREST_DAYS)
-        return a.status == "interested" and a.created_at <= long_ago and job.status != "closed"
+        waiting = a.status == "interested" and a.created_at <= long_ago
+        return waiting and not _has_ended(session, job)
     if view == "warm_path":
         return bool(warm_paths(session, job.company_id, limit=1, now=now))
     return a.status == "interested"  # "interested"

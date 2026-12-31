@@ -919,7 +919,10 @@ def create_app(
         error: str | None = None
         with open_session() as session:
             application = session.get(Application, application_id)
-            if application is None:
+            # A removed row's number is given to the next one, so a page left open could save its
+            # note on another job (CH-350).
+            meant = form.get("job_id", [""])[0]
+            if application is None or (meant and meant != str(application.job_id)):
                 return reaction_page(request, "note.html", message="That application is gone.")
             drop_unchanged(form, ("status", "follow_up", "next_step"))
             try:

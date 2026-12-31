@@ -128,8 +128,9 @@ def link_duplicates(
             copies = list(session.scalars(select(Job).where(Job.duplicate_of_id == job.id)))
             still = [posting for posting in (job, *copies) if posting.status != "closed"]
             boards = {posting.source_id for posting in still} - searches
-            # A search site's copy belongs with an open posting, if there is one.
-            order = sorted(kept, key=lambda k: not k.is_open) if job.source_id in searches else kept
+            # A posting belongs with an open one, if there is one: beside a closed original it would
+            # stand as a second card (CH-350).
+            order = sorted(kept, key=lambda k: not k.is_open)
             for home in order if only is None or job.id in only else []:
                 again = job.source_id == home.original.source_id
                 stood_in = home.original.status == "closed" and home.is_open and still
@@ -218,7 +219,8 @@ def store_jobs(
     new = seen_again = reopened = duplicates = 0
     listed: set[str] = set()
     # Only a company's own board can speak for a job the user added by link (ADR-0034).
-    own_board = close_missing and source.kind not in SEARCH_KINDS
+    # Also when a record of its listing couldn't be read, or the job comes back as new (CH-350).
+    own_board = source.kind not in (*SEARCH_KINDS, "manual")
     here = {item.external_id for item in jobs} | set(still_listed)
     if not close_missing or (own_board and partial):
         # A cut-off listing: what is missing from it has not ended.
@@ -551,6 +553,18 @@ def only_visible_copies[Q](query: Q) -> Q:
         that one, and keeps its card.
         """
         other, others_original, repost = aliased(Job), aliased(Job), aliased(Job)
+        before = aliased(Job)
+        # An open copy of the same original that is older than `other` is the one that stands in.
+        older = (
+            select(before.id)
+            .where(
+                before.duplicate_of_id == other.duplicate_of_id,
+                before.id < other.id,
+                is_open(before),
+            )
+            .correlate(other)
+            .exists()
+        )
         paired = (
             select(repost.id)
             .where(
@@ -570,7 +584,7 @@ def only_visible_copies[Q](query: Q) -> Q:
                 other.id != original.id,
                 is_open(other),
                 # Only if it, or the posting it is a copy of, is sure to be shown.
-                or_(other.duplicate_of_id.is_(None), is_open(others_original)),
+                or_(other.duplicate_of_id.is_(None), is_open(others_original), ~older),
             )
             .correlate(original)
             .exists()

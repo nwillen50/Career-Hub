@@ -93,3 +93,12 @@ long as both stayed listed. A new posting is also paired with an open copy befor
 
 Left: a company with two followed boards can still show a search site's stale copy beside the other board's posting,
 until the search site drops it. That is rare, and hiding across boards risks hiding a job that is open.
+
+## Amendment (CH-350, Dec 31): the same after a bad night
+
+- A listing with an unreadable record still finds the jobs you added by link. Only closing is left out on such a night.
+- After a merge or a split, a posting joins an open original before a closed one, whichever source it is from.
+- A tracked job counts as closed only when every copy of it has closed.
+
+Left: when a search site lists a job again under a new id, and only then the company's board lists it, both show until the
+search site's old posting closes (14 days). A search never lists everything, so "missing" doesn't mean that it ended.
