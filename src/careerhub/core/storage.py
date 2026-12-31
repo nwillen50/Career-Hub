@@ -29,7 +29,14 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import sqlcipher3
+try:
+    import sqlcipher3
+except ModuleNotFoundError:  # an update that began with `uv run` can lose it (CH-358)
+    raise ModuleNotFoundError(
+        "The database package is missing from this folder's environment. Your data is fine. Run: "
+        "uv sync --group dev --reinstall-package sqlcipher3",
+        name="sqlcipher3",
+    ) from None
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
