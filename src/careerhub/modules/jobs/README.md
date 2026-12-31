@@ -205,7 +205,7 @@ A place or title that is only written vaguely never hides a job (CH-290): a job 
 in "United States" or at "Multiple locations" passes with a flag, an office only the board names counts,
 "Boston" covers Cambridge, Somerville and Brookline, MA, and "Technical Staff" isn't the level "staff".
 
-A wanted "MA" is the whole state, and "Seattle area" or "Greater Chicago" the city (CH-349). An office that only
+A wanted "MA" is every place listed with that state ("LA" and "DC" are the cities), and "Seattle area" or "Greater Chicago" the city (CH-349). An office that only
 another source's copy of the job lists counts too, and a job read as hybrid passes with a flag when the board also lists
 "Remote". A job no model has read yet is ruled out only by what `prefilter` is sure of; otherwise it waits. "Class of 2027"
 passes with a flag for someone who graduates in the second half of 2026, unless the posting itself says January 2027.
