@@ -244,9 +244,11 @@ def _run_one(
         if not blames_request(error):
             raise
         return None
+    if assessment.fit_score is None:
+        return None
     # As Today orders them (CH-359): an internship may rank lower, by the user's own setting.
     lower = preferences.internship_rank_penalty * PENALTY_SCALE if preferences else 0.0
-    return (assessment.fit_score or 0.0) - (lower if is_internship(job) else 0.0)
+    return assessment.fit_score - (lower if is_internship(job) else 0.0)
 
 
 def _measure(
