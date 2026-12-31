@@ -234,7 +234,10 @@ def _lost_parts(event: Any) -> set[str]:
     It leaves such a part out and only notes it. "Until midnight" written as 24:00 then has no
     length, and a class with an odd last day is held once.
     """
-    return {str(name).upper() for name, _ in getattr(event, "errors", [])} & _WHEN
+    lost = {str(name).upper() for name, _ in getattr(event, "errors", [])} & _WHEN
+    if "DTEND" in event or "DURATION" in event:  # the other of the two says how long it lasts
+        lost -= {"DTEND", "DURATION"}
+    return lost
 
 
 def _tell_apart(events: list[Any]) -> None:

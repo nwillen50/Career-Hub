@@ -227,6 +227,11 @@ def test_an_old_event_that_ended_oddly_gives_no_warning() -> None:
     assert len(read.busy(MONDAY, NEXT_MONDAY)) == 1 and not read.unread
 
 
+def test_an_empty_duration_beside_a_good_end_gives_no_warning() -> None:
+    read = calendar("UID:a\nDTSTART:20270105T150000Z\nDTEND:20270105T160000Z\nDURATION:", OTHER)
+    assert len(read.busy(MONDAY, NEXT_MONDAY)) == 2 and not read.unread
+
+
 def test_the_message_names_the_row_with_the_open_quote_and_whole_quotes_are_fine(
     session: Session, tmp_path: Path
 ) -> None:
