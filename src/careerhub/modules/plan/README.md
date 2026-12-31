@@ -42,3 +42,7 @@ Security > Calendars. Career Hub reads only each event's start, end, all-day fla
 status (never the title, notes, place, link, or attendees), skips events marked free and cancelled
 ones, and falls back to your `.ics` files with a clear message if access is denied. Mac only. See
 [ADR-0040](../../../../docs/decisions/0040-apple-calendar.md).
+
+Over several weeks (CH-352): a block stays, and an Interested job keeps its place, while any posting of the job is open. A kept
+deadline is shown by the date the posting states, whatever your timezone is now. When the week's time is too short for a message
+and its application, the application goes first.

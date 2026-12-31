@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import utcnow
+from careerhub.core.models import Job, utcnow
 from careerhub.core.settings import Settings, load_settings
 from careerhub.modules.plan import WeekPlan, suggest_week
 from careerhub.modules.plan.ics import IcsError
@@ -27,6 +27,7 @@ from careerhub.modules.plan.kept import (
     minutes_done_this_week,
     progress,
 )
+from careerhub.modules.plan.weekly import stated_due
 from careerhub.profile.files import load_preferences
 
 
@@ -115,12 +116,12 @@ def suggest(session: Session, now: datetime) -> WeekPlan:
 
 
 def _block_view(
-    title: str, start: datetime, end: datetime, due: datetime | None, zone: ZoneInfo
+    title: str, start: datetime, end: datetime, due: date | None, zone: ZoneInfo
 ) -> tuple[date, BlockView]:
     """Return a block's day and how it is shown, in the user's timezone."""
     minutes = int((end - start).total_seconds() // 60)
     start, end = start.astimezone(zone), end.astimezone(zone)
-    due_day = due.astimezone(zone).strftime("%a %b %d") if due else None
+    due_day = due.strftime("%a %b %d") if due else None
     view = BlockView(start.strftime("%H:%M"), end.strftime("%H:%M"), title, minutes, due_day)
     return start.date(), view
 
@@ -133,12 +134,14 @@ def _by_day(blocks: list[tuple[date, BlockView]]) -> list[DayView]:
     return [DayView(day.strftime("%A, %b %d"), days[day]) for day in sorted(days)]
 
 
-def _kept_view(kept: list[KeptBlock], zone: ZoneInfo) -> PlanView:
+def _kept_view(session: Session, kept: list[KeptBlock], zone: ZoneInfo) -> PlanView:
     """Arrange the plan the user kept, with what is done."""
     views = []
     for item in kept:
         block = item.block
-        day, view = _block_view(block.title, block.starts_at, block.ends_at, block.due, zone)
+        job = session.get(Job, block.job_id) if block.job_id is not None else None
+        due = stated_due(block, job, zone)
+        day, view = _block_view(block.title, block.starts_at, block.ends_at, due, zone)
         state = "tracker" if item.from_tracker else item.state
         views.append((day, replace(view, block_id=block.id, state=state)))
     return PlanView(days=_by_day(views), progress=progress(kept))
@@ -151,7 +154,7 @@ def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
     zone = ZoneInfo(settings.timezone)
     kept = kept_blocks(session, now)
     if kept:
-        return _kept_view(kept, zone)
+        return _kept_view(session, kept, zone)
     preferences = load_preferences()
     budget = preferences.weekly_time_budget_hours if preferences else 5.0
     sources = sources_used(settings)
@@ -163,7 +166,16 @@ def gather_plan(session: Session, now: datetime | None = None) -> PlanView:
             sources=sources,
             problems=[f"A calendar file could not be read, so no plan was made: {error}"],
         )
-    blocks = [_block_view(b.task.title, b.start, b.end, b.task.due, zone) for b in plan.blocks]
+    blocks = [
+        _block_view(
+            b.task.title,
+            b.start,
+            b.end,
+            b.task.due.astimezone(zone).date() if b.task.due else None,
+            zone,
+        )
+        for b in plan.blocks
+    ]
     return PlanView(
         days=_by_day(blocks),
         unplaced=[f"{item.task.title} ({item.reason})" for item in plan.unplaced],

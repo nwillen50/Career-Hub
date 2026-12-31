@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Job, PlanBlock
-from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, open_posting
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
 from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.plan.weekly import WeekPlan
@@ -85,7 +85,7 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
     gone = set(settled)  # not interested, posting closed, hidden, or applied already
     for job in session.scalars(select(Job).where(Job.id.in_(ids))):
         company[job.id] = job.company_id
-        if job.status == "closed":
+        if open_posting(session, job) is None:
             gone.add(job.id)
     # Hidden by the user's rules since, unless they chose the job, perhaps in another source's
     # posting of it (CH-347).

@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
 from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock, utcnow
-from careerhub.modules.jobs.applications import TO_APPLY_STATUSES
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, open_posting
 from careerhub.modules.jobs.reactions import settled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
@@ -101,6 +101,15 @@ def plan_week(
         return task.due is None, due, not task.chosen, -task.priority
 
     chosen_first = sorted(tasks, key=lambda task: (not task.chosen, *urgency(task)))
+    # A message mustn't take the time that its own application needs (CH-352).
+    needs = {task.job_id: task.minutes for task in tasks if task.kind == "apply"}
+    too_much = [
+        task
+        for task in chosen_first
+        if task.kind == "outreach"
+        and task.minutes <= budget_minutes < task.minutes + needs.get(task.job_id, 0)
+    ]
+    chosen_first = [*(task for task in chosen_first if task not in too_much), *too_much]
     picked: list[PlanTask] = []
     for task in chosen_first:
         if sum(t.minutes for t in picked) + task.minutes <= budget_minutes:
@@ -308,7 +317,7 @@ def build_tasks(
         # One message covers every job at the company: keep the one that is due first, among those
         # that can still be sent in time.
         other = outreach.get(job.company_id)
-        if other is None or _message_order(task, now) < _message_order(other, now):
+        if other is None or _message_order(task, now, free) < _message_order(other, now, free):
             other, task = task, other or task
         # It serves the job the user chose too, so it keeps that job's place in the week.
         outreach[job.company_id] = replace(other, chosen=other.chosen or task.chosen)
@@ -316,23 +325,41 @@ def build_tasks(
     return tasks
 
 
+def stated_due(block: PlanBlock, job: Job | None, zone: tzinfo) -> date | None:
+    """Return the day a kept block is due, by the date its posting states.
+
+    The saved time is the end of that day where the user was, which is the next day further east
+    (CH-352). A message is due the day before.
+    """
+    due = _deadline(job.structured_fields, UTC) if job is not None else None
+    if due is None:
+        return block.due.astimezone(zone).date() if block.due else None
+    return due.date() - timedelta(days=block.kind == "outreach")
+
+
 def _chosen_jobs(session: Session) -> list[Job]:
-    """Return the open jobs in the Tracker that the user still has to apply to."""
-    return list(
-        session.scalars(
-            select(Job)
-            .join(Application, Application.job_id == Job.id)
-            .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed")
-            .order_by(Job.id)
-        )
+    """Return the open jobs in the Tracker that the user still has to apply to.
+
+    When only the tracked posting closed, another open one of the job stands for it (CH-352).
+    """
+    tracked = session.scalars(
+        select(Job)
+        .join(Application, Application.job_id == Job.id)
+        .where(Application.status.in_(TO_APPLY_STATUSES))
+        .order_by(Job.id)
     )
+    standing = (open_posting(session, job) for job in tracked)
+    return list(dict.fromkeys(job for job in standing if job is not None))
 
 
-def _message_order(task: PlanTask, now: datetime) -> tuple[int, float]:
+def _message_order(
+    task: PlanTask, now: datetime, free: Sequence[Interval] | None = None
+) -> tuple[int, float]:
     """Sort key for a company's possible messages: due soonest, then no deadline, then too late."""
     if task.due is None:
         return 1, 0.0
     late = task.due - timedelta(minutes=task.minutes) <= now
+    late = late or not _in_time(task.due, task.minutes, free)  # 21:30, with work until 21:00
     return (2 if late else 0), task.due.timestamp()
 
 
