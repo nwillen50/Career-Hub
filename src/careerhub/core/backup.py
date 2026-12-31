@@ -52,6 +52,10 @@ def list_backups(folder: Path | None = None) -> list[Path]:
     return sorted(p for p in folder.iterdir() if _NAME.match(p.name) and p.stat().st_size > 0)
 
 
+class BackupExistsError(FileExistsError):
+    """Another run made a backup in the same second, so there is one."""
+
+
 def backup_database(
     engine: Engine,
     keep: int = 7,
@@ -65,7 +69,7 @@ def backup_database(
     stamp = (now or utcnow()).strftime("%Y%m%dT%H%M%SZ")
     target = folder / f"careerhub-{stamp}.db"
     if target.exists():
-        raise FileExistsError(f"A backup named {target.name} already exists.")
+        raise BackupExistsError(f"A backup named {target.name} already exists.")
     for left in [path for path in folder.iterdir() if _PARTIAL.match(path.name)]:
         left.unlink()  # from a backup that was killed partway
     partial = target.with_name(target.name + ".partial")
