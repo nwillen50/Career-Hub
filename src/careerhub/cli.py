@@ -76,7 +76,7 @@ from careerhub.modules.jobs import (
 )
 from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import BOARD_HOSTS, board_at, track_company
-from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
+from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards, how_to_add
 from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.manual import (
@@ -991,6 +991,7 @@ def _find_boards(session: Session, client: httpx.Client | None = None) -> int:
             f"Unsure about {name}: a {hit.kind} board {hit.token!r} answered, "
             "but it doesn't name them."
         )
+        print(how_to_add(name, hit))
     if report.missed:
         print("No board found for: " + ", ".join(report.missed))
     if report.unanswered:
@@ -1462,12 +1463,16 @@ def _sources_add(
 
 def _board_name(kind: str, url: str) -> str | None:
     """Return the company's name in a board's address, also from an embedded board or one job."""
-    hit = board_at(url)
+    parts = urlparse(url if "//" in url else f"https://{url}")
+    folders = [part for part in parts.path.split("/") if part]
+    whole = f"https://{(parts.hostname or '').lower()}/{'/'.join(folders)}"
+    hit = board_at(f"{whole}?{parts.query}" if parts.query else whole)
     if hit is not None:
         return hit.token if hit.kind == kind else None
-    last = urlparse(url).path.strip("/").split("/")[-1]
-    known_site = request_host(url) in BOARD_HOSTS
-    return last if re.fullmatch(r"[A-Za-z0-9_-]+", last) and not known_site else None
+    # One the page reader has no pattern for: a name of one letter, or the system's own API.
+    if not folders or (request_host(whole) in BOARD_HOSTS and len(folders) > 1):
+        return None
+    return folders[-1] if re.fullmatch(r"[A-Za-z0-9_-]+", folders[-1]) else None
 
 
 def _ingest(

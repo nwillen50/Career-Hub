@@ -24,7 +24,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.find_boards import BoardHit, find_boards
+from careerhub.modules.jobs.find_boards import BoardHit, find_boards, how_to_add
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.never import is_never_requested, request_host
 from careerhub.modules.jobs.robots import Robots, parse_robots
@@ -294,7 +294,7 @@ def track_company(
         target.enabled = True
         target.matched_on = None  # followed on purpose now, so "disable --matched-on" leaves it
         lines.append(f"{target.name} was already in your list; it is followed now.")
-    if (target.board_kind, target.board) in rejected_boards(session):
+    if (company_key(target.name), target.board_kind, target.board) in rejected_boards(session):
         lines.append(f"You rejected its board {target.board!r}, so another one is looked for.")
         target.board_kind = target.board = None
     if target.board:
@@ -324,6 +324,7 @@ def track_company(
         lines.append(f"Found a {hit.kind} board {hit.token!r} ({note}).")
     for _, hit in report.uncertain:
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")
+        lines.append(how_to_add(target.name, hit))
     if report.missed:
         lines.append("No board found. You can still paste single jobs with hub add-job.")
     if report.unanswered:

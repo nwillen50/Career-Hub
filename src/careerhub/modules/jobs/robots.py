@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, urlsplit
 
 
 @dataclass(frozen=True)
@@ -23,14 +23,16 @@ class Robots:
         """Say whether `url` may be fetched."""
         parts = urlsplit(url)
         path = _same_spelling((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+        path = path.replace("*", "%2A").replace("$", "%24")  # here they are only characters
         found = [(len(pattern), allow) for pattern, allow in self.rules if _matches(pattern, path)]
         return max(found, default=(0, True))[1]  # the longest; True is more than False
 
 
 def parse_robots(text: str, program: str) -> Robots:
     """Return the rules of `text` for `program`, or those for "*" if it isn't named."""
-    groups: dict[str, list[tuple[str, bool]]] = {}
-    names: list[str] = []
+    ours: dict[str, list[tuple[str, bool]]] = {program.lower(): [], "*": []}
+    named: set[str] = set()  # of those two, the ones this file has a group for
+    group: set[str] = set()  # ...and the ones the rules being read are for
     in_rules = False
     for line in re.split(r"\r\n|\r|\n", text.lstrip("\ufeff")):
         key, colon, value = line.partition("#")[0].partition(":")
@@ -39,26 +41,39 @@ def parse_robots(text: str, program: str) -> Robots:
             continue
         if key == "user-agent":
             if in_rules:
-                names, in_rules = [], False
-            names.append(value.split("/")[0].strip().lower())
-            groups.setdefault(names[-1], [])
+                group, in_rules = set(), False
+            if (name := value.split("/")[0].strip().lower()) in ours:
+                group.add(name)
+                named.add(name)
         elif key in ("allow", "disallow"):
             in_rules = True
-            if value:  # an empty "Disallow:" forbids nothing
-                for name in names:
-                    groups[name].append((_same_spelling(value), key == "allow"))
-    return Robots(tuple(groups.get(program.lower(), groups.get("*", []))))
+            if value and group:  # an empty "Disallow:" forbids nothing
+                rule = (_same_spelling(value), key == "allow")
+                for name in group:
+                    ours[name].append(rule)
+    return Robots(tuple(ours[program.lower() if program.lower() in named else "*"]))
+
+
+_ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
+#: Characters that mean the same written out or as "%7E". Any other escape is a character of its own:
+#: "%2F" is no "/", and "%2A" no wildcard.
+_PLAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 
 def _same_spelling(path: str) -> str:
-    """Spell a path one way: "%7Ejane" and "~jane" are the same."""
-    return quote(unquote(path), safe="/?&=*$:;,+@!~'()[]")
+    """Spell a path one way: "%7Ejane" is "~jane", and "caf\u00e9" is "caf%C3%A9"."""
+
+    def escape(found: re.Match[str]) -> str:
+        char = chr(int(found[1], 16))
+        return char if char in _PLAIN else f"%{found[1].upper()}"
+
+    return _ESCAPE.sub(escape, quote(path, safe="%/?&=*$:;,+@!~'()[]"))
 
 
 def _matches(pattern: str, path: str) -> bool:
     """Say whether a pattern fits the start of `path`: "*" is any text, a last "$" the end."""
     whole = pattern.endswith("$")
-    pieces = pattern.removesuffix("$").split("*")
+    pieces = pattern.removesuffix("$").replace("$", "%24").split("*")
     if not path.startswith(pieces[0]):
         return False
     at = len(pieces[0])

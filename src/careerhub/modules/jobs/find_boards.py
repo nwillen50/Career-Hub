@@ -12,13 +12,15 @@ never in the nightly run.
 from __future__ import annotations
 
 import re
+import shlex
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy.orm import Session
 
+from careerhub.core.names import company_key
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.sources import propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
@@ -116,6 +118,18 @@ def candidate_tokens(name: str) -> list[str]:
     return seen[:MAX_TOKENS]
 
 
+def _texts(body: object) -> Iterator[str]:
+    """Return every text in a board's answer, each on its own."""
+    if isinstance(body, str):
+        yield body
+    elif isinstance(body, dict):
+        for value in body.values():
+            yield from _texts(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _texts(value)
+
+
 def _mentions(body: object, name: str) -> bool:
     """Say whether the board's answer names the company (every distinctive word, whole words).
 
@@ -126,7 +140,7 @@ def _mentions(body: object, name: str) -> bool:
     if not words:
         return False
     # Not in an address: that holds the name we guessed, whoever's board it is (CH-357).
-    text = re.sub(r"https?://\S+", " ", str(body)).lower()
+    text = re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(body))).lower()
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
 
 
@@ -158,6 +172,14 @@ def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | 
     return BoardHit(kind, token, _mentions(jobs, name))
 
 
+def how_to_add(name: str, hit: BoardHit) -> str:
+    """Say how to use a board that Career Hub isn't sure about."""
+    return (
+        f"  Look at {hit.url}. If it is theirs: hub sources add {hit.kind} "
+        f"{shlex.quote(name)} {hit.url}"
+    )
+
+
 def find_boards(
     session: Session,
     targets: list[Target],
@@ -176,7 +198,8 @@ def find_boards(
     report = FindReport()
     rejected = rejected_boards(session)
     for target in targets:
-        if target.enabled and (target.board_kind, target.board) in rejected:
+        mine = (company_key(target.name), target.board_kind, target.board)
+        if target.enabled and mine in rejected:
             target.board_kind = target.board = None  # the user said it is another company's
     todo = [t for t in targets if t.enabled and not t.board and not t.unsupported_ats]
     if todo:
@@ -206,7 +229,7 @@ def find_boards(
         try:
             for token in candidate_tokens(target.name):
                 for kind in BOARD_URLS:
-                    if (kind, token) in rejected:
+                    if (company_key(target.name), kind, token) in rejected:
                         continue
                     if not first:
                         sleep(REQUEST_DELAY_SECONDS)

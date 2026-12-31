@@ -230,6 +230,13 @@ _CITY_STATE = re.compile(r"([A-Z][\w.' -]{2,30}), ([A-Z]{2})\b")
 _TRACKING = re.compile(r"(?:utm_\w+|gh_src|lever-(?:source|origin)\w*|fbclid|gclid)", re.IGNORECASE)
 
 
+#: "#job-102" and "#48213" are jobs on a page that lists several; "#section-2" is a place on one.
+_JOB_ANCHOR = re.compile(
+    r"^(?!:~:)(?=.*\d)(?:.*(?:job|position|role|opening|vacanc|posting|req)|\W*\d{3,}$)",
+    re.IGNORECASE,
+)
+
+
 def _without_tracking(url: str) -> str:
     """Return `url` without its tracking parts, to compare two links to one page.
 
@@ -241,7 +248,7 @@ def _without_tracking(url: str) -> str:
     kept = [
         part for part in query.split("&") if part and not _TRACKING.fullmatch(part.split("=")[0])
     ]
-    numbered = re.search(r"\d", place) and not place.startswith(":~:")  # ":~:" marks some text
+    numbered = _JOB_ANCHOR.search(place)
     page = f"#{place}" if place.startswith(("/", "!")) or numbered else ""
     return "?".join((address.rstrip("/"), "&".join(kept))) + page
 

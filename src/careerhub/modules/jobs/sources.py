@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source, utcnow
+from careerhub.core.names import company_key
 
 
 class SourceNotApproved(Exception):
@@ -97,11 +98,15 @@ def list_sources(session: Session) -> list[Source]:
     return list(session.scalars(select(Source).order_by(Source.id)))
 
 
-def rejected_boards(session: Session) -> set[tuple[str | None, str | None]]:
-    """Return the (kind, board name) of the boards the user rejected.
+def rejected_boards(session: Session) -> set[tuple[str, str | None, str | None]]:
+    """Return the (company, kind, board name) of the boards the user rejected for a company.
 
-    A company they were found for has no board yet: the right one can still be looked for (CH-357).
+    That company has no board yet: the right one can still be looked for (CH-357). A board that is
+    also there under another address, and not rejected there, is not one of them.
     """
-    rows = session.scalars(select(Source).where(Source.status == "rejected"))
-    found = {(row.kind, (row.config or {}).get("board")) for row in rows}
-    return {(kind, board) for kind, board in found if board}
+    rejected, kept = set(), set()
+    for row in session.scalars(select(Source)):
+        if board := (row.config or {}).get("board"):
+            key = (company_key(row.name), row.kind, board)
+            (rejected if row.status == "rejected" else kept).add(key)
+    return rejected - kept
