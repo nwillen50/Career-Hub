@@ -147,6 +147,6 @@ no credit)`, `HTTP 404 (model id unknown)`, `HTTP 429/529 (busy)`, or `request f
 Never a key, prompt, or reply body. The nightly report ("fell back past a model") and the log
 (`logs/careerhub.log` in the data folder, written by `hub nightly`, `refresh`, `--catch-up`, and `hub web`) use it.
 
-`Router.turned_away` names the providers that refused the user (401, 403, 404, no credit, a free quota of zero). Only the user can put that
+`Router.turned_away` names the providers that refused the user (401, 404, no credit, a free quota of zero, or 403 for two different requests). Only the user can put that
 right, so a night in which they stopped all reading or all scoring is a failed one, and a question says to run `hub models check`
 (CH-353). A local model whose `preset_overrides` give a `base_url` is looked for there, by its `/models` list.
