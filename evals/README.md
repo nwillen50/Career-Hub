@@ -77,5 +77,6 @@ runs when you press the button. About 30 labeled postings make the numbers mean 
 `ranking/pairs.yaml` holds made-up pairs of postings that differ in one way (`close`: scores within
 `points` of each other, for a skill the profile does not list; `a_higher`: `a` leads `b` by at
 least `points`, for pay). `careerhub.modules.jobs.rank_pairs.run_pair_eval` scores both sides in a
-scratch in-memory database and reports each gap. Run it with real models after any change to the
+scratch in-memory database and reports each gap. The model also gets your preferences and accepted resume
+facts, as at night, so the pay pair is only fair with a minimum pay between its two (CH-346). Run it with real models after any change to the
 scoring prompt or rubric.
