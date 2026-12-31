@@ -8,8 +8,8 @@ then a few settings:
 - ``busy_timeout`` so a second process waits briefly instead of failing at once
 - SQLCipher's own logging off, so a wrong key doesn't print to the terminal
 
-Connections are opened and closed one at a time (CH-293): the SQLite inside SQLCipher 4.12 (3.51.1)
-can freeze the whole process when one thread closes a connection while another opens one.
+Connections are opened and closed one at a time (CH-293): SQLite 3.51.1 could freeze the whole
+process when one thread closed a connection while another opened one. Later ones may too.
 
 Typical use::
 
@@ -56,7 +56,7 @@ _PRIVATE_FILE_MODE = 0o600
 _OPENING_OR_CLOSING = threading.RLock()
 
 
-class _Connection(sqlcipher3.Connection):
+class _Connection(sqlcipher3.Connection):  # type: ignore[misc]  # the package has no types
     """A connection that is never closed while another one is being opened."""
 
     def close(self) -> None:

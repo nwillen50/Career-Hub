@@ -17,7 +17,7 @@ and Alembic on macOS, without asking users to compile anything.
 
 ## Decision
 
-- Use **SQLCipher** through the **`sqlcipher3-wheels`** package, which ships prebuilt wheels.
+- Use **SQLCipher** through the **`sqlcipher3-wheels`** package, which ships prebuilt wheels (since CH-358: `sqlcipher3`, below).
 - Use **SQLAlchemy 2.x** for data access and **Alembic** for migrations, with Alembic's batch mode
   for column changes (SQLite's way of altering tables).
 - Open connections through a small factory that sets the key with `PRAGMA key` on every new
@@ -81,3 +81,16 @@ stops and says what to do. Before, it made a new, empty database (a restore stop
 enough), and each night's backup of it then pushed out a good one. Pruning also keeps the last backup of
 each of the last `backup_keep` days, so runs by hand in one day don't push out the older days. The
 switch-over that `hub backup restore` prints is one command that copies first.
+
+## Amendment (CH-358, Dec 31, 2026): the original package, for a fixed SQLite
+
+SQLite 3.51.3 fixed the "WAL-reset" bug (https://sqlite.org/news.html, March 2026): in WAL mode, a write and a checkpoint at the same
+moment can, rarely, lose pages without an error. Versions from 3.7.0 to 3.51.2 have it. Career Hub uses WAL mode with several programs
+at once, and `sqlcipher3-wheels` 0.5.7, its last release, bundles 3.51.1.
+
+- We use **`sqlcipher3`** instead, the project that package was made from. It now ships wheels for the same Macs and Python versions.
+- Locked at 0.6.4 (SQLite 3.53.4, SQLCipher 4.19.0), out since October, not the newest, which is days old.
+- The file format is the same. Databases and backups were opened and written in both directions between the two, with SQLite's and
+  SQLCipher's integrity checks passing, so going back is possible too.
+  That check was made by hand on Dec 31, on Linux: databases stay out of this repository, so no old file is kept for a test.
+- `tests/core/test_sqlite_version.py` fails for an SQLite with the bug.
