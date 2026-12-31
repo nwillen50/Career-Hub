@@ -37,7 +37,8 @@ class ProviderError(Exception):
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
     provider's name; it defaults to the message. `status` is the HTTP status code when the
     provider replied at all (the router waits and retries once on 429). `out_of_credit` marks an
-    empty account, which no waiting will help, and `day_used_up` one whose daily quota is gone.
+    empty account (or a model with no free quota), which no waiting will help, and `day_used_up` one
+    whose daily quota is gone.
     """
 
     out_of_credit = False
@@ -143,6 +144,18 @@ def _says_day_used_up(reply: httpx.Response) -> bool:
         return False
 
 
+def _says_no_quota(reply: httpx.Response) -> bool:
+    """Say whether a 429 means a quota of zero, as Google's does for a model with no free tier.
+
+    "limit: 0" stands in its message. Taken for a day that is used up, the postings waited for a
+    tomorrow that never helps (CH-353).
+    """
+    try:
+        return re.search(r"\blimit: 0(?![\d.]*[1-9])", reply.json()["error"]["message"]) is not None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def _says_bad_key(reply: httpx.Response) -> bool:
     """Say whether a 400 means a wrong key, as Google's does (only its code is read)."""
     try:
@@ -195,10 +208,13 @@ class _HttpProvider:
             status = reply.status_code
             if status == 400 and _says_bad_key(reply):
                 status = 401  # so it is told, and treated, as any other rejected key
+            no_quota = status == 429 and _says_no_quota(reply)
             reason = f"HTTP {status} (no credit)" if no_credit else describe_status(status)
+            if no_quota:
+                reason = "HTTP 429 (no free quota for this model with this key; use another)"
             problem = ProviderError(f"{self.name}: {reason}", reason, status)
-            problem.out_of_credit = no_credit
-            problem.day_used_up = status == 429 and _says_day_used_up(reply)
+            problem.out_of_credit = no_credit or no_quota
+            problem.day_used_up = status == 429 and not no_quota and _says_day_used_up(reply)
             raise problem
         try:
             data: dict[str, Any] = reply.json()

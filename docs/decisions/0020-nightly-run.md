@@ -45,6 +45,12 @@ rubric or list of models is asked at once. An outage, a quota or the budget neve
 is left as it was: a job that was never read can't be ranked at all, and reading usually costs
 nothing. It is never given up for good, because a model that has a bad week may recover.
 
+**Changed Dec 31, 2026 (CH-353): a night every model refused has failed.** When there were jobs to read or to score, none could be,
+and every model on that route refused the user (a rejected key, an empty account, a model id that doesn't exist), the run is `failed`.
+The sources, the page and the backup are as before. Such a night was `succeeded`, so the icon and the morning notification said
+nothing, and it could go on for weeks. An outage, a daily quota and the budget don't count: they pass by themselves.
+A resume or transcript that no model can read waits like a job (CH-319), with its tries in `document-tries.json`.
+
 ## Evidence
 
 `tests/test_pipeline.py`: the whole pipeline against a mock Greenhouse board and a mock local model

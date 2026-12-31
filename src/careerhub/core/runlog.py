@@ -73,6 +73,8 @@ def why_it_failed(run: RunLog) -> str | None:
         return CUT_OFF
     if run.error_summary == "FetchError":
         return "No job board could be read. The Mac may have been offline."
+    if run.error_summary == "ModelsRefused":
+        return "Your models refused every job: a key, an account or a model's name needs attention."
     return run.error_summary or "The last run failed."
 
 

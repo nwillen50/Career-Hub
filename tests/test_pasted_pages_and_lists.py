@@ -90,7 +90,7 @@ def test_usernames_on_a_pasted_page_are_not_sent(env: Any, line: str, username: 
     with session_factory(env[0])() as session:
         session.add(Person(full_name="Priya Raman"))
         job = _paste(session, f"Build models.\n{line}")
-        model = FakeProvider("free", replies=["{}"], trains_on_data=True)
+        model = FakeProvider("free", replies=['{"level": "entry"}'], trains_on_data=True)
         read_posting(session, Router([model]), job, ["free"])
     assert "Build models." in model.requests[0].prompt
     assert username not in model.requests[0].prompt

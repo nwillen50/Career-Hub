@@ -222,7 +222,7 @@ def test_the_evals_remove_your_contacts_too(session: Session) -> None:
     doc = ProfileDoc(name="Maya Thornton", about="My friend Priya Raman can refer me.")
     rubric = _rubric("10 if Priya Raman is there")
     posting = {"company": "Acme", "title": "Engineer", "text": "Ask Priya Raman."}
-    model = FakeProvider("m", replies=["{}", SCORE] * 3)
+    model = FakeProvider("m", replies=['{"level": "entry"}', SCORE] * 3)
     case = LabeledPosting(id="a", label="great", reason="x", **posting)
     rest = (HardConstraints(), ["m"], ["m"])
     report = run_ranking_eval(session, Router([model]), [case], doc, rubric, *rest)
@@ -243,7 +243,7 @@ def test_a_labeled_copy_of_a_page_is_cleaned_of_people_you_added_since(session: 
     session.commit()
     labels = load_labels()
     assert labels and "Omar Haddad" in labels[0].text
-    free = FakeProvider("free", replies=["{}"])
+    free = FakeProvider("free", replies=['{"level": "entry"}'])
     router = Router([free, FakeProvider("s", replies=[SCORE])])
     rest = (HardConstraints(), ["free"], ["s"])
     run_ranking_eval(session, router, labels, ProfileDoc(name="Maya"), _rubric("d"), *rest)

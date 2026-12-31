@@ -76,10 +76,10 @@ from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tailoring import tailor_job
 from careerhub.modules.jobs.targets import TargetsError, load_targets
 from careerhub.modules.jobs.todo import jobs_to_prepare
-from careerhub.modules.jobs.tries import Postponed
+from careerhub.modules.jobs.tries import Postponed, limited_document_tries
 from careerhub.profile.changes import check
 from careerhub.profile.eligibility import Eligibility, eligibility_from
-from careerhub.profile.extract import EducationFact
+from careerhub.profile.extract import EducationFact, file_sha256
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
 from careerhub.profile.facts import accepted_facts, education_in
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
@@ -110,6 +110,8 @@ class NightlyReport:
     #: Things that happened on purpose that the user should see, e.g. "Acme: all 7 jobs closed".
     notes: list[str] = field(default_factory=list)
     cache_pruned: int = 0
+    #: What no job could be ("read" or "scored"), because every model refused the user's key.
+    turned_away: str | None = None
     shortlist_path: str | None = None
 
     def summary(self) -> str:
@@ -131,6 +133,10 @@ class NightlyReport:
         lines += [f"Note: {note}" for note in self.notes]
         lines += [f"Problem: {problem}" for problem in self.problems]
         return "\n".join(lines)
+
+
+class ModelsRefused(Exception):
+    """Every model that reads or scores jobs refused the key, the account or the model's name."""
 
 
 def _reason(error: Exception) -> str:
@@ -213,6 +219,8 @@ def _execute(
             _run(session, engine, store, settings, client, report, run.id, light)
             if report.sources_failed and not report.sources_ok:
                 raise FetchError("every approved source failed")
+            if report.turned_away and not light:
+                raise ModelsRefused(f"no job could be {report.turned_away}")
         except Exception as caught:
             error = caught
             session.rollback()  # a failed write leaves the session unusable until this
@@ -411,6 +419,7 @@ def _understand_and_rank(
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()
     step = "reading"
+    asked: Counter[str] = Counter()  # how often no model could answer, by step
     failures = postponed = tomorrow = unread_pages = 0
     # A refresh scores nothing, so it must not use up the reason to score again (CH-285).
     scoring = readiness.on and not light
@@ -485,6 +494,7 @@ def _understand_and_rank(
         except DailyLimitReached:  # nothing went wrong with the job (CH-320)
             tomorrow += 1
         except (ValidationFailed, ScoringError, ProviderError):
+            asked[step] += 1
             failures += 1
         except Postponed:
             postponed += 1
@@ -492,6 +502,18 @@ def _understand_and_rank(
             session.rollback()
             _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
+    # A night in which every model turned us away looked like any other (CH-353).
+    for step, routes, done in (
+        ("reading", extract_routes, report.extracted),
+        ("scoring", score_routes, report.scored),
+    ):
+        if asked[step] and not done and setup.router.turned_away.issuperset(routes):
+            report.turned_away = "read" if step == "reading" else "scored"
+            report.problems.append(
+                f"no job could be {report.turned_away}: every model refused the request over "
+                "its key, its account or its name (hub models check says which)"
+            )
+            break
     if unread_pages:
         report.notes.append(
             f"{unread_pages} jobs you pasted wait until your own name is in profile.md, "
@@ -549,8 +571,14 @@ def _extract_profile_facts(
         if path is None:
             continue
         try:
-            if extract_profile_and_save(session, setup.router, kind, path, doc, routes):  # type: ignore[arg-type]
-                report.profile_facts += 1
+            with limited_document_tries(kind, file_sha256(path), setup.router.models(routes)):
+                if extract_profile_and_save(session, setup.router, kind, path, doc, routes):  # type: ignore[arg-type]
+                    report.profile_facts += 1
+        except Postponed:
+            report.problems.append(
+                f"the {kind} could not be read on several nights; it is tried again within a week, "
+                "or once the file changes"
+            )
         except BudgetExceeded:
             if any(_costs_nothing(settings, route) for route in routes):
                 report.problems.append(f"the {kind} could not be read into facts")

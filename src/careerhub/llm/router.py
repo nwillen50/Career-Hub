@@ -79,6 +79,10 @@ class RateLimit:
 _REQUEST_SPECIFIC = frozenset({400, 413, 422})
 
 
+#: A rejected key, one that may not use the model, and a model id that doesn't exist.
+_USER_MUST_ACT = frozenset({401, 403, 404})
+
+
 def blames_request(error: ProviderError) -> bool:
     """Say whether `error` is probably about this one request (too long, blocked, no text)."""
     if error.out_of_credit:  # Anthropic says so with a 400
@@ -157,6 +161,9 @@ class Router:
         self._quota_day: dict[str, datetime] = {}
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
         self.skipped: list[str] = []
+        #: Providers that turned the user away: a rejected key, an empty account, a model that isn't
+        #: there. Only the user can put that right (CH-353).
+        self.turned_away: set[str] = set()
         self._providers: dict[str, Provider] = {}
         for provider in providers:
             if provider.name in self._providers:
@@ -291,6 +298,8 @@ class Router:
         try:
             return provider.complete(request)
         except ProviderError as error:
+            if error.out_of_credit or error.status in _USER_MUST_ACT:
+                self.turned_away.add(provider.name)
             if self._costs is not None:
                 try:
                     if isinstance(error, UnusableReply):  # no answer, but its tokens were billed

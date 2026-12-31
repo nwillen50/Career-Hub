@@ -231,6 +231,21 @@ def fitted(text: str, limit: int = MAX_POSTING_CHARS) -> str:
     return f"{text[: limit - _KEPT_END - len(gap)]}{gap}{text[-_KEPT_END:]}"
 
 
+class _Reading(JobFields):
+    """An answer that says something about at least one field (CH-353).
+
+    "{}" and '{"job": {...}}' are valid as `JobFields`, with every fact unknown. Saved like that, a
+    senior job passed the filters, and was never read again.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _says_something(cls, answer: Any) -> Any:
+        if isinstance(answer, dict) and not cls.model_fields.keys() & answer.keys():
+            raise ValueError("the answer has none of the fields asked for, at its top level")
+        return answer
+
+
 def build_request(job: Job, company_name: str) -> LLMRequest:
     """Build the model request for one posting (tier PUBLIC; essential for the shortlist)."""
     text = fitted(job.raw_text or "")
@@ -252,7 +267,8 @@ def extract_fields(
     `company` defaults to the job's company; evals pass it for jobs that aren't saved.
     """
     name = company if company is not None else job.company.name
-    return complete_validated(router, build_request(job, name), JobFields, routes=routes)
+    read = complete_validated(router, build_request(job, name), _Reading, routes=routes)
+    return JobFields.model_validate(read.model_dump())
 
 
 def _repair_deadline(session: Session, job: Job) -> None:

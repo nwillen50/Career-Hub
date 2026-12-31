@@ -90,6 +90,20 @@ def ollama_is_running(client: httpx.Client | None = None) -> bool:
         return False
 
 
+def is_running(
+    preset: Preset, settings: Settings, local_running: Callable[[], bool] = ollama_is_running
+) -> bool:
+    """Say whether a local preset's server answers, at the address the user gave it, if any."""
+    override = settings.preset_overrides.get(preset.name)
+    if override is None or override.base_url is None:
+        return local_running()
+    try:  # LM Studio and others have no "/api/tags", but every one of them lists its models
+        reply = httpx.get(f"{override.base_url.rstrip('/')}/models", timeout=1.0)
+        return reply.status_code == 200
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+
+
 @dataclass(frozen=True)
 class CatalogSetup:
     """Settings with active presets and default routes added, and the reason for each route."""
@@ -116,7 +130,7 @@ def _sum(preset: Preset) -> float:
     return (preset.input_per_mtok or 0) + (preset.output_per_mtok or 0)
 
 
-def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
+def apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
     """Turn a preset into a provider setting, with the user's overrides applied."""
     override = settings.preset_overrides.get(preset.name)
     values = {
@@ -224,12 +238,12 @@ def with_catalog(
         if preset.name in taken:
             continue  # the user's own entry with this name wins
         active = (
-            local_running()
+            is_running(preset, settings, local_running)
             if preset.kind == "local"
             else bool(store.get(api_key_name(preset.name)))
         )
         if active:
-            added.append(_apply_overrides(preset, settings))
+            added.append(apply_overrides(preset, settings))
     providers = [*settings.providers, *added]
     routes = dict(settings.model_routes)
     reasons: dict[str, str] = {task: "set in settings" for task in routes}

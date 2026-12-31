@@ -157,6 +157,12 @@ def ask(
             False, "That model is not allowed to see personal data. Check `hub models routes`."
         )
     except (ProviderError, ValidationFailed):
+        if router.turned_away.issuperset(routes):
+            return Answer(
+                False,
+                "Your model refused the request: its key, its account or its name needs attention. "
+                "Run hub models check to see which.",
+            )
         return Answer(False, "No model could answer right now. Try again later.")
     reply = parsed.answer.strip()[:MAX_ANSWER_CHARS]
     proposal_id: int | None = None
