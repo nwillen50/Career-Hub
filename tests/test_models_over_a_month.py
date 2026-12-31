@@ -209,3 +209,100 @@ def test_a_local_model_at_another_address_is_found_there(monkeypatch: pytest.Mon
         {"preset_overrides": {"local-8b": {"base_url": "http://localhost:1234/v1"}}}
     )
     assert "local-8b" in with_catalog(settings, InMemoryKeyStore()).active, asked
+
+
+# --- What the second review found: one refusal is not a dead key ---
+ONE_MODEL = Settings.model_validate(
+    {
+        "monthly_budget_usd": 5,
+        "model_routes": {"extract": ["claude-haiku"], "score": ["claude-haiku"]},
+    }
+)
+
+
+def test_one_403_does_not_fail_a_night_in_which_the_model_answered(env: Any) -> None:
+    """The model refuses one request, then reads the other job; its score is not valid JSON."""
+    engine, _ = env
+    board = json.loads(json.dumps(test_pipeline.BOARD))
+    board["jobs"].append(
+        {
+            **board["jobs"][0],
+            "id": 3,
+            "title": "Robotics Engineer, New Grad",
+            "absolute_url": "https://example.com/3",
+        }
+    )
+    refused: list[str] = []
+
+    def claude(prompt: str) -> httpx.Response:
+        if not refused:
+            refused.append("once")
+            return httpx.Response(403, json={"error": {"message": "blocked"}})
+        if "fit" in prompt and "rubric" in prompt.lower():
+            return claude_says("Sorry, no.")
+        return claude_says(test_pipeline.EXTRACT)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json=board)
+        if request.url.host == "api.anthropic.com":
+            return claude(json.loads(request.content)["messages"][0]["content"])
+        raise httpx.ConnectError("not running")
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    report = run_nightly(engine, keys(), ONE_MODEL, client, test_pipeline.NOW)
+    assert report.extracted == 1, report.problems
+    with session_factory(engine)() as db:
+        status = db.scalars(select(RunLog.status)).one()
+        assert (status, attention_state(db).error) == ("succeeded", False), report.problems
+
+
+def test_one_new_posting_a_model_blocks_does_not_fail_every_later_night(env: Any) -> None:
+    """The key works: the first night read and scored. OpenRouter answers 403 to flagged text."""
+    engine, _ = env
+    board = json.loads(json.dumps(test_pipeline.BOARD))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json=board)
+        if request.url.host == "api.anthropic.com":
+            prompt = json.loads(request.content)["messages"][0]["content"]
+            if "Weapons" in prompt:
+                return httpx.Response(403, json={"error": {"message": "flagged"}})
+            scoring = "rubric" in prompt.lower()
+            return good_claude(prompt) if scoring else claude_says(test_pipeline.EXTRACT)
+        raise httpx.ConnectError("not running")
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    first = run_nightly(engine, keys(), ONE_MODEL, client, test_pipeline.NOW)
+    assert (first.extracted, first.scored) == (1, 1), first.problems
+    board["jobs"].append(
+        {
+            **board["jobs"][0],
+            "id": 3,
+            "title": "Weapons Engineer, New Grad",
+            "absolute_url": "https://example.com/3",
+        }
+    )
+    for _night in range(2):
+        run_nightly(engine, keys(), ONE_MODEL, client, test_pipeline.NOW)
+    with session_factory(engine)() as db:
+        runs = db.scalars(select(RunLog.status).order_by(RunLog.id)).all()
+        assert list(runs) == ["succeeded"] * 3
+
+
+def test_a_key_that_may_not_use_the_model_fails_the_night(env: Any) -> None:
+    """Every request gets a 403, not only one."""
+    engine, _ = env
+    board = json.loads(json.dumps(test_pipeline.BOARD))
+    board["jobs"].append({**board["jobs"][0], "id": 3, "title": "Robotics Engineer, New Grad"})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json=board)
+        return httpx.Response(403, json={"error": {"message": "no"}})
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    run_nightly(engine, keys(), ONE_MODEL, client, test_pipeline.NOW)
+    with session_factory(engine)() as db:
+        assert db.scalars(select(RunLog.status)).one() == "failed"

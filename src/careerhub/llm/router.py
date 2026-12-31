@@ -79,8 +79,9 @@ class RateLimit:
 _REQUEST_SPECIFIC = frozenset({400, 413, 422})
 
 
-#: A rejected key, one that may not use the model, and a model id that doesn't exist.
-_USER_MUST_ACT = frozenset({401, 403, 404})
+#: A rejected key, and a model id that doesn't exist. A 403 can be about one text (some services
+#: answer so to a flagged one), so it counts only once two different requests got it.
+_USER_MUST_ACT = frozenset({401, 404})
 
 
 def blames_request(error: ProviderError) -> bool:
@@ -162,8 +163,9 @@ class Router:
         #: Providers skipped because they were down, rate limited, or over budget ("name: Type").
         self.skipped: list[str] = []
         #: Providers that turned the user away: a rejected key, an empty account, a model that isn't
-        #: there. Only the user can put that right (CH-353).
+        #: there. Only the user can put that right (CH-353). One that answers again is taken out.
         self.turned_away: set[str] = set()
+        self._forbidden: dict[str, set[int]] = {}  # the requests that got a 403, by provider
         self._providers: dict[str, Provider] = {}
         for provider in providers:
             if provider.name in self._providers:
@@ -296,9 +298,16 @@ class Router:
     def _send(self, provider: Provider, request: LLMRequest) -> LLMResponse:
         """Send one real request; a failure is logged, because it still used quota."""
         try:
-            return provider.complete(request)
+            response = provider.complete(request)
+            self._welcomed(provider.name)
+            return response
         except ProviderError as error:
-            if error.out_of_credit or error.status in _USER_MUST_ACT:
+            if isinstance(error, UnusableReply):  # it did answer
+                self._welcomed(provider.name)
+            if error.status == 403:
+                self._forbidden.setdefault(provider.name, set()).add(hash(request.prompt))
+            forbidden = len(self._forbidden.get(provider.name, ())) > 1
+            if error.out_of_credit or error.status in _USER_MUST_ACT or forbidden:
                 self.turned_away.add(provider.name)
             if self._costs is not None:
                 try:
@@ -314,6 +323,11 @@ class Router:
                         "could not log a failed request to %s", provider.name, exc_info=True
                     )
             raise
+
+    def _welcomed(self, name: str) -> None:
+        """Note that a provider answered, so the key, the account and the model are fine."""
+        self.turned_away.discard(name)
+        self._forbidden.pop(name, None)
 
     def _pace(self, name: str) -> None:
         """Keep to the provider's limits: space calls out, and stop at the daily cap.

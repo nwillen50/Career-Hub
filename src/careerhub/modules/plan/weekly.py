@@ -332,7 +332,7 @@ def stated_due(block: PlanBlock, job: Job | None, zone: tzinfo) -> date | None:
     (CH-352). A message is due the day before.
     """
     due = _deadline(job.structured_fields, UTC) if job is not None else None
-    if due is None:
+    if due is None or due.year == 9999:  # "9999-12-31" means open until filled
         return block.due.astimezone(zone).date() if block.due else None
     return due.date() - timedelta(days=block.kind == "outreach")
 

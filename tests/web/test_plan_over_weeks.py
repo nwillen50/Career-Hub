@@ -132,3 +132,13 @@ def test_a_small_budget_goes_to_the_application_before_the_message(session: Sess
     know(session, job)
     plan = suggest_week(session, Settings(timezone="America/New_York"), 1.5, MONDAY)
     assert "apply" in [b.task.kind for b in plan.blocks], plan.unplaced
+
+
+def test_a_kept_job_open_until_filled_shows_no_due_day(session: Session) -> None:
+    at_home()
+    add_job(session, 1, 90, deadline="9999-12-31")
+    plan = suggest(session, MONDAY)
+    assert [b.task.due for b in plan.blocks] == [None]
+    keep_plan(session, plan, MONDAY)
+    view = gather_plan(session, MONDAY + timedelta(hours=1))
+    assert [b.due for d in view.days for b in d.blocks] == [None]
