@@ -133,11 +133,11 @@ setting.
 ## 8. Update it later
 
 The first command after an update changes the database to the new version, and the menu-bar icon runs one every
-minute. So copy the database first. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then:
+minute. So copy the database first, while no nightly run is working. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then:
 
 ```bash
 cd "$HOME/Library/Application Support/CareerHub"
-mkdir -p before-update && cp -p careerhub.db* before-update/
+copy="before-update-$(date +%Y%m%d-%H%M%S)" && mkdir "$copy" && cp -p careerhub.db* "$copy/"
 cd -
 git pull
 uv sync --group dev                  # with the icon: uv sync --group dev --extra menubar
@@ -145,4 +145,5 @@ uv run hub web
 ```
 
 Then, in a second terminal window, run `uv run hub schedule install` again and paste what it prints under each job: both lines after
-"Updated", only the first after "Wrote".
+"Updated", only the first after "Wrote". Each update makes a new folder, because an old copy's `-wal` file beside a
+newer copy would spoil it. Delete the old ones when all is well.
