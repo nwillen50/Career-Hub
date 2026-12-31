@@ -104,7 +104,8 @@ def rejected_boards(session: Session) -> set[tuple[str, str | None, str | None]]
     That company has no board yet: the right one can still be looked for (CH-357). A board that is
     also there under another address, and not rejected there, is not one of them.
     """
-    rejected, kept = set(), set()
+    rejected: set[tuple[str, str | None, str | None]] = set()
+    kept: set[tuple[str, str | None, str | None]] = set()
     for row in session.scalars(select(Source)):
         if board := (row.config or {}).get("board"):
             key = (company_key(row.name), row.kind, board)

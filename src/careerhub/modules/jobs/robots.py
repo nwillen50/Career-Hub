@@ -55,8 +55,8 @@ def parse_robots(text: str, program: str) -> Robots:
 
 
 _ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
-#: Characters that mean the same written out or as "%7E". Any other escape is a character of its own:
-#: "%2F" is no "/", and "%2A" no wildcard.
+#: Characters that mean the same written out or as "%7E". Any other escape is a character of its
+#: own: "%2F" is no "/", and "%2A" no wildcard.
 _PLAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 
