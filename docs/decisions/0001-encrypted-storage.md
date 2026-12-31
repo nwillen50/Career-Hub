@@ -72,7 +72,7 @@ the target platform.
   sets `PRAGMA cipher_log_level = NONE` to keep its logs clean. Confirmed in CH-37 with SQLCipher
   4.12.0, and covered by a test.
 - Backups (CH-15) use `VACUUM INTO`.
-- If `sqlcipher3-wheels` stops publishing wheels for a new Python version, we pin Python to the last
+- If `sqlcipher3` (before CH-358: `sqlcipher3-wheels`) stops publishing wheels for a new Python version, we pin Python to the last
   supported version until it catches up, or fall back to the encrypted volume.
 
 **Changed Dec 27, 2026 (CH-321): a missing database or key is never quietly replaced.** When
