@@ -20,15 +20,18 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from careerhub.core.paths import data_dir
-from careerhub.core.yamlfile import load_yaml
+from careerhub.core.yamlfile import RepeatedField, load_yaml
 from careerhub.profile.models import Preferences, ProfileDoc
 
 PROFILE_DIRNAME = "profile"
 PROFILE_DOC_FILENAME = "profile.md"
 PREFERENCES_FILENAME = "preferences.yaml"
 
-# Front matter: a leading "---" line, YAML, a closing "---" line, then the body.
-_FRONT_MATTER = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)\Z", re.DOTALL)
+# Front matter: a leading "---" line, YAML, a closing "---" line, then the body. Some editors put an
+# invisible mark (U+FEFF) or an empty line first (CH-344).
+_FRONT_MATTER = re.compile(
+    r"\A\ufeff?(?:[ \t]*\n)*---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)(.*)\Z", re.DOTALL
+)
 
 
 class ProfileFileError(Exception):
@@ -53,20 +56,30 @@ def read_profile_text(path: Path) -> str:
         raise ProfileFileError(f"{path.name} is not valid UTF-8 text.") from None
 
 
+def split_profile(text: str, filename: str = PROFILE_DOC_FILENAME) -> tuple[str, str]:
+    """Split the text of `profile.md` into its YAML fields and the free text below them."""
+    match = _FRONT_MATTER.match(text)
+    if match is None:
+        raise ProfileFileError(
+            f"{filename} must start with a line of three dashes, YAML fields, "
+            "then another line of three dashes."
+        )
+    return match.group(1), match.group(2)
+
+
+def parse_profile_doc(text: str, filename: str = PROFILE_DOC_FILENAME) -> ProfileDoc:
+    """Read the text of `profile.md`."""
+    front, body = split_profile(text, filename)
+    above = text[: text.find("---")].count("\n") + 1  # so a line number is the file's own
+    fields = parse_yaml("\n" * above + front, filename)
+    fields["about"] = body.strip()
+    return validate_model(ProfileDoc, fields, filename)
+
+
 def load_profile_doc(path: Path | None = None) -> ProfileDoc | None:
     """Read `profile.md`. Returns None if the file doesn't exist."""
     path = path or profile_doc_path()
-    if not path.exists():
-        return None
-    match = _FRONT_MATTER.match(read_profile_text(path))
-    if match is None:
-        raise ProfileFileError(
-            f"{path.name} must start with a line of three dashes, YAML fields, "
-            "then another line of three dashes."
-        )
-    fields = parse_yaml(match.group(1), path.name)
-    fields["about"] = match.group(2).strip()
-    return validate_model(ProfileDoc, fields, path.name)
+    return parse_profile_doc(read_profile_text(path), path.name) if path.exists() else None
 
 
 def load_preferences(path: Path | None = None) -> Preferences | None:
@@ -84,6 +97,10 @@ def parse_yaml(text: str, filename: str) -> dict[str, Any]:
     except yaml.YAMLError as error:
         line = getattr(getattr(error, "problem_mark", None), "line", None)
         where = f" (line {line + 1})" if isinstance(line, int) else ""
+        if isinstance(error, RepeatedField):
+            raise ProfileFileError(
+                f"{filename} has {error.name!r} twice{where}: put everything under one of them."
+            ) from None
         raise ProfileFileError(f"{filename} is not valid YAML{where}.") from None
     except ValueError:  # PyYAML builds dates itself, and 2027-06-31 isn't one
         raise ProfileFileError(
