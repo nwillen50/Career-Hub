@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.catchup import NIGHTLY_STEP, SKIP_STEP, record_skip
@@ -736,6 +736,11 @@ def _tonights_run_started(store: KeyStore) -> bool:
         return session.scalar(query.limit(1)) is not None
 
 
+#: With no run for this long, last night's never began. A little over a day, so one that started
+#: later than usual yesterday is not taken for a missed one.
+A_NIGHT_AGO = timedelta(hours=26)
+
+
 def _notify(
     store: KeyStore, wait: bool = False, sleep: Callable[[float], None] = time.sleep
 ) -> int:
@@ -760,7 +765,14 @@ def _notify(
         migrate(engine)
         with session_factory(engine)() as session:
             state = attention_state(session)
-        if wait and not _tonights_run_started(store):  # a locked Keychain, or the Mac was off
+            last = session.scalar(
+                select(func.max(RunLog.started_at)).where(
+                    RunLog.step.in_((NIGHTLY_STEP, SKIP_STEP))
+                )
+            )
+        # A locked Keychain, or the Mac was off. By the time since the last run, not by the clock: a
+        # run by hand, a changed run time or a flight made a good night look like a missed one.
+        if wait and last is not None and utcnow() - last > A_NIGHT_AGO:
             state = replace(state, never_started=True)
         today = user_day(utcnow())
     except (SettingsError, ProfileFileError) as error:

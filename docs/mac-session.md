@@ -11,8 +11,7 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] Before an update, make a copy (CH-264, CH-356): the first command after it upgrades the database and makes no backup
   first, and the menu-bar icon runs one every minute. Stop `hub web` (Ctrl-C) and quit the menu-bar icon, then copy the database:
-  `cd "$HOME/Library/Application Support/CareerHub" && mkdir -p before-update && cp -p careerhub.db* before-update/`, and
-  go back to the repo.
+  use the commands in step 8 of [`setup.md`](setup.md), up to `cd -`.
 - [ ] `git pull` on `main`, then `uv sync --group dev --extra menubar` (without the extra, uv removes the
   menu-bar library again). If the schedule was
   installed before, run `uv run hub schedule install` again and for each job it says "Updated",
