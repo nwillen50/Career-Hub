@@ -36,7 +36,7 @@ from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.extract import extract_and_save
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.manual import without_people
-from careerhub.modules.jobs.scoring import ScoringError, score_job
+from careerhub.modules.jobs.scoring import PENALTY_SCALE, ScoringError, is_internship, score_job
 from careerhub.modules.jobs.store import NormalizedJob, store_jobs
 from careerhub.profile.eligibility import eligibility_from
 from careerhub.profile.extract import ProfileFacts
@@ -244,7 +244,9 @@ def _run_one(
         if not blames_request(error):
             raise
         return None
-    return assessment.fit_score
+    # As Today orders them (CH-359): an internship may rank lower, by the user's own setting.
+    lower = preferences.internship_rank_penalty * PENALTY_SCALE if preferences else 0.0
+    return (assessment.fit_score or 0.0) - (lower if is_internship(job) else 0.0)
 
 
 def _measure(

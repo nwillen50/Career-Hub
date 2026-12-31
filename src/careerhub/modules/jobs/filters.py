@@ -550,7 +550,7 @@ def _with_plain_places(constraints: HardConstraints) -> HardConstraints:
     )
 
 
-def _listed_places(session: Session, job: Job) -> str | None:
+def listed_places(session: Session, job: Job) -> str | None:
     """Return where `job` is, by its own listing and those of its open copies at other sources.
 
     The Muse may name one office of a job for which the company's board names three. Only one of
@@ -1022,7 +1022,7 @@ def assess_filters(
     """Run the filters on `job` and save the result (replacing any earlier one)."""
     saved = job.structured_fields.get("fields")
     fields = JobFields.model_validate(saved) if saved else None
-    listed_at = _listed_places(session, job)
+    listed_at = listed_places(session, job)
     result = apply_filters(job, fields, constraints, eligibility, aliases, listed_at)
     assessment = session.scalars(select(Assessment).where(Assessment.job_id == job.id)).first()
     if assessment is None:
@@ -1056,7 +1056,7 @@ def prefilter(
     unsure passes on to extraction, so a good job is never dropped for a guess.
     """
     constraints = _with_plain_places(constraints)
-    location = _listed_places(session, job) or ""
+    location = listed_places(session, job) or ""
     pre = constraints.model_copy(update={"min_salary_usd": None, "hide_no_visa_abroad": False})
     # A place is final only when both sides are "City, Region" shaped: a bare "Munich" for a wanted
     # "Germany" is a guess, and a model may find the posting is remote.

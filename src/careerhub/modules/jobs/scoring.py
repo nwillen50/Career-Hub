@@ -406,6 +406,30 @@ def current_rank_adjustments() -> dict[str, Any]:
     }
 
 
+def why_moved(
+    job: Job,
+    now: datetime,
+    internship_penalty: float = 0.0,
+    stale_after_days: int = 21,
+    stale_penalty: float = 0.0,
+    urgent_within_days: int = 7,
+    urgency_bonus: float = 0.0,
+    zone: tzinfo = UTC,
+) -> list[str]:
+    """Say what moves a job in the order of `ranked_jobs`, besides its score (CH-359)."""
+    reasons = []
+    if internship_penalty and is_internship(job):
+        reasons.append(f"{internship_penalty * PENALTY_SCALE:g} points lower as an internship")
+    if stale_penalty and age_days(job, now, zone) > stale_after_days:
+        reasons.append(f"{stale_penalty:g} points lower because the posting is old")
+    left = days_left(job, now, zone)
+    if urgency_bonus and left is not None and left <= urgent_within_days:
+        reasons.append(f"{urgency_bonus:g} points higher because its deadline is close")
+    if deadline_passed(job, now, zone):
+        reasons.append("after all others because its deadline has passed")
+    return reasons
+
+
 def ranked_jobs(
     session: Session,
     limit: int = 20,

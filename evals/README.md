@@ -61,8 +61,8 @@ the share of expected items found per field and lists the misses.
 On Browse, "Label postings for the ranking checks" (`/browse/label`) shows open jobs you have not
 reacted to or labeled, one at a time, best score first, with Great, Okay, and Not a fit buttons and
 an optional one-line reason. Each label is written to `evals/ranking.yaml` in your data folder, the
-file the ranking eval and "Check the effect" read. A label is not a reaction. Career Hub rewrites
-that file whole when it saves a label, so hand-written comments in it are not kept.
+file the ranking eval and "Check the effect" read. A label is not a reaction. Your
+own comments in it are kept.
 
 ### Your own labeled postings and "Check the effect" (CH-172)
 
@@ -80,3 +80,6 @@ least `points`, for pay). `careerhub.modules.jobs.rank_pairs.run_pair_eval` scor
 scratch in-memory database and reports each gap. The model also gets your preferences and accepted resume
 facts, as at night, so the pay pair is only fair with a minimum pay between its two (CH-346). Run it with real models after any change to the
 scoring prompt or rubric.
+
+The ranking eval orders postings as Today does, so `internship_rank_penalty` counts (CH-359). "Check the effect" compares the rubric
+without one change and with it, whatever you accepted later.

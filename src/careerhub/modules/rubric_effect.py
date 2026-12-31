@@ -2,7 +2,7 @@
 
 After a rubric proposal is accepted, the user may press a button that runs the ranking eval
 (`rank_evals.run_ranking_eval`) on their own labeled postings twice, once with the rubric as it
-was (the `.before-<time>` copy kept when the change was accepted) and once with the rubric now,
+was (the `.before-<time>` copy kept when the change was accepted) and once with only this change,
 and shows the filter eval, the top-10 eval, and the ordering share side by side. It spends model
 calls, so it is only ever run from the button, after the page says roughly how many. It needs
 labeled postings (`evals/ranking.yaml` in the data folder, CH-7): without them it says so.
@@ -24,7 +24,8 @@ from careerhub.llm import Router
 from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.rank_evals import LabeledPosting, RankingReport, load_labeled
 from careerhub.modules.jobs.rank_evals import run_ranking_eval as _run
-from careerhub.modules.proposals import RUBRIC_KIND
+from careerhub.modules.proposals import RUBRIC_KIND, ProposalError, RubricChange
+from careerhub.modules.rubric_proposals import apply_rubric_change
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.files import ProfileFileError, parse_yaml, validate_model
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
@@ -84,6 +85,15 @@ def rubric_before(proposal: Proposal) -> Rubric | None:
         except (ProfileFileError, OSError, ValueError):
             return None
     return None
+
+
+def rubric_after(proposal: Proposal, before: Rubric) -> Rubric | None:
+    """Return `before` with this one change, without the changes that came after it (CH-359)."""
+    try:
+        change = RubricChange.model_validate_json(proposal.body or "{}")
+        return Rubric.model_validate(apply_rubric_change(before.model_dump(mode="json"), change))
+    except (ProposalError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)

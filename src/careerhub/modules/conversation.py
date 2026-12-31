@@ -16,11 +16,16 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Assessment, ConversationMessage, Job
+from careerhub.core.models import Assessment, ConversationMessage, Job, utcnow
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
 from careerhub.llm.validated import ValidationFailed, complete_validated
-from careerhub.modules.jobs.scoring import posting_facts, rubric_text
+from careerhub.modules.jobs.scoring import (
+    current_rank_adjustments,
+    posting_facts,
+    rubric_text,
+    why_moved,
+)
 from careerhub.modules.jobs.todo import undecided_jobs
 from careerhub.modules.proposals import ConversationProposal, ProposalError, propose
 from careerhub.modules.rubric_proposals import propose_rubric_change
@@ -65,7 +70,9 @@ def name_boards(question: str) -> str:
     )
 
 
-def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str:
+def _job_block(
+    job: Job, assessment: Assessment | None, rank: int | None, rubric: Rubric | None = None
+) -> str:
     shown = {k: v for k, v in posting_facts(job).items() if v not in (None, [], "")}
     lines = [f"Job{f' #{rank}' if rank else ''}: {job.title} at {job.company.name}"]
     if job.location:
@@ -80,6 +87,14 @@ def _job_block(job: Job, assessment: Assessment | None, rank: int | None) -> str
         lines.append(f"Hidden by the person's own rules: {'; '.join(map(str, reasons))}")
     elif assessment is not None and assessment.fit_score is not None:
         lines.append(f"Fit score: {assessment.fit_score:.0f} out of 100")
+        if rubric is not None and assessment.rubric_version not in (None, rubric.version):
+            lines.append(
+                "This score is from before the rubric was last changed. The next nightly run "
+                "scores the job again."
+            )
+        moved = why_moved(job, utcnow(), **current_rank_adjustments())
+        if moved:
+            lines.append(f"Its place in the order also counts: {'; '.join(moved)}")
         if assessment.explanation:
             lines.append(f"Why: {assessment.explanation}")
         for item in assessment.criteria_scores or []:
@@ -100,12 +115,12 @@ def build_context(
             assessment = session.scalars(
                 select(Assessment).where(Assessment.job_id == job.id)
             ).first()
-            blocks.append(_job_block(job, assessment, None))
+            blocks.append(_job_block(job, assessment, None, rubric))
     else:
         for rank, (job, assessment) in enumerate(
             undecided_jobs(session, TOP_JOBS_IN_CONTEXT), start=1
         ):
-            blocks.append(_job_block(job, assessment, rank))
+            blocks.append(_job_block(job, assessment, rank, rubric))
     if rubric is not None:
         # the whole context goes through personal_text below, which also covers the rubric
         blocks.append("How jobs are scored (the rubric):\n" + rubric_text(rubric))

@@ -98,6 +98,7 @@ from careerhub.modules.rubric_effect import (
     check_effect,
     estimate_calls,
     load_labels,
+    rubric_after,
     rubric_before,
 )
 from careerhub.profile.facts import UnknownExtraction, accepted_facts, decide
@@ -1267,7 +1268,8 @@ def create_app(
             proposal = session.get(Proposal, proposal_id)
             if proposal is None or proposal.kind != RUBRIC_KIND or proposal.status != "accepted":
                 return HTMLResponse("Not found.", status_code=404)
-            old, new = rubric_before(proposal), load_rubric()
+            old = rubric_before(proposal)
+            new = rubric_after(proposal, old) if old is not None else None
             doc, preferences = load_profile_doc(), load_preferences()
             try:
                 labels = load_labels()
