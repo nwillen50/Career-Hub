@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
+from careerhub.modules.jobs.lever import NOT_FULL_TIME, pay_range
 from careerhub.modules.jobs.places import join_places
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
@@ -38,11 +39,12 @@ def compensation_line(posting: dict[str, Any]) -> str:
     for part in components or []:
         if not isinstance(part, dict) or part.get("compensationType") != "Salary":
             continue
+        interval = _text(part.get("interval")).replace("1 ", "per ").lower()
         low, high = part.get("minValue"), part.get("maxValue")
-        if isinstance(low, int | float) and isinstance(high, int | float):
-            interval = _text(part.get("interval")).replace("1 ", "per ").lower()
-            currency = _text(part.get("currencyCode")) or "USD"
-            return f"Compensation: {currency} {low:g} to {high:g} {interval}".strip()
+        if any(end is not None and not isinstance(end, int | float) for end in (low, high)):
+            continue
+        if line := pay_range(part.get("currencyCode"), low, high, interval):
+            return line
     return ""
 
 
@@ -66,6 +68,8 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     mode = workplace(posting)
     if mode:
         lines.append(f"Workplace: {mode}")
+    if NOT_FULL_TIME.search(kind := _text(posting.get("employmentType"))):
+        lines.append(f"Employment type: {kind}")
     text = "\n".join(line for line in lines if line)
     others = posting.get("secondaryLocations")
     offices = [posting.get("location")]

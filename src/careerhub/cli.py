@@ -9,6 +9,7 @@ import shlex
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, TextIO
@@ -16,7 +17,7 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.catchup import NIGHTLY_STEP, SKIP_STEP, record_skip
@@ -43,7 +44,14 @@ from careerhub.core.secrets import (
     SecretsError,
 )
 from careerhub.core.settings import Settings, SettingsError, load_settings
-from careerhub.core.storage import StorageError, WrongKeyError, open_database, session_factory
+from careerhub.core.storage import (
+    CantOpenError,
+    DataMissingError,
+    StorageError,
+    WrongKeyError,
+    open_database,
+    session_factory,
+)
 from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.commands import (
@@ -69,6 +77,7 @@ from careerhub.modules.jobs.adapters import ADAPTERS, BOARD_KINDS
 from careerhub.modules.jobs.careers_page import track_company
 from careerhub.modules.jobs.find_boards import BOARD_URLS, find_boards
 from careerhub.modules.jobs.interests import with_confirmed
+from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.manual import (
     ManualJobError,
     add_job,
@@ -109,7 +118,13 @@ from careerhub.modules.network.mappings import (
 )
 from careerhub.modules.network.schools import my_schools
 from careerhub.modules.network.schools_table import ambiguous_choices
-from careerhub.modules.notify import MacNotifier, notify_once_a_day, wait_for_run
+from careerhub.modules.notify import (
+    BROKEN_FILE,
+    CANT_OPEN,
+    MacNotifier,
+    notify_once_a_day,
+    wait_for_run,
+)
 from careerhub.modules.plan import suggest_week
 from careerhub.modules.plan.ics import IcsError
 from careerhub.modules.plan.kept import minutes_done_this_week
@@ -230,8 +245,12 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         if args[:2] == ["people", "tag"] and len(args) >= 4 and args[2].isdigit():
             rest = args[3:]
             school = None
-            if rest[0] == "--school" and len(rest) >= 2:
-                school, rest = rest[1], rest[2:]
+            if "--school" in rest:  # before or after the words
+                at = rest.index("--school")
+                if at + 1 >= len(rest):
+                    print(USAGE)
+                    return 2
+                school, rest = rest[at + 1], rest[:at] + rest[at + 2 :]
             return _with_session(
                 store, lambda s: _people_tag(s, int(args[2]), " ".join(rest), school)
             )
@@ -304,12 +323,18 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
     except (ProfileFileError, SettingsError) as error:
         print(f"Problem with a settings or profile file: {error}")
         return 1
-    except (StorageError, SecretsError) as error:
-        print(f"Can't open the database ({type(error).__name__}).")
+    except DataMissingError as error:
+        print(error)  # says what is missing and what to do; it holds no secret
+        return 1
+    except (StorageError, SecretsError) as error:  # their messages hold no secret
+        print(f"Can't open the database ({type(error).__name__}). {error}")
         return 1
     except EOFError:  # Ctrl-D at a question, or no terminal to answer from
         print("\nNo answer, so nothing was changed.")
         return 1
+    except KeyboardInterrupt:  # Ctrl-C at a question or in a long search: no traceback
+        print("\nStopped.")
+        return 130  # what a shell expects after Ctrl-C
     print(USAGE)
     return 2
 
@@ -527,6 +552,8 @@ def _people_import(session: Session, path: Path, options: list[str] | None = Non
     missing = f" (missing {' or '.join(report.skipped_for)})" if report.skipped_for else ""
     if report.truncated:
         print("The file has more rows than Career Hub reads (50,000); the rest were ignored.")
+    if report.moved:
+        print(f"{report.moved} of them moved to the employer the list gives now.")
     print(
         f"{report.created} added, {report.tagged} tagged as alumni, {report.unchanged} unchanged, "
         f"{report.skipped} rows skipped{missing}."
@@ -588,7 +615,7 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
         return 1
     try:
         report = restore_backup(backup, folder, key)
-    except (RestoreError, WrongKeyError, ValueError) as error:
+    except (RestoreError, WrongKeyError, CantOpenError, ValueError) as error:
         print(f"Restore failed: {error}")
         return 1
     total = sum(report.counts.values())
@@ -598,9 +625,14 @@ def _backup_restore(store: KeyStore, backup: Path, folder: Path) -> int:
     # the restored one refuse to open, so all three move together (CH-273).
     live, aside = database_path(), database_path().parent / f"replaced-{utcnow():%Y%m%dT%H%M%SZ}"
     print("Nothing was changed in your live data. To switch over, quit Career Hub, then run:")
-    print(f"  mkdir {shlex.quote(str(aside))}")
-    print(f"  mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
-    print(f"  cp {shlex.quote(str(report.path))} {shlex.quote(str(live))}")
+    # One command, which copies first: if the copy fails, the live file is still in its place.
+    ready = live.with_name("restored.db")
+    steps = [f"cp {shlex.quote(str(report.path))} {shlex.quote(str(ready))}"]
+    if any(live.parent.glob(f"{live.name}*")):
+        steps.append(f"mkdir {shlex.quote(str(aside))}")
+        steps.append(f"mv {shlex.quote(str(live))}* {shlex.quote(str(aside))}/")
+    steps.append(f"mv {shlex.quote(str(ready))} {shlex.quote(str(live))}")
+    print("  " + " && \\\n  ".join(steps))
     return 0
 
 
@@ -642,7 +674,10 @@ def _nightly(
         print(_IN_PROGRESS)
         return 0
     if if_plugged_in and power() == "battery":
-        print("Skipped: the Mac is on battery power. The next scheduled run will try again.")
+        print(
+            "Skipped: the Mac is on battery power. The catch-up job runs it if you plug the Mac in "
+            "soon (before catchup_until, a setting)."
+        )
         logging.getLogger("careerhub.nightly").info("skipped: on battery")
         try:  # remember the skip so the catch-up job can find it; a skip never fails
             engine = open_database(store)
@@ -698,6 +733,11 @@ def _tonights_run_started(store: KeyStore) -> bool:
         return session.scalar(query.limit(1)) is not None
 
 
+#: With no run for this long, last night's never began. A little over a day, so one that started
+#: later than usual yesterday is not taken for a missed one.
+A_NIGHT_AGO = timedelta(hours=26)
+
+
 def _notify(
     store: KeyStore, wait: bool = False, sleep: Callable[[float], None] = time.sleep
 ) -> int:
@@ -707,6 +747,7 @@ def _notify(
     file with a mistake in it makes the run fail, so that is announced too (CH-274).
     """
     state: AttentionState | None = None
+    otherwise = BROKEN_FILE
     try:
         if wait:
             load_settings()  # with a broken file no run can start, so there is none to wait for
@@ -721,12 +762,24 @@ def _notify(
         migrate(engine)
         with session_factory(engine)() as session:
             state = attention_state(session)
+            last = session.scalar(
+                select(func.max(RunLog.started_at)).where(
+                    RunLog.step.in_((NIGHTLY_STEP, SKIP_STEP))
+                )
+            )
+        # A locked Keychain, or the Mac was off. By the time since the last run, not by the clock: a
+        # run by hand, a changed run time or a flight made a good night look like a missed one.
+        if wait and last is not None and utcnow() - last > A_NIGHT_AGO:
+            state = replace(state, never_started=True)
         today = user_day(utcnow())
     except (SettingsError, ProfileFileError) as error:
         print(f"Problem with a settings or profile file: {error}")
         state, today = None, datetime.now().date()  # the timezone setting may be what's broken
+    except (StorageError, SecretsError) as error:  # tonight's run could not start either (CH-323)
+        print(f"Can't open the database ({type(error).__name__}).")
+        state, today, otherwise = None, user_day(utcnow()), CANT_OPEN
     try:
-        shown = notify_once_a_day(state, today, MacNotifier())
+        shown = notify_once_a_day(state, today, MacNotifier(), otherwise)
     except (RuntimeError, OSError) as error:
         print(f"Could not show the notification: {error}")
         return 1
@@ -1359,8 +1412,13 @@ def _sources_list(session: Session) -> int:
 def _sources_add(
     session: Session, kind: str, name: str, url: str, options: list[str] | None = None
 ) -> int:
+    if kind not in ADAPTERS:  # nothing would ever read it, and no run would say so
+        print(f"Career Hub can't read {kind!r} sources. Choose one of: {', '.join(ADAPTERS)}.")
+        return 2
     # A board's name is the last part of its address (jobs.lever.co/acme, jobs.ashbyhq.com/acme).
     config = {"board": urlparse(url).path.strip("/").split("/")[-1]} if kind in BOARD_KINDS else {}
+    if kind == "lever" and urlparse(url).hostname == EU_HOST:
+        config["region"] = "eu"
     pairs = options or []
     for flag, value in zip(pairs[::2], pairs[1::2], strict=True):
         if kind != "themuse" or flag not in ("--category", "--level", "--location", "--pages"):
@@ -1368,6 +1426,13 @@ def _sources_add(
             return 2
         config[flag[2:]] = value
     source = propose_source(session, kind, name, url, config)
+    if pairs and source.config != config:
+        print(
+            f"Nothing saved: source {source.id} ({source.name}) already uses that address with "
+            "other options. For a second search, end the address with a name for it, like "
+            "https://www.themuse.com/#data."
+        )
+        return 1
     print(
         f"Source {source.id} is {source.status}. Approve it with: hub sources approve {source.id}"
     )

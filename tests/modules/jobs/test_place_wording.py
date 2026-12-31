@@ -222,3 +222,142 @@ def test_levers_work_mode_reaches_the_model(mode: str) -> None:
     assert job.raw_text == f"Build.\nWorkplace: {mode.replace('-', '')}"
     unsaid = lever.normalize({**posting, "workplaceType": "unspecified"}, "Acme")
     assert unsaid.raw_text is None
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "HQ - New York, NY"),
+        ("New York, NY", "3 Times Square, New York, NY 10036, United States"),
+        ("New York, NY", "San Francisco, CA, New York, NY"),
+        ("New York, NY", "Boston, MA and New York, New York"),
+        ("Boston, MA", "Kendall Square, Cambridge, MA"),
+        ("San Francisco, CA", "SoMa, San Francisco, CA"),
+        ("London, UK", "Shoreditch, London, UK"),
+        ("London, UK", "1 High St, Shoreditch, London, United Kingdom"),
+        ("Toronto, ON", "Toronto, Ontario, Canada"),
+        ("Montreal, QC", "Montréal, Québec, Canada"),
+        ("Vancouver, BC", "Vancouver, British Columbia, Canada"),
+        ("Washington, DC", "Washington, D.C., United States"),
+        ("San Francisco, CA", "San Francisco, Calif., United States"),
+        ("Boston, MA", "Boston, Suffolk County, United States"),
+        ("Munich, Bavaria, Germany", "Munich, Bayern, Germany"),
+    ],
+)
+def test_my_city_counts_wherever_and_however_it_is_written(wanted: str, place: str) -> None:
+    assert in_city(wanted, place)  # CH-302
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "Rochester, New York, United States"),
+        ("New York, NY", "Downtown, Rochester, NY"),
+        ("New York, NY", "Manhattan, KS"),
+        ("Boston, MA", "Back Bay, Boston, Lincolnshire, United Kingdom"),
+        ("Washington, DC", "Seattle, Washington, United States"),
+        ("London, UK", "Downtown, London, Ontario, Canada"),
+        ("Toronto, ON", "Toronto, OH, United States"),
+        ("Paris, France", "Lamar County, Paris, TX"),
+    ],
+)
+def test_a_place_that_only_sounds_like_my_city_does_not_count(wanted: str, place: str) -> None:
+    assert not in_city(wanted, place)
+
+
+@pytest.mark.parametrize("place", ["MA, US", "MA, United States"])
+def test_a_state_alone_may_include_my_city(place: str) -> None:
+    mine = HardConstraints(locations=["Boston, MA"], remote_ok=False)
+    result = check(place, mine=mine)
+    assert result.passed and "doesn't say which city" in result.uncertain[0]
+    assert not check("TX, US", mine=mine).passed
+
+
+def hidden(session: Session, wanted: str, place: str) -> bool:
+    """Say whether a job listed at `place` is ruled out before a model reads it."""
+    row = Source(kind="greenhouse", name="Acme", url="g/a", status="approved", config={})
+    session.add(row)
+    session.commit()
+    item = NormalizedJob("Acme", "1", "Engineer", "https://x.example/1", place, "Build.")
+    store_jobs(session, row, [item])
+    job = session.scalars(select(Job)).one()
+    return prefilter(session, job, HardConstraints(locations=[wanted])) is not None
+
+
+@pytest.mark.parametrize(
+    ("wanted", "places"),
+    [
+        ("Boston, MA", ["Boston, New York, NY", "San Francisco, New York, Boston, USA",
+                        "Austin, TX, Boston, United States", "Chicago, Boston, Austin, TX"]),
+        ("San Francisco, CA", ["San Francisco, New York, USA", "San Francisco, New York"]),
+        ("New York, NY", ["San Francisco, New York", "Boston, New York, USA", "London, New York",
+                          "San Francisco, CA, New York, United States"]),
+        ("New York, NY", ["New York, London, UK", "New York, Toronto, Canada"]),
+        ("London, UK", ["London, New York", "London, Paris, France"]),
+        ("Chicago, IL", ["Chicago, Washington, DC"]),
+        # Lists with a city that isn't on Career Hub's own list.
+        ("Boston, MA", ["Boston, Charlotte, NC", "New York, Boston, Stamford, CT"]),
+        ("Seattle, WA", ["Seattle, Portland, OR"]),
+        # A whole state with its country, and New York with its country.
+        ("California, USA", ["San Francisco, CA", "San Francisco, United States"]),
+        ("California, US", ["San Francisco, CA"]),
+        ("Georgia, US", ["Atlanta, GA"]),
+        ("Texas, United States", ["Austin, Texas, United States"]),
+        ("Ontario, Canada", ["Toronto, Ontario, Canada", "Toronto, Canada"]),
+        ("New York, USA", ["SoHo, New York, NY"]),
+        # Other names of the same city, and a country's code that is also a state's.
+        ("San Francisco Bay Area, CA", ["San Francisco, CA"]),
+        ("Greater Boston Area, MA", ["Boston, MA"]),
+        ("Bangalore, India", ["Bengaluru, Karnataka, India"]),
+        ("Munich, Germany", ["München, Deutschland", "Munich, DE"]),
+        ("Pune, India", ["Pune, IN"]),
+        # No city, or one that a model has to look up.
+        ("Boston, MA", ["Headquarters, United States", "East Coast, USA",
+                        "New England, United States"]),
+        ("San Francisco, CA", ["Northern California, USA"]),
+        ("London, UK", ["England, United Kingdom"]),
+        ("New York, NY", ["SoHo, New York", "HQ, New York", "Midtown, New York, United States"]),
+    ],
+)  # fmt: skip
+def test_a_job_that_may_be_in_my_city_is_read_first(
+    tmp_path: Path, wanted: str, places: list[str]
+) -> None:
+    for number, place in enumerate(places):  # CH-304
+        engine = open_engine(tmp_path / f"{number}.db", new_database_key())
+        migrate(engine)
+        assert not hidden(session_factory(engine)(), wanted, place), place
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"),
+    [
+        ("New York, NY", "Rochester, New York, United States"),
+        ("New York, NY", "Buffalo, New York"),
+        ("New York, USA", "Rochester, NY"),
+        ("Washington, DC", "Vancouver, Washington"),
+        ("Los Angeles, CA", "New Orleans, LA, USA"),
+        ("Boston, MA", "London, Boston, United Kingdom"),
+        ("Boston, MA", "Boston, KY"),
+        ("Boston, MA", "HQ, Austin, TX"),
+        ("Boston, MA", "Headquarters, Germany"),
+        ("Boston, MA", "Austin, USA"),
+        ("Texas, USA", "Boston, MA"),
+        ("Portland, OR", "Portland, Maine, USA"),
+        ("San Francisco Bay Area, CA", "Los Angeles, CA"),
+        ("Bangalore, India", "Mumbai, India"),
+        ("Boston, MA", "Texas, USA"),
+        ("Cambridge, MA", "Cambridge, London, UK"),
+        ("Vancouver, WA", "Vancouver, Toronto, Canada"),
+    ],
+)
+def test_a_place_that_is_surely_elsewhere_is_not_read(
+    session: Session, wanted: str, place: str
+) -> None:
+    assert hidden(session, wanted, place)
+
+
+@pytest.mark.parametrize(
+    ("wanted", "place"), [("US", "Boston, MA"), ("U.S.", "Austin, TX"), ("UK", "London, UK")]
+)
+def test_a_country_can_be_wanted_by_its_letters(wanted: str, place: str) -> None:
+    assert in_city(wanted, place)

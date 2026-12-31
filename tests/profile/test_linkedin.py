@@ -159,7 +159,7 @@ def test_quoted_headers_and_line_breaks_inside_a_title_are_read(
 
 def test_a_quote_that_never_ends_is_a_clear_error(session: Session, tmp_path: Path) -> None:
     path = csv_file(tmp_path, 'Ada,"Sample' + ROW_B * 3000)
-    with pytest.raises(ProfileFileError, match="can't be read as a table"):
+    with pytest.raises(ProfileFileError, match="line 5 and never closes it"):
         import_connections(session, path)
 
 

@@ -227,8 +227,7 @@ def test_the_command_prints_progress_and_saves_after_an_interrupt(
         raise KeyboardInterrupt
 
     monkeypatch.setattr("careerhub.cli.find_boards", interrupted)
-    with pytest.raises(KeyboardInterrupt):
-        main(["targets", "find-boards"], InMemoryKeyStore())
+    assert main(["targets", "find-boards"], InMemoryKeyStore()) == 130
     assert load_targets()[0].board == "northwind"  # kept, not lost
 
 
