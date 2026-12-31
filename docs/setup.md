@@ -133,14 +133,15 @@ setting.
 ## 8. Update it later
 
 The first command after an update changes the database to the new version, and the menu-bar icon runs one every
-minute. So copy the database first, while no nightly run is working. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then:
+minute. So copy the database first, while no nightly run is working. Stop `hub web` (Ctrl-C), quit the menu-bar icon, and then
+(with the icon, write `uv sync --group dev --extra menubar`):
 
 ```bash
 cd "$HOME/Library/Application Support/CareerHub"
 copy="before-update-$(date +%Y%m%d-%H%M%S)" && mkdir "$copy" && cp -p careerhub.db* "$copy/"
 cd -
 git pull
-uv sync --group dev                  # with the icon: uv sync --group dev --extra menubar
+uv sync --group dev
 uv run hub web
 ```
 
