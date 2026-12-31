@@ -74,3 +74,10 @@ the target platform.
 - Backups (CH-15) use `VACUUM INTO`.
 - If `sqlcipher3-wheels` stops publishing wheels for a new Python version, we pin Python to the last
   supported version until it catches up, or fall back to the encrypted volume.
+
+**Changed Dec 27, 2026 (CH-321): a missing database or key is never quietly replaced.** When
+`careerhub.db` is gone but backups exist, or either exists and the Keychain has no key, `open_database`
+stops and says what to do. Before, it made a new, empty database (a restore stopped halfway was
+enough), and each night's backup of it then pushed out a good one. Pruning also keeps the last backup of
+each of the last `backup_keep` days, so runs by hand in one day don't push out the older days. The
+switch-over that `hub backup restore` prints is one command that copies first.

@@ -6,7 +6,7 @@
 <form method="post" action="/add-job" class="card stacked">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <p><label for="url">Link to the job</label><br>
-    <input id="url" name="url" type="text" inputmode="url" value="{{ form.url }}" maxlength="1000" required autocomplete="off"></p>
+    <input id="url" name="url" type="text" inputmode="url" value="{{ form.url }}" maxlength="1000" required></p>
   <p><label for="add-company">Company</label><br>
     <input id="add-company" name="company" type="text" value="{{ form.company }}" maxlength="300"></p>
   <p><label for="add-title">Job title</label><br>

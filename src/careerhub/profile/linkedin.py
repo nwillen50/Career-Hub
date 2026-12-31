@@ -28,7 +28,7 @@ from careerhub.core.models import Company, Person
 from careerhub.core.names import company_key
 from careerhub.core.paths import data_dir
 from careerhub.core.people import PeopleIndex, different_profiles, note_move
-from careerhub.core.textfile import decode_text
+from careerhub.core.textfile import decode_text, unclosed_quote
 from careerhub.profile.files import ProfileFileError
 
 CONNECTIONS_FILENAME = "Connections.csv"
@@ -84,12 +84,16 @@ def import_connections(
             "email": row.get("Email Address", "").strip() or None,
             "company": company,
             "profile_url": url or None,
+            "linkedin_connected": True,
         }
         if person is not None:
             # LinkedIn's blanks never erase an email or address, or anything on a person who came
             # from another list. On its own people a blank company means they left the job.
             ours = ("email", "profile_url") if person.origin == ORIGIN else tuple(wanted)
             wanted.update({f: getattr(person, f) for f in ours if wanted[f] is None})
+            # Nothing says whether you typed the saved email or an import did, so it stays: people
+            # leave an old work address on LinkedIn for years (CH-321).
+            wanted["email"] = person.email or wanted["email"]
         if person is None:
             person = Person(full_name=name, origin=ORIGIN, **wanted)
             session.add(person)
@@ -117,6 +121,12 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
     header = _HEADER.search(text)
     if header is None:
         raise ProfileFileError(f"{path.name} has no header row starting with 'First Name'.")
+    if (line := unclosed_quote(text[header.start("row") :], header["delimiter"])) is not None:
+        line += text.count("\n", 0, header.start("row"))
+        raise ProfileFileError(
+            f'{path.name} opens a quote (") in the row at line {line} and never closes it, so the '
+            "rows after it can't be read. Correct that row and import the file again."
+        )
     try:
         # A StringIO rather than a list of lines: only the CSV reader knows which line breaks end
         # a row and which are inside a quoted job title.
