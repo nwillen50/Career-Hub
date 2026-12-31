@@ -102,6 +102,7 @@ CA_PROVINCES = {
 }  # fmt: skip
 #: Well-known cities outside the US, to read "Munich, DE" as Germany rather than Delaware.
 FOREIGN_CITIES = {
+    "tbilisi": "GE", "batumi": "GE",
     "berlin": "DE", "munich": "DE", "hamburg": "DE", "frankfurt": "DE", "cologne": "DE",
     "london": "GB", "manchester": "GB", "edinburgh": "GB", "dublin": "IE", "paris": "FR",
     "madrid": "ES", "barcelona": "ES", "amsterdam": "NL", "zurich": "CH", "stockholm": "SE",

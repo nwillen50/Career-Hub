@@ -26,6 +26,7 @@ from careerhub.modules.jobs.believable import (
     believable_pay,
     believable_window,
     graduates_by_january,
+    graduates_in_spring,
     states_year,
 )
 from careerhub.modules.jobs.extract import JobFields
@@ -494,6 +495,7 @@ def _could_include(place: Place, wanted: Place) -> bool:
     return place.country == home and (here is None or there is None or here == there)
 
 
+_BUILT_IN_NAMES = frozenset(name for group in BUILT_IN_PLACES for name in group)
 #: "Seattle area", "Greater Chicago", "Denver metro area".
 _AROUND_A_CITY = re.compile(
     r"(?:the\s+)?(?:greater\s+)?(\S.*?)(?:\s+(?:metro(?:politan)?(?:\s+area)?|area))?", re.I
@@ -501,19 +503,35 @@ _AROUND_A_CITY = re.compile(
 
 
 def _as_a_place(wanted: str) -> str:
-    """Spell a wanted place the way postings do: "MA" is Massachusetts, "Seattle area" is Seattle.
+    """Return the city of "Seattle area" or "Greater Chicago, IL", and any other place as it is.
 
-    Read as the names of cities, those matched no job, and every job there was hidden (CH-349).
+    Read as the name of a city, "Seattle area" matched no job, and every job there was hidden
+    (CH-349).
     """
-    text = wanted.strip()
-    if text in US_STATES:
-        return US_STATES[text].title()
-    if any(place_key(text) in group for group in BUILT_IN_PLACES):  # "Bay Area" is a name itself
+    city, comma, rest = wanted.strip().partition(",")
+    if place_key(city) in _BUILT_IN_NAMES:  # "Bay Area" is a name itself
         return wanted
-    around = _AROUND_A_CITY.fullmatch(text)
-    if around is None or around[1] == text or around[1].lower().endswith("bay"):
+    around = _AROUND_A_CITY.fullmatch(city)
+    if around is None or around[1] == city or around[1].lower().endswith("bay"):
         return wanted
-    return around[1]
+    return f"{around[1]}{comma}{rest}"
+
+
+def _read_wanted(wanted: str) -> Place:
+    """Read a wanted place. A state's code alone ("MA") is the whole state (CH-349).
+
+    "LA" and "DC" are the cities, as people write them.
+    """
+    code = wanted.strip()
+    if code in US_STATES and place_key(code) not in _BUILT_IN_NAMES:
+        return Place(wanted, region=code, country="US")
+    return parse_place(wanted)
+
+
+def _in_state(place: Place, code: str | None) -> bool:
+    """Say whether a place is in the US state with this code, and not "Tbilisi, Georgia"."""
+    abroad = city_country(place.city) not in (None, "US")
+    return place.country == "US" and state_code(place.region) == code and not abroad
 
 
 def _with_plain_places(constraints: HardConstraints) -> HardConstraints:
@@ -582,7 +600,15 @@ def _location_ok(
         ):  # "Germany" matches "Berlin, Germany", "Munich, DE"
             return True, ""
         own_names = constraints.location_aliases.get(wanted, [])
-        if any(is_in(place, wanted, own_names) for place in read_places):
+        mine = _read_wanted(wanted)
+        if mine != parse_place(wanted):  # a state's code
+            found = any(
+                _in_state(place, mine.region) or _says(own_names, place_key(place.text))
+                for place in read_places
+            )
+        else:
+            found = any(is_in(place, wanted, own_names) for place in read_places)
+        if found:
             return True, ""
     where = ", ".join(job_places)
     mode = fields.remote if fields else "unknown"
@@ -597,11 +623,11 @@ def _location_ok(
         # "San Francisco" may well be in the wanted "United States": not knowing never rejects a job
         return None, f"the country of {where} couldn't be read"
     for wanted in constraints.locations:
-        mine = parse_place(wanted)
+        mine = _read_wanted(wanted)
         if mine.city and any(_mentions(place, mine) for place in read_places):
             return None, f"{where} seems to include {mine.city}"  # not sure enough to pass it
     if any(
-        _could_include(place, parse_place(wanted))
+        _could_include(place, _read_wanted(wanted))
         for place in read_places
         for wanted in constraints.locations
         if constraints.remote_ok or not place.remote
@@ -812,14 +838,13 @@ def _a_whole_year(low: date | None, high: date | None) -> int | None:
 
 
 def _to_the_end_of_spring(posting: str, high: date | None) -> date | None:
-    """Move an end in March or April to June when the posting says "Spring" of that year.
+    """Move an end in March or April to June when the posting asks for "Spring" graduates.
 
     Degrees of a spring term are given in May or June (CH-349).
     """
-    if high is None or high.month not in (3, 4):
+    if high is None or not graduates_in_spring(posting, high):
         return high
-    spring = rf"\bspring\s*(?:/\s*summer\s*)?(?:of\s+)?(?:{high.year}|['\u2018\u2019]{high:%y})\b"
-    return date(high.year, 6, 30) if re.search(spring, posting, re.I) else high
+    return date(high.year, 6, 30)
 
 
 def _in_window(graduation: date, earliest: date | None, latest: date | None) -> bool:

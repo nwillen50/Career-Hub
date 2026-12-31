@@ -170,6 +170,7 @@ _STATES = (
     "CT MA ME NH NJ RI VT PR VI AE|DE NY PA|DC MD NC SC VA WV|AL FL GA MS TN AA|IN KY MI OH|"
     "IA MN MT ND SD WI|IL KS MO NE|AR LA OK TX|AZ CO ID NM NV UT WY|AK CA HI OR WA GU AS MP AP"
 )  # AE, AA and AP are military addresses
+_STATE_CODES = frozenset(re.findall("[A-Z]{2}", _STATES))
 _STATE_ZIP = re.compile(
     r"\b(?:"
     + "|".join(
@@ -235,7 +236,8 @@ def _phone_or_keep(match: re.Match[str]) -> str:
 
 #: A subject code ("HIST ") that is no state, and what a transcript prints after a course's title.
 _COURSE_BEFORE = re.compile(rf"\b[A-Z]{{2,5}}[ \t]{_NO_PLACE_BEFORE}$")
-_CREDITS_AFTER = re.compile(r"[ \t|]+(?:\d{1,2}\.\d{1,3}\b|\(?[A-DF][+-]?\)?(?=[\s,;|)]|$))")
+#: A bare letter isn't enough: after "MAYA CHEN 456 Maple Road B" it is the apartment.
+_CREDITS_AFTER = re.compile(r"[ \t|]+(?:\d{1,2}\.\d{1,3}\b|\([A-DF][+-]?\))")
 
 
 def _address_or_keep(match: re.Match[str]) -> str:
@@ -258,8 +260,8 @@ def _address_or_keep(match: re.Match[str]) -> str:
     course = course and re.match(r"\s+\w", after)
     if course and re.search(r"\s(?:dr|ct|pl|way|place)\.?$", found, re.I):
         return found
-    # "HIST 2100 The Silk Road 3.0 A", but not "Boston, MA 2100 Silk Road": credits or a grade must
-    # follow, and a state can't stand before it (CH-348).
+    # "HIST 2100 The Silk Road 3.0 A", but not "Boston, MA 2100 Silk Road": credits or a (grade)
+    # must follow, and a state can't stand before it (CH-348).
     if _COURSE_BEFORE.search(before) and re.match(r"\d{3,4}[A-Z]?[ \t]", found):
         if "\n" not in found and _CREDITS_AFTER.match(after):
             return found
@@ -664,14 +666,15 @@ def remove_usernames(text: str, name: str, aliases: Sequence[str] = ()) -> str:
                 flags=re.IGNORECASE,
             )
     pieces = [plain_word(p) for p in re.split(rf"[\s\-{re.escape(_AROUND)}]+", normalize(name))]
-    return _remove_handles(text, [p for p in pieces if len(p) > 1])
+    return _remove_handles(text, [p for p in pieces if len(p) > 1], ours=False)
 
 
-def _remove_handles(text: str, parts: Sequence[str]) -> str:
+def _remove_handles(text: str, parts: Sequence[str], ours: bool = True) -> str:
     """Remove usernames made of the name: "janesample99", "jane_sample", "JSample" (CH-313).
 
     A short one may be a word ("drivers" for D. Rivers, "Lima" for Li Ma), so it needs a digit, a
-    dot or underscore, capitals as in a name, or a label such as "GitHub:".
+    dot or underscore, capitals as in a name, or a label such as "GitHub:". In a text that isn't
+    `ours`, a long one needs one too, or small letters: "Samsung" isn't Sam Sung (CH-348).
     """
     if len(parts) < 2 or not all(p.isascii() for p in (parts[0], parts[-1])):
         return text
@@ -679,11 +682,15 @@ def _remove_handles(text: str, parts: Sequence[str]) -> str:
     letter = r"[^\W\d_]"
     both = rf"{first}[._-]?{last}|{last}[._-]?{first}"
     if len(parts[0] + parts[-1]) >= 7:
-        text = re.sub(rf"(?<!{letter})(?:{both})\d*(?!{letter})", "[name]", text, flags=re.I)
+        alone = rf"(?<!{letter})(?:{both})\d*(?!{letter})"
+        if ours:
+            text = re.sub(alone, "[name]", text, flags=re.I)
+        else:
+            text = re.sub(rf"(?<![\w.-])(?:{both})\d*(?![\w-]|\.\w)", "[name]", text)
     initial = first[0]
     short = rf"{both}|{initial}[._]?{last}"
     split = rf"{first}[._]{last}|{last}[._]{first}|{initial}[._]{last}"
-    capitals = rf"(?-i:{initial.upper()}{last.capitalize()})"
+    capitals = rf"(?-i:(?:{initial.upper()}|{first.capitalize()}){last.capitalize()})"
     whole = rf"(?<!{letter}){_HANDLE_LABEL}(?:({short})\d*|{split}|{capitals})(?!{letter})"
 
     def handle(found: re.Match[str]) -> str:
@@ -720,7 +727,7 @@ def remove_first_and_last(text: str, first: str, last: str, marker: str = "[name
 
     def named(found: re.Match[str]) -> str:
         # "Boston, MA, Austin, TX" doesn't hold the contact Austin Ma.
-        state = re.match(r"[A-Z]{2},", found[0]) and not found[0].isupper()
+        state = found[0][:2] in _STATE_CODES and found[0][2:3] == "," and not found[0].isupper()
         if state and re.search(r",\s{0,3}$", found.string[: found.start()][-4:]):
             return found[0]
         # "I will work remotely" is not the contact Will Work, but "ask will young" is a person.
