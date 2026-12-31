@@ -19,8 +19,10 @@ from careerhub.modules.network.alumni import import_alumni
 from careerhub.modules.network.interactions import set_own_words
 from careerhub.modules.network.paths import warm_paths
 from careerhub.modules.network.people import find_people
+from careerhub.profile.contact_names import without_contacts
 from careerhub.profile.eligibility import eligibility_from, same_school
-from careerhub.profile.facts import accepted_facts, decide, education_in
+from careerhub.profile.extract import ProfileFacts
+from careerhub.profile.facts import accepted_facts, decide, education_in, facts_text
 from careerhub.profile.linkedin import import_connections
 from careerhub.profile.models import Education, ProfileDoc
 from careerhub.web.profile_view import gather_profile
@@ -212,3 +214,75 @@ def test_a_group_column_still_wins_over_the_group_you_name(
     path.write_text("Name,Club,Employer\nBen Example,Robotics Club,Acme\n")
     import_alumni(session, path, group="Tufts University")
     assert session.scalars(select(Person)).one().how_known == "alumni: Robotics Club"
+
+
+# --- What the second review found in the first version ---
+def test_two_rows_of_one_file_stay_two_people(session: Session, tmp_path: Path) -> None:
+    """The saved one's row has no link this time; a new namesake at the same employer has one."""
+    linkedin(session, tmp_path, f"Jin,Lee,{LINK}jin-a,,Acme,Engineer,05 Oct 2024")
+    linkedin(
+        session,
+        tmp_path,
+        "Jin,Lee,,,Acme,Engineer,05 Oct 2024",
+        f"Jin,Lee,{LINK}jin-b,,Acme,Recruiter,01 Dec 2026",
+    )
+    assert len(session.scalars(select(Person)).all()) == 2
+
+
+def test_a_namesake_without_an_employer_is_not_the_one_who_left(
+    session: Session, tmp_path: Path
+) -> None:
+    """With no company to go by, a name alone now joins two different profiles."""
+    linkedin(session, tmp_path, f"Jin,Lee,{LINK}jin-a,jin.a@example.com,,,05 Oct 2024")
+    linkedin(session, tmp_path, f"Jin,Lee,{LINK}jin-b,jin.b@example.com,,,01 Dec 2026")
+    people = session.scalars(select(Person)).all()
+    assert [(p.profile_url, p.email) for p in people] == [
+        (f"{LINK}jin-a", "jin.a@example.com"),
+        (f"{LINK}jin-b", "jin.b@example.com"),
+    ]
+
+
+def test_an_alumni_list_with_the_old_name_still_finds_a_renamed_person(
+    session: Session, tmp_path: Path
+) -> None:
+    alumni = tmp_path / "alumni.csv"
+    alumni.write_text("Name,Company,Group\nAda Maiden,Acme,Chess Club\n", encoding="utf-8")
+    linkedin(session, tmp_path, f"Ada,Maiden,{LINK}ada,,Acme,Engineer,05 Oct 2024")
+    import_alumni(session, alumni)
+    linkedin(session, tmp_path, f"Ada,Married,{LINK}ada,,Acme,Engineer,05 Oct 2024")
+    import_alumni(session, alumni)  # the same list again
+    assert len(session.scalars(select(Person)).all()) == 1
+
+
+def test_links_that_name_nobody_do_not_rename_a_person(session: Session, tmp_path: Path) -> None:
+    linkedin(session, tmp_path, f"Ada,Sample,{LINK},,Acme,Engineer,05 Oct 2024")
+    linkedin(
+        session,
+        tmp_path,
+        f"Ada,Sample,{LINK},,Acme,Engineer,05 Oct 2024",
+        f"Bo,Other,{LINK},,Globex,Chef,05 Oct 2024",
+    )
+    assert "Ada Sample" in [p.full_name for p in session.scalars(select(Person))]
+
+
+def test_a_masters_counts_in_the_prompt_beside_a_certificate_at_that_school() -> None:
+    doc = ProfileDoc(
+        name="Jane Sample",
+        education=[
+            Education(school="Tufts University", degree="BS CS"),
+            Education(school="Tufts University", degree="Certificate in Ethics"),
+        ],
+    )
+    facts = ProfileFacts.model_validate(
+        {"education": [{"school": "Tufts University", "degree": "MS Physics"}]}
+    )
+    assert "MS Physics" in facts_text(facts, doc)
+
+
+def test_the_old_name_of_a_renamed_contact_is_still_removed(
+    session: Session, tmp_path: Path
+) -> None:
+    linkedin(session, tmp_path, f"Ada,Maiden,{LINK}ada,,Acme,Engineer,05 Oct 2024")
+    linkedin(session, tmp_path, f"Ada,Married,{LINK}ada,,Acme,Engineer,05 Oct 2024")
+    text = without_contacts(session, "References: Ada Maiden and Ada Married", firsts=False)
+    assert "Maiden" not in text and "Married" not in text

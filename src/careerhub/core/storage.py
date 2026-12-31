@@ -114,32 +114,39 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
                 f"{path.name} is no longer in {path.parent}, so no empty one was made. Put it "
                 "back, or restore a backup (`hub backup list`), then start again."
             )
-        conn = sqlcipher3.connect(str(path), factory=_Connection)
-        conn.execute("PRAGMA cipher_log_level = NONE")
-        # x'...' passes the key as raw bytes, skipping the slow password-stretching step that
-        # only human-chosen passwords need.
-        conn.execute(f"PRAGMA key = \"x'{key}'\"")
-        conn.create_function("fold", 1, lambda t: None if t is None else fold(str(t)))
+        conn = None
         try:
-            conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            conn = sqlcipher3.connect(str(path), factory=_Connection)
+            _prepare(conn)
         except sqlcipher3.OperationalError as error:  # a wrong key is "file is not a database"
-            conn.close()
+            if conn is not None:
+                conn.close()
             raise CantOpenError(
                 f"{path.name} can't be opened now ({error}). Your data and its key are not the "
                 "problem. If the disk is full, free some space; then try again."
             ) from None
         except sqlcipher3.DatabaseError:
-            conn.close()
+            if conn is not None:
+                conn.close()
             raise WrongKeyError(
                 f"The database key doesn't open {path.name}. If the key in the Keychain was "
                 "changed or replaced, restore it or restore the database from a backup."
             ) from None
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         _make_private(path)
         _OPENED.add(str(path))
         return conn
+
+    def _prepare(conn: sqlcipher3.Connection) -> None:
+        """Give a new connection the key, check it, and set how it works."""
+        conn.execute("PRAGMA cipher_log_level = NONE")
+        # x'...' passes the key as raw bytes, skipping the slow password-stretching step that
+        # only human-chosen passwords need.
+        conn.execute(f"PRAGMA key = \"x'{key}'\"")
+        conn.create_function("fold", 1, lambda t: None if t is None else fold(str(t)))
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
 
     pool: dict[str, Any] = {"poolclass": NullPool} if one_connection_per_use else {}
     engine = create_engine("sqlite://", creator=connect, module=sqlcipher3.dbapi2, **pool)

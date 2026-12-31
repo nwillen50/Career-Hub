@@ -106,11 +106,12 @@ def new_education(facts: ProfileFacts, doc: ProfileDoc) -> list[EducationFact]:
 
     def is_typed(fact: EducationFact) -> bool:
         level = education_level(fact)
-        return any(
-            same_school(entry.school, fact.school)
-            and (level is None or degree_level(entry.degree) in (None, level))
-            for entry in doc.education
-        )
+        there = {
+            degree_level(e.degree) for e in doc.education if same_school(e.school, fact.school)
+        }
+        # A level that can't be read may be this one, unless a clear one stands beside it: "BS" and
+        # "Certificate in Ethics".
+        return bool(there) and (level is None or level in there or there == {None})
 
     return [fact for fact in facts.education if not is_typed(fact)]
 
