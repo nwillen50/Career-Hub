@@ -33,7 +33,9 @@ def test_today_does_not_claim_you_handled_jobs_of_a_stopped_source(session: Sess
     assert "You have dealt with every ranked job" not in client.get("/today").text
 
 
-@pytest.mark.parametrize("typed", ["Anywhere", "anywhere in the US"])
+@pytest.mark.parametrize(
+    "typed", ["Anywhere", "anywhere in the US", "Anywhere (US)", "Remote anywhere"]
+)
 def test_anywhere_as_a_place_is_not_saved_as_a_town(
     session: Session, typed: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

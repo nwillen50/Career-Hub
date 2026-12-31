@@ -53,13 +53,13 @@ _IN_FILE = {
 _PAY = re.compile(r"\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.0+)?\s*(k)?", re.I)
 
 
-#: Names of the form's boxes that say what was asked about before (see `read_changes`).
 #: What people write in Places when any place will do.
 _ANYWHERE = re.compile(
-    r"(?:any\s?where|every\s?where|world\s?wide|any(?: (?:place|city|location))?|all|no preference)"
-    r"(?:\s+(?:in|within)\b.*)?$",
+    r"(?:remote\s+)?(?:any\s?where|every\s?where|world\s?wide|any(?: (?:place|city|location))?|all|no preference)"
+    r"(?:\s+(?:in|within)\b.*|\s*[,(].*)?$",
     re.I,
 )
+#: Names of the form's boxes that say what was asked about before (see `read_changes`).
 ASKED = {name: f"asked_{name}" for name in ("locations", "excluded_companies")}
 
 
