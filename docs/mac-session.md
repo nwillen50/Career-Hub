@@ -19,6 +19,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   on CH-339 if that happens.
 - [ ] CH-330: `uv run hub models routes` prints your routes. If it says that `settings.json` has a problem, correct the
   name it gives: before #270 a misspelled task or model name was ignored.
+- [ ] CH-358: `uv run python -c "import sqlcipher3; print(sqlcipher3.sqlite_version)"` prints 3.51.3 or later. The next step opens
+  your real database with it; if that fails, note the message on CH-358 and use the copy you made.
 - [ ] CH-264: run `uv run hub web`. Success: Tracker and Contacts still show everything.
 - [ ] `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` all pass.
 
@@ -297,3 +299,5 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] CH-318: after the first `uv run hub nightly`, look at the summary. Success: about as many jobs are scored as
   passed your filters, only a few "could not be understood or scored", and `careerhub.log` doesn't repeat "reply had
   no usable text". Open three scored jobs: the reasons should fit the posting (Claude is asked for low effort).
+- [ ] CH-356: with the schedule installed, open the Mac on a morning after a normal night. Success: the notification says nothing about
+  a run that did not start. If it does although System status shows last night's run, note both times on CH-356.
