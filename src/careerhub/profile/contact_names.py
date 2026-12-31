@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Person
+from careerhub.core.people import names_before
 from careerhub.llm.types import LLMRequest
 from careerhub.profile.redact import (
     Hide,
@@ -302,12 +303,14 @@ def contact_remover(session: Session, firsts: bool = False) -> Hide:
     Nothing is lost: the model is never given anything about a contact it could answer from. With
     `firsts`, a first name alone goes too where it can be a person's ("ask Priya").
     """
-    people = _people_named(tuple(session.scalars(select(Person.full_name))))
+    saved = session.execute(select(Person.full_name, Person.notes)).all()
+    names = [name for full, notes in saved for name in (full, *names_before(notes))]
+    people = _people_named(tuple(names))
     if not people.pairs and not people.firsts:
         return str
     # A company called by one word ("Chase") is not the contact with that first name.
-    names = [name for name in session.scalars(select(Company.name)) if name.split()]
-    keep, companies = " ".join(name.split()[-1] for name in names), " ".join(names)
+    firms = [name for name in session.scalars(select(Company.name)) if name.split()]
+    keep, companies = " ".join(name.split()[-1] for name in firms), " ".join(firms)
     return lambda text: remove_people(text, people, firsts=firsts, keep=keep, companies=companies)
 
 
