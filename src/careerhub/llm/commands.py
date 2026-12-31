@@ -106,8 +106,8 @@ def models_add(
         )
         return 0
     key = ask_secret(f"API key for {name} (input is hidden): ").strip()
-    if not key:
-        print("No key entered; nothing saved.")
+    if problem := _key_problem(key):
+        print(problem)
         return 1
     for preset in choice.presets:
         store.set(api_key_name(preset.name), key)
@@ -115,6 +115,18 @@ def models_add(
         f"Saved the key in the Keychain. Switched on: {', '.join(p.name for p in choice.presets)}."
     )
     return 0
+
+
+def _key_problem(key: str) -> str | None:
+    """Say why `key` can't be a key, or None. The key itself is never repeated."""
+    if not key:
+        return "No key entered; nothing saved."
+    if not key.isascii() or not key.isprintable() or " " in key:
+        return (
+            "That is not a whole key: it has a space or a character no key has. A page may show it "
+            'shortened ("sk-\u2026"); use its Copy button. Nothing saved.'
+        )
+    return None
 
 
 def models_remove(
@@ -177,8 +189,8 @@ def models_add_custom(
     previous = store.get(key_name)  # put it back if saving fails
     if provider.kind != "local":
         key = ask_secret(f"API key for {provider.name} (input is hidden): ").strip()
-        if not key:
-            print("No key entered; nothing saved.")
+        if problem := _key_problem(key):
+            print(problem)
             return 1
         store.set(key_name, key)
     try:
