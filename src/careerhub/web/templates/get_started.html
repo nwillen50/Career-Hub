@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "macros.html" import with_code %}
 {% block content %}
 <p class="muted">Career Hub is ready to use when steps 1 to 7 are done. Each step checks itself every time you open this page, and shows the exact command or file that fixes it. This page changes nothing; the commands run in the terminal. More detail is in <code>docs/setup.md</code>.</p>
 {% if setup.complete %}
@@ -11,11 +12,11 @@
   <li>
     <h2 id="step-{{ step.number }}">Step {{ step.number }}: {{ step.title }} <span class="step-state">{{ "Done" if step.done else "Not done" }}</span></h2>
     <p>{{ step.detail }}</p>
-    {% if not step.done %}<p>To fix: {{ step.fix }}{% if step.link %} See <a href="{{ step.link[0] }}">{{ step.link[1] }}</a>.{% endif %}</p>{% endif %}
+    {% if not step.done %}<p>To fix: {{ with_code(step.fix) }}{% if step.link %} See <a href="{{ step.link[0] }}">{{ step.link[1] }}</a>.{% endif %}</p>{% endif %}
   </li>
 {% endfor %}
 </ol>
 <section aria-labelledby="optional-h"><h2 id="optional-h">Optional</h2>
-  <ul>{% for item in setup.optional %}<li>{{ item.title }}: {{ item.fix }}</li>{% endfor %}</ul>
+  <ul>{% for item in setup.optional %}<li>{{ item.title }}: {{ with_code(item.fix) }}</li>{% endfor %}</ul>
 </section>
 {% endblock %}

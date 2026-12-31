@@ -60,6 +60,10 @@ def deadline_passed(job: Job, now: datetime, zone: tzinfo) -> bool:
     return deadline is not None and deadline < now.astimezone(zone).date()
 
 
+#: No open job was posted before this. Some systems write "no date" as year 1 or 1970 (CH-326).
+EARLIEST = date(2000, 1, 1)
+
+
 def stated_date(payload: object, zone: tzinfo = UTC) -> date | None:
     """Return the posting date in a source's record, or None if it has none (or a future one).
 
@@ -71,7 +75,7 @@ def stated_date(payload: object, zone: tzinfo = UTC) -> date | None:
     latest = max(now.date(), now.astimezone(zone).date())
     for key in DATE_FIELDS:
         found = _parse(record.get(key), zone)
-        if found is not None and found <= latest:
+        if found is not None and EARLIEST <= found <= latest:
             return found
     return None
 

@@ -39,7 +39,8 @@ FORM = {"content-type": "application/x-www-form-urlencoded"}
 @pytest.fixture
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
-    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "profile").mkdir(parents=True)
+    (tmp_path / "data" / "profile" / "profile.md").write_text("---\nname: Jane Sample\n---\n")
     engine = open_engine(tmp_path / "t.db", new_database_key())
     migrate(engine)
     return session_factory(engine)()

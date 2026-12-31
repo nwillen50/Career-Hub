@@ -42,6 +42,7 @@ REWEIGH = RubricChange(action="reweigh", name="Location", weight=5)
 def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Session:
     monkeypatch.setenv("CAREERHUB_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data" / "profile").mkdir(parents=True)
+    (tmp_path / "data" / "profile" / "profile.md").write_text("---\nname: Jane Sample\n---\n")
     rubric_path().write_text(RUBRIC, encoding="utf-8")
     engine = open_engine(tmp_path / "t.db", new_database_key())
     migrate(engine)
