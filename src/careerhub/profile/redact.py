@@ -41,20 +41,14 @@ _TLD = (
     r"design|work|space|link|gg|cc|tv|fm|ws|ca|de|fr|in|au|nz|"
     r"eu|ch|nl|es|se|pl|ie|studio"
 )
-_SPOKEN_TLD = _TLD.replace(r"\.", r"\sdot\s")  # "co dot uk"
-# "name (at) example (dot) com", "name [at] example dot com".
-_BRACKET_EMAIL = re.compile(
-    r"(?<![\w.+-])[\w.+-]+\s*(?:\(at\)|\[at\])\s*[\w-]+"
-    r"(?:\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*[\w-]+)+(?![\w])",
-    re.IGNORECASE,
+# "name at example dot com", "name (at) example (dot) com", "name [at] example [dot] com". Words
+# also say "Intern at NVIDIA. Dot product kernels" and "at Microsoft dot NET team" (CH-363).
+_DOT = (
+    r"(?:\(dot\)|\[dot\]|\s(?!(?-i:dot (?:NET|Net)[ \t]+\w))dot\s\s*"
+    r"(?!(?:product|plot|matrix|file|blot|chart|array)s?\b))"
 )
-# "name at example dot com". Plain words also say "Intern at NVIDIA. Dot product kernels" and "at
-# Microsoft dot NET team", so it has to end as an address does: in a known ending, or with the line.
 _SPOKEN_EMAIL = re.compile(
-    r"(?<![\w.+-])[\w.+-]+\sat\s\s*[\w-]+(?:\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*[\w-]+)*?"
-    r"\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*"
-    rf"(?:(?!(?-i:NET|Net)[ \t]+\w)(?:{_SPOKEN_TLD})(?![\w-])"
-    r"|(?!(?:product|plot|matrix|net|file|blot|chart|array)s?\b)[a-z]{2,}(?=[ \t]*(?:[|,;)\n]|$)))",
+    rf"(?<![\w.+-])[\w.+-]+\s*(?:\(at\)|\[at\]|\sat\s)\s*[\w-]+(?:\s*{_DOT}\s*[\w-]+)+(?!\w)",
     re.IGNORECASE,
 )
 _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.IGNORECASE)
@@ -95,14 +89,17 @@ _PHONE = re.compile(
 # "+33 1 42 68 53 00" (the area code can be one digit).
 _INTERNATIONAL = re.compile(
     # "0091 98765 43210": 00 is dialed for the +, and with fewer digits it may be a course number.
-    r"(?<![\w+])(?:\+|00(?=[1-9](?:[ .-]?\d){10}))"
+    r"(?<![\w+.])(?:\+|00(?=[1-9]\d{0,2}[ .-])(?=[1-9](?:[ .-]?\d){10}))"
     r"\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
 )
+# "50000-60000 users", "20000-50000 reads per cell": round numbers are a range, not a phone number.
+_NO_RANGE = r"(?!\d+000[ ]?-[ ]?\d+000(?!\d))"
 # "Mobile: 98765 43210" and "(11) 98765-4321": other countries' groups need a label or brackets.
 _LABELLED_PHONE = re.compile(
     r"(?i)\b((?:tele)?phone|mobile|tel|cell|whatsapp)\b\.?"
     r"(?:[ \t]?(?:no|num|number)\b\.?)?[ \t]{0,3}[:#][ \t]{0,3}"
     r"(?!(?:19|20)\d\d[ ]?-[ ]?(?:19|20)\d\d)"  # "Mobile: 2022-2024" is work on phones
+    rf"{_NO_RANGE}"
     r"\+?[(\d][\d ().-]{6,18}\d(?!\d)"
 )
 # As numbers are written in India: "Ph: 98765 43210", "Mobile 98765-43210", "Mob No. 9876543210".
@@ -110,6 +107,7 @@ _LABELLED_PHONE = re.compile(
 _LABELLED_MOBILE = re.compile(
     r"\b((?i:(?:tele)?phone|mobile|mob|tel|cell|whatsapp|contact)|Ph|PH|ph)\b\.?"
     r"(?:[ \t]?(?i:no|num|number)\b\.?)?[ \t]{0,3}[:#-]?[ \t]{0,3}"
+    rf"{_NO_RANGE}"
     r"(?:\+?\d{1,3}[ -])?\d{5}[ -]?\d{5}(?!\d)"
 )
 _BRACKETED = re.compile(r"(?<!\w)\(\d{2,3}\)[ ]?\d{4,5}-\d{4}(?!\d)")
@@ -495,7 +493,7 @@ def redact_profile_links(text: str) -> str:
 
 
 def _emails(text: str) -> str:
-    for pattern in (_EMAIL, _SPACED_EMAIL, _BRACKET_EMAIL, _SPOKEN_EMAIL):
+    for pattern in (_EMAIL, _SPACED_EMAIL, _SPOKEN_EMAIL):
         text = pattern.sub("[email]", text)
     return text
 

@@ -158,7 +158,8 @@ def _joined_names(name: str) -> list[str]:
     LinkedIn gives the first name first, a resume the last name, with nothing between
     them. One letter alone is left out: it is part of too many words.
     """
-    parts = re.findall("[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]+", normalize(name))
+    # Without a title, such as "(...)" or "| ...": `_words` leaves those out.
+    parts = re.findall("[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]+", " ".join(_words(name)[0]))
     both = ["".join(parts), "".join(reversed(parts))]
     return [whole for whole in dict.fromkeys(both) if len(whole) > 1]
 
