@@ -307,3 +307,12 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] In Safari, open Tracker, open an Interested job from it, press **Applied**, then Back. Success: the Tracker says Applied. (Checked in
   Chromium only; Safari keeps pages in its own way.)
 - [ ] On Contacts, type "call me" as a phone number and press Save. Success: the reason is under the phone box, and VoiceOver reads it.
+
+## Real postings and real boards (CH-366, CH-368)
+
+- [ ] On System status, open the link of each approved job board. Success: each is the company you follow. Look closely at
+  companies with an everyday word as their name ("Form", "Rise", "Pearl"). If one is a stranger's, press **Stop using**.
+- [ ] After a full run, open Browse, show the filtered-out jobs, and read the reasons of about 20. Success: each one really is ruled
+  out by your rules. If a good job is there, note its wording (not its company) on CH-366.
+- [ ] Open a job you have on a company's own careers site, copy its address and add it under Browse, "Add a job by link". Success: it
+  opens the job you already have.
