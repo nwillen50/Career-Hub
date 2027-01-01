@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Person
 from careerhub.profile.documents import DocumentText, read_document
 from careerhub.profile.extract import ProfileFacts
-from careerhub.profile.facts import accepted_facts, counts
+from careerhub.profile.facts import accepted_facts, counts, new_education
 from careerhub.profile.files import load_preferences, load_profile_doc
 from careerhub.profile.inputs import ResumeFiles, find_resume, find_transcript
 from careerhub.profile.linkedin import ORIGIN
@@ -166,13 +166,9 @@ def format_profile(profile: Profile) -> str:
             )
         lines.append(f"Skills: {skills}")
         lines.append(f"Interests: {', '.join(profile.doc.interests) or '-'}")
-        typed_schools = {e.school.strip().lower() for e in profile.doc.education}
-        for fact in profile.accepted.education if profile.accepted else []:
-            if fact.school.strip().lower() not in typed_schools:
-                detail = _plain(
-                    ", ".join(x for x in (fact.degree, fact.school, fact.graduation) if x)
-                )
-                lines.append(f"Education: {detail} (from your resume)")
+        for fact in new_education(profile.accepted, profile.doc) if profile.accepted else []:
+            detail = _plain(", ".join(x for x in (fact.degree, fact.school, fact.graduation) if x))
+            lines.append(f"Education: {detail} (from your resume)")
     if profile.preferences:
         hard = profile.preferences.hard_constraints
         lines += [
