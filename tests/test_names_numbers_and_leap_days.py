@@ -25,7 +25,7 @@ from careerhub.modules.jobs.rank_evals import LabeledPosting, run_ranking_eval
 from careerhub.profile.contact_names import contact_remover, request_without_contacts
 from careerhub.profile.extract import build_request
 from careerhub.profile.models import HardConstraints, ProfileDoc
-from careerhub.profile.redact import personal_text
+from careerhub.profile.redact import personal_text, redact_emails_and_phones
 from careerhub.profile.rubric import Criterion, Rubric
 
 
@@ -190,3 +190,51 @@ def test_a_leap_day_deadline_in_a_year_without_one_is_dropped() -> None:
         first_seen_at=datetime(2027, 1, 11, tzinfo=UTC),
     )
     assert _deadline_year(job, date(2024, 2, 29)) is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Reach me: jane at example dot gov.",
+        "Reach me: jane at example dot berlin or by phone",
+        "jane at example (dot) berlin for work",
+        "jane at cs dot example dot it - Boston",
+        "JANE AT EXAMPLE DOT NET BOSTON, MA",
+        "jane at mail dot app dot willowbrook dot com",
+    ],
+)
+def test_spoken_address_that_used_to_go(line: str) -> None:
+    sent = personal_text(f"Asha Verma\n{line}\nPython", "Asha Verma").lower()
+    assert "jane" not in sent and "example" not in sent and "willow" not in sent
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Sequenced 10 samples at a depth per cell 20000-50000 reads",
+        "Fuel cell 10000-20000 hour durability study",
+        "Cell number: 150000-200000 per well",
+        "Pay: PH 50000-60000 monthly",
+        "Contact 10000-20000 customers a month",
+        "Mobile 50000-60000 users a week",
+        "Loss fell to 0.0012345678901",
+        "Barcode 0012345678905 scanner",
+    ],
+)
+def test_ranges_and_decimals_that_used_to_stay(line: str) -> None:
+    assert line in redact_emails_and_phones(line)
+    assert line in personal_text(f"Asha Verma\n{line}", "Asha Verma")
+
+
+@pytest.mark.parametrize(
+    ("saved", "written"),
+    [
+        ("山田 太郎 (エンジニア)", "山田太郎"),
+        ("伟 李 | 软件工程师", "李伟"),
+        ("李 伟，教授", "李伟"),
+    ],
+)
+def test_contact_with_a_title(session: Session, saved: str, written: str) -> None:
+    session.add(Person(full_name=saved))
+    session.commit()
+    assert written not in contact_remover(session)(f"References: {written}, Acme")
