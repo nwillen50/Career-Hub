@@ -69,7 +69,9 @@ def visa_flag(
     names = " or ".join(COUNTRY_NAMES.get(code, code) for code in countries)
     sponsorship = fields.visa_sponsorship if fields else "unknown"
     needs_right = bool(fields and fields.work_authorization == "local_right_to_work_required")
-    if needs_right:
+    if fields is None:  # its place alone ruled it out, so no model read it (CH-366)
+        detail = "the posting hasn't been read"
+    elif needs_right:
         detail = "requires an existing right to work there"
     elif sponsorship == "yes":
         detail = "sponsors visas"

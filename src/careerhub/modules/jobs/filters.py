@@ -23,6 +23,7 @@ from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.believable import (
+    TERM,
     believable_pay,
     believable_window,
     graduates_by_january,
@@ -121,7 +122,8 @@ BUILT_IN_PLACES = (
         "boston", "greater boston", "greater boston area", "boston area",
         "cambridge ma", "cambridge mass", "cambridge massachusetts",
         "somerville ma", "somerville mass", "somerville massachusetts",
-        "charlestown ma", "allston ma", "dorchester ma", "brighton ma", "jamaica plain ma",
+        "charlestown ma", "roxbury ma", "west roxbury ma", "mattapan ma", "roslindale ma",
+        "hyde park ma", "allston ma", "dorchester ma", "brighton ma", "jamaica plain ma",
         "brookline ma", "brookline mass", "brookline massachusetts",
     ),
 )  # fmt: skip
@@ -455,6 +457,14 @@ def _mentions(place: Place, wanted: Place) -> bool:
     return False
 
 
+def _state_first(text: str) -> str:
+    """Return "cambridge ma" for "USA - MA - Cambridge", as some boards order it, else ""."""
+    parts = [part.strip() for part in re.split(r"\s+[-\u2013\u2014]\s+|,", text) if part.strip()]
+    if len(parts) != 3 or parse_place(parts[0]).country != "US" or not state_code(parts[1]):
+        return ""
+    return place_key(f"{parts[2]} {state_code(parts[1])}")
+
+
 def _could_include(place: Place, wanted: Place) -> bool:
     """Say whether a place that names no city ("United States") could mean the `wanted` one."""
     home = wanted.country or city_country(wanted.city)
@@ -474,6 +484,8 @@ def _could_include(place: Place, wanted: Place) -> bool:
         mine = place_key(wanted.city or "")
         if "boston" in (mine, *_metro_names(mine)):  # "Cambridge, USA" may be the one beside it
             return place.country in (None, "US")
+    if _state_first(place.text) in _metro_names(place_key(wanted.city or "")):
+        return True
     told = state_code(place.region) or state_code(place.city)
     if wanted.city is None and wanted.region and place.city and place.country == home and not told:
         return True  # "Toronto, Canada" doesn't say its province
@@ -636,8 +648,20 @@ def _location_ok(
     return False, f"located in {where}, outside your locations"
 
 
-def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
-    """Return (True/False/None for unknown, why) for the minimum salary."""
+#: The top of a pay range: "$72,000 - $85,000", "$72K to 85K".
+_RANGE_TOP = re.compile(
+    r"\$\s?\d[\d,.]{0,12}[kK]?\s{0,3}(?:-|\u2013|\u2014|to)\s{0,3}\$?\s?"
+    r"(\d{2,3})(?:,(\d{3})(?![,\d])|[kK]\b)"
+)
+_MOST_PAY = 2_000_000
+
+
+def _pay_ok(minimum: int, fields: JobFields | None, posting: str = "") -> tuple[bool | None, str]:
+    """Return (True/False/None for unknown, why) for the minimum salary.
+
+    A posting may list pay by state, and the model returns only one of the ranges. Another range
+    that reaches the minimum leaves it open which one is meant (CH-366).
+    """
     low = (fields.salary_min_usd or None) if fields else None
     top = fields.salary_max_usd if fields else None
     if not believable_pay(low, top):
@@ -647,6 +671,9 @@ def _pay_ok(minimum: int, fields: JobFields | None) -> tuple[bool | None, str]:
         if low is None:
             return None, "no salary was listed"
         return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")
+    others = [int(f"{a}{b or '000'}") for a, b in _RANGE_TOP.findall(posting)]
+    if top < minimum and any(minimum <= pay <= _MOST_PAY for pay in others):
+        return None, f"pay was read as up to ${top:,}, but the posting also lists a higher range"
     if top < minimum:
         return False, f"pay tops out at ${top:,}, below your ${minimum:,}"
     return True, ""
@@ -745,6 +772,38 @@ _TUITION = re.compile(
 _WISHED_EDUCATION = re.compile(r"\b(?:preferred\s+education|education\s+preferred)\s*:[^\n]*", re.I)
 
 
+#: A part of a posting about what is only wished for: "Preferred qualifications:" and the lines
+#: under it, to the next heading or requirement.
+_WISHED_PART = re.compile(
+    r"^[^\n:]{0,20}\b(?:preferred|desired|bonus|nice[- ]to[- ]haves?)\b"
+    r"(?:[^\n:]{0,30}:[^\n]*"
+    r"|[^\n:]{0,10}\b(?:qualifications|skills|experience|requirements)[ \t]*$)"
+    r"(?:\n[ \t]*(?=\n))?"
+    r"(?:\n(?![^\n]*:[ \t]*$)(?![^\n]*\b(?:required|requires?|must|minimum|basic)\b)[^\n]+)*",
+    re.I | re.M,
+)
+
+
+def _no_higher_needed(posting: str, needed: str, highest: str) -> bool:
+    """Say whether every degree above yours that a posting names is only preferred (CH-366).
+
+    "PhD required, MS preferred" read as a master's still asks for more than a bachelor's.
+    """
+    posting = _TUITION.sub(" ", re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting))
+    if not re.search(_NAMED[needed], posting):
+        return False
+    rest = _WISHED_PART.sub(" ", posting)
+    above = [_NAMED[degree] for degree in _NAMED if rank(degree) > rank(highest)]
+    return all(_WISHED.match(rest, found.end()) for d in above for found in re.finditer(d, rest))
+
+
+#: "BS with 1+ years", and on the next line "MS with 0+ years": either will do.
+_YEARS = r"[^.;\n]{0,60}?\d\+?[^.;\n]{0,10}years?"
+_DEGREE_BY_YEARS = re.compile(
+    rf"{_BACHELOR}{_YEARS}[^.;\n]{{0,40}}(?:[;,]|\n)[\s*\u2022-]{{0,5}}(?:(?i:or|and)\s+)?{_HIGHER}{_YEARS}"
+)
+
+
 def _only_wished_for(posting: str, needed: str) -> bool:
     """Say whether a posting names the `needed` degree, and each time only as "preferred"."""
     posting = re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting)  # Massachusetts, not a degree
@@ -763,6 +822,7 @@ def _names_your_degree(posting: str, needed: str, highest: str) -> str | None:
         _BACHELOR_WILL_DO.search(posting)
         or _LOWER_WILL_DO["bachelor", needed].search(about_you)
         or (_only_wished_for(posting, needed) and re.search(_BACHELOR, about_you))
+        or _DEGREE_BY_YEARS.search(about_you)
     ):
         return "bachelor's"
     if rank(highest) >= rank("master") and (
@@ -829,19 +889,15 @@ def _asks_for_citizens(posting: str) -> bool:
     return asked and _NOT_ONLY_CITIZENS.search(posting) is None
 
 
-def _a_whole_year(low: date | None, high: date | None) -> int | None:
-    """Return the year when a window is all of one: what "class of 2027" is read as."""
-    whole = (
-        low and high and low == date(low.year, 1, 1) and (high.year, high.month) == (low.year, 12)
-    )
-    return low.year if low and whole else None
-
-
-def _to_the_end_of_spring(posting: str, high: date | None) -> date | None:
+def _to_the_end_of_term(posting: str, high: date | None) -> date | None:
     """Move an end in March or April to June when the posting asks for "Spring" graduates.
 
-    Degrees of a spring term are given in May or June (CH-349).
+    Degrees of a spring term are given in May or June (CH-349), and of a fall term in December.
     """
+    if high and high.month in (9, 10, 11):
+        fall = rf"\bfall\s+{TERM}{high.year}\b"
+        if re.search(rf"{fall}\s+grad|\bgraduat\w*[^.\n]{{0,30}}{fall}", posting, re.I):
+            return date(high.year, 12, 31)
     if high is None or not graduates_in_spring(posting, high):
         return high
     return date(high.year, 6, 30)
@@ -879,10 +935,12 @@ def _eligibility(
                 uncertain.append(f"requires a {needed} degree (equivalent experience is accepted)")
             elif enough := _names_your_degree(posting, needed, me.highest_degree):
                 uncertain.append(f"read as requiring a {needed} degree, but it names a {enough}")
+            elif _no_higher_needed(posting, needed, me.highest_degree):
+                uncertain.append(f"read as requiring a {needed} degree, but it is only preferred")
             else:
                 reasons.append(f"requires a {needed} degree; your highest is {me.highest_degree}")
     low = fields.graduation_earliest
-    high = _to_the_end_of_spring(posting, fields.graduation_latest)
+    high = _to_the_end_of_term(posting, fields.graduation_latest)
     if low or high:
         if me.graduation is None:
             uncertain.append("targets a graduation window; your graduation date isn't known")
@@ -894,8 +952,9 @@ def _eligibility(
             # "In 2026 or 2027" may come back as January 1 of each: the whole last year counts.
             year_only = high is not None and high == date(me.graduation.year, 1, 1)
             # "Class of 2027" and "New Grad 2027" also want who finishes in December 2026 (CH-349).
-            year = _a_whole_year(low, high)
-            just_before = year == me.graduation.year + 1 and me.graduation.month >= 7
+            # It may also say by when: "class of 2027 ... by August 2027" (CH-366).
+            year = me.graduation.year + 1
+            just_before = low == date(year, 1, 1) and me.graduation.month >= 7
             if broken == high and year_only and not graduates_by_january(posting, high):
                 uncertain.append("targets a graduation window; its last year is yours")
             elif just_before and not graduates_by_january(posting, low):
@@ -991,7 +1050,7 @@ def apply_filters(
     ):
         uncertain.append("whether the job is remote, hybrid, or onsite wasn't stated")
     if constraints.min_salary_usd is not None:
-        ok, why = _pay_ok(constraints.min_salary_usd, fields)
+        ok, why = _pay_ok(constraints.min_salary_usd, fields, job.raw_text or "")
         if ok is False:
             reasons.append(why)
         elif ok is None:

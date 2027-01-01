@@ -101,6 +101,10 @@ def graduates_by_january(text: str, day: date | None) -> bool:
     return _near_graduating(text, january, strict=True)
 
 
+#: "Spring 2027", "spring semester 2027", "spring term of 2027".
+TERM = r"(?:(?:semester|term)\s+)?(?:of\s+)?"
+
+
 def graduates_in_spring(text: str, day: date) -> bool:
     """Say whether an end of March or April stands for the spring term of that year (CH-349).
 
@@ -110,7 +114,7 @@ def graduates_in_spring(text: str, day: date) -> bool:
     if day.month not in (3, 4):
         return False
     year = rf"(?:{day.year}|['\u2018\u2019]{day:%y})(?!\d)"
-    spring = re.compile(rf"\bspring\s*(?:/\s*summer\s*)?(?:of\s+)?{year}", re.I)
+    spring = re.compile(rf"\bspring\s*(?:/\s*summer\s*)?{TERM}{year}", re.I)
     month = re.compile(
         rf"\b(?:mar(?:ch)?|apr(?:il)?)\b\.?,?\s+(?:\d{{1,2}},?\s+)?(?:of\s+)?{year}"
         rf"|(?<![\d/])0?[34]/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])",

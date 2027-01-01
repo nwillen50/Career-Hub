@@ -50,3 +50,16 @@ with a note: a master's is enough for "MS or PhD"; "or equivalent experience", e
 **Changed Dec 31, 2026 (CH-349).** A posting that no model has read gets no assessment from its listed place, beyond what `prefilter`
 rules out: when reading was paused, jobs were hidden that the next night would have shown. The visible copy of a job is judged by the
 places of all its open copies. "Class of 2027" with no month is shown, with a note, to those who graduate from July 2026 on.
+
+## Amendment (CH-366, Jan 1): one reading of a posting is not enough to hide a job
+
+A model returns one value where a posting gives several. These are now shown with a note instead of hidden:
+
+- **Pay by state.** The range read is below your minimum, but the posting lists another dollar range that reaches it.
+- **A degree that is only preferred**, in the sentence, under a heading such as "Preferred qualifications", or offered
+  beside yours with fewer years ("BS with 1+ years", "MS with 0+ years").
+- **"Class of 2027" with another end** ("by August 2027"), if you graduate from July 2026 on.
+- **The end of a term**: a fall term ends in December, and "spring semester 2027" counts like "Spring 2027".
+
+A first round or a priority deadline is the deadline until it passes. Then the next round the posting gives takes its
+place, or none, because the job is still open. This is looked at each night, without a model call.
