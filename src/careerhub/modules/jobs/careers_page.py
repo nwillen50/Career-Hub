@@ -18,19 +18,27 @@ import socket
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib import robotparser
 from urllib.parse import unquote, urlsplit
 
 import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.names import company_key
-from careerhub.modules.jobs.find_boards import BOARD_URLS, BoardHit, find_boards
+from careerhub.modules.jobs.find_boards import BoardHit, find_boards, how_to_add
+from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.never import is_never_requested, request_host
-from careerhub.modules.jobs.sources import approval_note, propose_source
+from careerhub.modules.jobs.robots import Robots, parse_robots
+from careerhub.modules.jobs.sources import (
+    approval_note,
+    is_rejected,
+    propose_source,
+    rejected_boards,
+)
 from careerhub.modules.jobs.targets import Target
 
-USER_AGENT = "CareerHub/1.0 (personal job search tool; reads one careers page)"
+#: The name a site's robots.txt can give rules for.
+PROGRAM = "CareerHub"
+USER_AGENT = f"{PROGRAM}/1.0 (personal job search tool; reads one careers page)"
 TIMEOUT_SECONDS = 15.0
 MAX_BYTES = 1_000_000
 MAX_ROBOTS_BYTES = 500_000
@@ -48,7 +56,7 @@ _GREENHOUSE_EMBED = (
 _BOARD_PATTERNS = (
     ("greenhouse", re.compile(_GREENHOUSE_EMBED)),
     ("greenhouse", re.compile(rf"(?:job-)?boards\.greenhouse\.io/{_TOKEN}")),
-    ("lever", re.compile(rf"jobs\.lever\.co/{_TOKEN}")),
+    ("lever", re.compile(rf"jobs\.(?:eu\.)?lever\.co/{_TOKEN}")),
     ("ashby", re.compile(rf"jobs\.ashbyhq\.com/{_TOKEN}")),
 )  # fmt: skip
 #: Path words that are part of a board's address but are not a company's board name.
@@ -81,12 +89,27 @@ def find_board_in_page(html: str) -> PageResult:
         for match in pattern.finditer(page):
             token = unquote(match.group(1)).rstrip(".")
             if _BOARD_NAME.fullmatch(token) and token.lower() not in _NOT_A_BOARD:
-                return PageResult(board=BoardHit(kind, token, True))
+                region = "eu" if match[0].startswith(EU_HOST) else "us"
+                return PageResult(board=BoardHit(kind, token, True, region))
     lowered = html.lower()
     for mark, name in _UNSUPPORTED:
         if mark in lowered:
             return PageResult(unsupported=name)
     return PageResult()
+
+
+#: Where the boards themselves are.
+BOARD_HOSTS = frozenset(
+    ("boards.greenhouse.io", "job-boards.greenhouse.io", "jobs.lever.co", EU_HOST)
+    + ("jobs.ashbyhq.com",)
+)
+
+
+def board_at(url: str) -> BoardHit | None:
+    """Return the board an address is on, or None. The address says it, so nothing is requested."""
+    if request_host(url) not in BOARD_HOSTS:
+        return None
+    return find_board_in_page(url).board
 
 
 def resolve_host(host: str) -> list[str]:
@@ -134,6 +157,10 @@ def allowed_address(url: str) -> str | None:
     return None
 
 
+#: What a request can end in. httpx reads a redirect's address too, and an odd one is no HTTPError.
+_UNREACHABLE = (httpx.HTTPError, httpx.InvalidURL, UnicodeError)
+
+
 def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx.Headers, str]:
     """GET `url` and keep at most `limit` bytes of the body (the rest is never downloaded)."""
     with client.stream("GET", url) as reply:
@@ -144,41 +171,52 @@ def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx
             size += len(chunk)
             if size >= limit:
                 break
-        text = b"".join(chunks).decode(reply.encoding or "utf-8", errors="replace")
+        body = b"".join(chunks)
+        try:
+            text = body.decode(reply.encoding or "utf-8", errors="replace")
+        except (LookupError, ValueError):  # a site may name an encoding that isn't one
+            text = body.decode("utf-8", errors="replace")
         return reply.status_code, reply.headers, text
 
 
 def _same_site_https(url: str, location: str) -> str | None:
-    """Return the redirect target if it is https on the same host as `url`, else None."""
-    target = str(httpx.URL(url).join(location))
+    """Return the redirect target if it is https on the same site as `url`, else None."""
+    try:
+        target = str(httpx.URL(url).join(location))
+    except (httpx.InvalidURL, ValueError):  # "javascript:...", or a host that can't be one
+        return None
     here, there = urlsplit(url), urlsplit(target)
-    return target if there.scheme == "https" and there.netloc == here.netloc else None
+    # "acme.com" and "www.acme.com" are one site (CH-340); the caller checks a new name.
+    same = there.netloc.removeprefix("www.") == here.netloc.removeprefix("www.")
+    return target if there.scheme == "https" and same else None
 
 
-def _load_robots(url: str, client: httpx.Client) -> robotparser.RobotFileParser | str:
+def _new_host(url: str, moved: str) -> bool:
+    """Say whether a redirect leads to another host name, whose address must be checked too."""
+    return urlsplit(url).netloc != urlsplit(moved).netloc
+
+
+def _load_robots(url: str, client: httpx.Client) -> Robots | str:
     """Return the site's parsed robots.txt, or the reason it could not be read."""
     parts = urlsplit(url)
     current = f"{parts.scheme}://{parts.netloc}/robots.txt"
     unreadable = "robots.txt could not be read, so the page was not fetched."
-    parser = robotparser.RobotFileParser()
     for _ in range(MAX_REDIRECTS + 1):
         try:
             status, headers, text = _read_capped(client, current, MAX_ROBOTS_BYTES)
-        except httpx.HTTPError:
+        except _UNREACHABLE:
             return unreadable
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
-            if moved is None:
+            if moved is None or (_new_host(current, moved) and allowed_address(moved)):
                 return unreadable
             current = moved
             continue
         if status >= 500:
             return unreadable
         if status >= 400:
-            parser.parse([])  # no robots.txt: nothing is disallowed
-            return parser
-        parser.parse(text.splitlines())
-        return parser
+            return Robots()  # no robots.txt: nothing is disallowed
+        return parse_robots(text, PROGRAM)
     return unreadable
 
 
@@ -191,6 +229,8 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
     Every address is checked first, and every redirect (same site, https only, at most three)
     is checked again against the address rules and robots.txt.
     """
+    if own := board_at(url):  # it is the board, not a page that shows it (CH-357)
+        return PageResult(board=own)
     why = allowed_address(url)
     if why:
         return PageResult(problem=why)
@@ -199,18 +239,26 @@ def read_careers_page(url: str, client: httpx.Client) -> PageResult:
         return PageResult(problem=robots)
     current = url
     for _ in range(MAX_REDIRECTS + 1):
-        if not robots.can_fetch(USER_AGENT, current):
+        if not robots.allows(current):
             return PageResult(problem=_ROBOTS_NO)
         try:
             status, headers, text = _read_capped(client, current, MAX_BYTES)
-        except httpx.HTTPError:
+        except _UNREACHABLE:
             return PageResult(problem="The careers page could not be reached.")
         if status in (301, 302, 303, 307, 308) and headers.get("location"):
             moved = _same_site_https(current, headers["location"])
             if moved is None:
+                if own := board_at(headers["location"]):
+                    return PageResult(board=own)
                 return PageResult(
                     problem="The page redirected somewhere not allowed, so it was skipped."
                 )
+            if _new_host(current, moved):
+                if why := allowed_address(moved):
+                    return PageResult(problem=why)
+                robots = _load_robots(moved, client)
+                if isinstance(robots, str):
+                    return PageResult(problem=robots)
             current = moved
             continue
         if status != 200:
@@ -251,6 +299,9 @@ def track_company(
         target.enabled = True
         target.matched_on = None  # followed on purpose now, so "disable --matched-on" leaves it
         lines.append(f"{target.name} was already in your list; it is followed now.")
+    if is_rejected(rejected_boards(session), target.name, target.board_kind, target.board):
+        lines.append(f"You rejected its board {target.board!r}, so another one is looked for.")
+        target.board_kind = target.board = None
     if target.board:
         return [*lines, f"Its board is already known ({target.board_kind}:{target.board})."]
     if careers_url:
@@ -260,10 +311,9 @@ def track_company(
             target.board_kind, target.board = hit.kind, hit.token  # type: ignore[assignment]
             target.unsupported_ats = None
             propose_source(
-                session, hit.kind, target.name, BOARD_URLS[hit.kind].format(token=hit.token),
-                {"board": hit.token},
+                session, hit.kind, target.name, hit.url, hit.config,
             )  # fmt: skip
-            note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+            note = approval_note(session, hit.url)
             return [*lines, f"Found a {hit.kind} board {hit.token!r} on its careers page ({note})."]
         if result.unsupported:
             target.unsupported_ats = result.unsupported
@@ -275,10 +325,11 @@ def track_company(
     others = [(t.board_kind, t.board) for t in targets if t is not target and t.board]
     report = find_boards(session, [target], http, taken=others, **kwargs)
     for _, hit in report.found:
-        note = approval_note(session, BOARD_URLS[hit.kind].format(token=hit.token))
+        note = approval_note(session, hit.url)
         lines.append(f"Found a {hit.kind} board {hit.token!r} ({note}).")
     for _, hit in report.uncertain:
         lines.append(f"Unsure: a {hit.kind} board {hit.token!r} answered but does not name them.")
+        lines.append(how_to_add(target.name, hit))
     if report.missed:
         lines.append("No board found. You can still paste single jobs with hub add-job.")
     if report.unanswered:
