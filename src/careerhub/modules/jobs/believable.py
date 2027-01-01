@@ -132,7 +132,9 @@ def _is_a_term(text: str, day: date, term: str, names: str, numbers: str) -> boo
     named = re.compile(rf"\b{term}{TERM}{year}", re.I)
     month = re.compile(
         rf"\b(?:{names})\b\.?,?\s+(?:\d{{1,2}},?\s+)?(?:of\s+)?{year}"
-        rf"|(?<![\d/]){numbers}/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])",
+        rf"|(?<![\d/]){numbers}/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])"
+        # "You will have graduated by September"
+        rf"|\b(?:graduat\w*|degree)\b[^.\n]{{0,30}}\bby\s+(?:the\s+end\s+of\s+)?(?:{names})\b",
         re.I,
     )
     return _near_graduating(text, named, strict=True) and not _near_graduating(
@@ -152,8 +154,16 @@ def asks_for_class(text: str, year: int) -> bool:
     "Spring 2027 graduates" and "graduate between January and June 2027" are only part of a year.
     """
     if re.search(rf"\b{_SEASON_OR_MONTH}{year}\s+(?:\w+\s+)?grad", text, re.I) or re.search(
-        rf"\bjan(?:uary|\.)?\s+(?:and|to|through|until|[-\u2013])\s+\w+\.?\s+{year}", text, re.I
+        rf"\bjan(?:uary|\.)?(?:\s+(?:and|to|through|until)\s+|\s*[-\u2013]\s*)\w+\.?\s+{year}",
+        text,
+        re.I,
     ):
+        return False
+    # A title "New Grad 2027" over "graduating in Spring 2027" is for the spring, unless the posting
+    # names the winter before too.
+    season = re.compile(rf"\b(?:spring|summer)\s+{TERM}{year}\b", re.I)
+    winter = re.compile(rf"\b(?:dec\w*\.?|fall|autumn|winter)\s+{TERM}{year - 1}\b", re.I)
+    if _near_graduating(text, season, strict=True) and not winter.search(text):
         return False
     short = rf"(?:{year}|['\u2018\u2019]{year % 100:02d})(?!\d)"
     return bool(

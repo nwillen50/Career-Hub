@@ -649,29 +649,38 @@ def _location_ok(
     return False, f"located in {where}, outside your locations"
 
 
-#: A dollar range: "$72,000 - $85,000", "$72K to 85K", "$72-85K".
+#: A dollar range: "$72,000 - $85,000", "$72K to 85K", "between $72,000 and $85,000", "$72-85K".
+_PER_YEAR = r"(?:\.00)?(?:\s?(?:/|per\s|a\s)\s?(?:yr|year|annum)\b\.?)?(?:\s?USD\b)?"
 _RANGE = re.compile(
-    r"\$\s?(\d{2,3})(?:,(\d{3})(?![,\d])|[kK])?(?:\.00)?\s{0,3}(?:-|\u2013|\u2014|to)\s{0,3}"
+    rf"\$\s?(\d{{2,3}})(?:,(\d{{3}})(?![,\d])|[kK])?{_PER_YEAR}"
+    r"\s{0,3}(?:-|\u2013|\u2014|\bto\b|\band\b)\s{0,3}"
     r"\$?\s?(\d{2,3})(?:,(\d{3})(?![,\d])|[kK]\b)"
 )
-#: Ranges that are no pay, pay that isn't sure, and pay for another job in the same posting.
-_OTHER_RANGE = re.compile(
-    r"\b(?:grants?|budgets?|insurance|coverage|loans?|portfolios?|customers?|clients?|revenue"
-    r"|deals?|accounts?|invest\w*|funds?|funding|donat\w*|gifts?|contracts?|quotas?|ote"
-    r"|on[- ]target|bonus\w*|commissions?|senior|sr|staff|principal|lead|manager|director)\b",
-    re.I,
+#: What makes a range no pay, or pay for another job in the same posting, and before the range, pay
+#: that isn't sure. "$72,000 - $85,000 plus bonus" is still pay.
+_NO_PAY = (
+    r"grants?|budgets?|insurance|coverage|loans?|portfolios?|customers?|clients?|revenue|deals?"
+    r"|accounts?|invest\w*|funds?|funding|donat\w*|gifts?|contracts?|senior|sr|staff|principal|lead"
+    r"|manager|director"
 )
+_NOT_SURE = r"quotas?|ote|on[- ]target|bonus\w*|commissions?"
+_NO_PAY_BEFORE = re.compile(rf"\b(?:{_NO_PAY}|{_NOT_SURE})\b", re.I)
+_NO_PAY_AFTER = re.compile(rf"\b(?:{_NO_PAY}|ote|on[- ]target)\b", re.I)
 
 
 def _ranges_of_pay(posting: str) -> list[int]:
     """Return the top of each range in a posting that reads as yearly pay for the job."""
     tops = []
     for sentence in re.split(r"[\n;]|\.\s", posting):
-        if _OTHER_RANGE.search(sentence):
-            continue
-        for a, b, c, d in _RANGE.findall(sentence):
+        for found in _RANGE.finditer(sentence):
+            a, b, c, d = found.groups()
             low, top = int(f"{a}{b or '000'}"), int(f"{c}{d or '000'}")
-            if believable_pay(low, top) and top <= 2 * low:
+            if (
+                believable_pay(low, top)
+                and top <= 2 * low
+                and not _NO_PAY_BEFORE.search(sentence, 0, found.start())
+                and not _NO_PAY_AFTER.search(sentence, found.end())
+            ):
                 tops.append(top)
     return tops
 
@@ -774,10 +783,13 @@ _NOT_ABOUT_YOU = re.compile(
 
 
 #: What follows a degree that is only wished for: "Master's degree in CS strongly preferred".
+_OR_HIGHER = rf"(?:\s*(?:/|\bor\b|\band/or\b)\s*(?:an?\s+)?{_HIGHER}(?:\s+degree)?)*"
 _WISHED = re.compile(
-    # Not past another degree or wish: "Master's in statistics (PhD preferred)" (CH-366).
-    r"(?:\s+degree)?(?:\s+in\s+(?:(?!\bwith\b|\bph\.?\s?d|\bdoctor|\bmba\b)[^.;,(\n]){0,40}?)?"
-    r"\s+(?:is\s+)?(?:strongly\s+|highly\s+)?(?:preferred|a plus|desired)\b",
+    # "MS or PhD preferred", "advanced degree (MS or PhD) preferred". But not past another degree or
+    # wish: "Master's in statistics (PhD preferred)" (CH-366).
+    rf"(?:\s+degree)?{_OR_HIGHER}(?:\s*\(\s*{_HIGHER}{_OR_HIGHER}\s*\))?\)?"
+    r"(?:\s+in\s+(?:(?!\bwith\b|\bph\.?\s?d|\bdoctor|\bmba\b)[^.;,(\n]){0,40}?)?"
+    r"\s+(?:(?:is|are|would\s+be)\s+)?(?:strongly\s+|highly\s+)?(?:preferred|a plus|desired)\b",
     re.I,
 )
 
@@ -794,8 +806,8 @@ _WISHED_EDUCATION = re.compile(r"\b(?:preferred\s+education|education\s+preferre
 
 #: A heading over what is only wished for: "Preferred qualifications:", "Nice to have".
 _WISHES = re.compile(
-    r"^(?:[^\n:]{0,20}\b)?(?:preferred|desired|nice[- ]to[- ]haves?"
-    r"|bonus\s+(?:points|skills|qualifications))\b[^\n:]{0,30}(?P<colon>:)?(?P<rest>.*)$",
+    r"^(?P<before>[^\n:]{0,20}\b)?(?:preferred|desired|nice[- ]to[- ]haves?"
+    r"|bonus\s+(?:points|skills|qualifications))\b[^\n:]{0,60}(?P<colon>:)?(?P<rest>.*)$",
     re.I,
 )
 _WISHES_END = re.compile(
@@ -804,14 +816,20 @@ _WISHES_END = re.compile(
     re.I,
 )
 _NEEDS = re.compile(r"\b(?:required?|requires|requirements|must|minimum|basic)\b", re.I)
-#: A line that starts another part: "Education: ...", "Qualifications", "About Acme".
+#: Words of a heading that only look like a need: "Nice to have (not required)".
+_NO_NEED = re.compile(
+    r"\(?\bnot required\b\)?|(?<=preferred )requirements|(?<=desired )requirements", re.I
+)
+#: A line that starts another part: "Education: ...", "Education and Experience", "About Acme".
 _NEW_PART = re.compile(
-    r"^(?:[^\n:]{1,40}:.*|(?:education|(?:your\s+)?(?:qualifications|skills|experience)"
-    r"|what\s+you\b.*"
-    r"|who\s+you\b.*|you\s+(?:have|are|will)\b.*|about\b.*|responsibilities|benefits|compensation|salary"
-    r"|the\s+role|our\s+\w+|how\s+to\s+apply|why\s+\w+.*|location|perks.*))$",
+    r"^(?:[^\n:]{1,40}:.*|(?:education|academic|eligibility)\b(?:\W+\w+){0,4}"
+    r"|(?:your\s+)?(?:qualifications|skills|experience(?:\s+(?:and|&)\s+\w+)?)"
+    r"|what\s+you\b.*|who\s+you\b.*|you\s+(?:have|are|will)\b.*|about\b.*|responsibilities"
+    r"|benefits|compensation|salary|the\s+role|our\s+\w+|how\s+to\s+apply|why\s+\w+.*|location"
+    r"|perks.*)$",
     re.I,
 )
+_ANY_DEGREE = re.compile(rf"{_BACHELOR}|{_HIGHER}")
 
 
 def _without_wishes(posting: str) -> str:
@@ -823,8 +841,11 @@ def _without_wishes(posting: str) -> str:
     kept, wished = [], False
     for line in map(str.strip, posting.split("\n")):
         found = _WISHES.match(line)
+        heading = _NO_NEED.sub("", line.partition(":")[0]).strip()
+        if found and _ANY_DEGREE.search(found["before"] or ""):
+            found = None  # "MS in CS (PhD preferred) with experience" is a requirement
         rest = (found["rest"] or "").strip() if found else ""
-        if found and not _NEEDS.search(line) and (found["colon"] or _WISHES_END.match(line)):
+        if found and not _NEEDS.search(heading) and (found["colon"] or _WISHES_END.match(line)):
             wished = not rest  # "Preferred: Python" is one line; "Preferred:" a whole part
             continue
         if wished and (_NEEDS.search(line) or _NEW_PART.match(line)):
