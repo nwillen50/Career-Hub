@@ -67,9 +67,11 @@ def find_resume(folder: Path | None = None) -> tuple[ResumeFiles | None, str | N
     """
     folder = folder or inputs_dir() / "resume"
     files = _candidates(folder)
-    inside = [p for p in folder.iterdir() if p.is_dir()] if folder.is_dir() and not files else []
-    inside = [p for p in inside if not p.name.startswith((".", "__")) and _candidates(p)]
-    if len(inside) == 1:  # the resume's own folder, dropped in whole (CH-364)
+    there = [p for p in folder.iterdir() if p.name[0] not in "._"] if folder.is_dir() else []
+    inside = [p for p in there if p.is_dir() and _candidates(p)]
+    # The resume's own folder, dropped in whole (CH-364). Beside any file, such as a new resume in
+    # Pages, it may hold old versions.
+    if len(inside) == 1 and not any(p.is_file() for p in there):
         folder, files = inside[0], _candidates(inside[0])
     if not files:
         return None, _none_found(folder, "resume")

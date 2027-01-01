@@ -300,3 +300,19 @@ def test_an_error_while_saving_does_not_print_what_was_typed(
     session.rollback()
     assert "database is locked" in printed
     assert "ada@invented.example" not in printed
+
+
+@pytest.mark.parametrize("word", ["utf-8", "none", "aws-chunked"])
+def test_a_page_with_a_wrong_packing_name(word: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "careerhub.modules.jobs.careers_page.resolve_host", lambda host: ["93.184.216.34"]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        page = b'<a href="https://jobs.lever.co/acme">Jobs</a>'
+        return httpx.Response(200, headers={"content-encoding": word}, content=page)
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    assert careers_page.read_careers_page("https://acme.example/careers", client).board is not None

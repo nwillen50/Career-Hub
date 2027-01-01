@@ -87,7 +87,9 @@ def edited_preferences(original: str | None, changes: Mapping[str, Any]) -> str:
     fields = copy.deepcopy(before)
     for name, value in changes.items():
         group, _, last = name.rpartition(".")
-        holder = fields.setdefault(group, {}) if group else fields
+        if group and fields.get(group) is None:  # also a heading with nothing under it
+            fields[group] = {}
+        holder = fields[group] if group else fields
         if value is None:
             if last in holder:  # emptied, not deleted: the comments around it stay
                 holder[last] = None
