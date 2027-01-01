@@ -158,9 +158,9 @@ def allowed_address(url: str) -> str | None:
     return None
 
 
-#: The longest one page may take in all, in seconds, and the packings that are read.
+#: The longest one page may take in all, in seconds, and the packings httpx can undo.
 MAX_SECONDS = 60.0
-_PACKINGS = ("", "identity", "gzip", "deflate")
+_PACKINGS = ("gzip", "deflate", "br", "zstd")
 #: What a request can end in. httpx reads a redirect's address too, and an odd one is no HTTPError.
 _UNREACHABLE = (httpx.HTTPError, httpx.InvalidURL, UnicodeError)
 
@@ -174,7 +174,10 @@ def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx
     """
     started = time.monotonic()
     with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as reply:
-        if reply.headers.get("content-encoding", "").strip().lower() not in _PACKINGS:
+        named = reply.headers.get("content-encoding", "").lower().split(",")
+        # A name httpx doesn't know, such as "utf-8", is a mistake of the site and unpacks nothing.
+        packed = [name.strip() for name in named if name.strip() in _PACKINGS]
+        if len(packed) > 1 or packed[:1] in (["br"], ["zstd"]):
             raise httpx.DecodingError("packed in a way that is not read")
         chunks: list[bytes] = []
         size = 0
