@@ -36,3 +36,5 @@ ingest or alumni import under that name created the company again, the suggestio
 
 One extra query per company lookup that misses the exact key. Flagged for Nicholas: whether a merge
 should be undoable (it would need to keep the dropped company's own jobs list).
+
+**Changed since (noted Dec 29, 2026, CH-335):** a merge can be undone with `hub companies split` (ADR-0045).
