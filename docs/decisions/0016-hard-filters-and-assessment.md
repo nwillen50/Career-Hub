@@ -69,3 +69,16 @@ doubt the posting's requirement counts, as before.
 A first round or a priority deadline is the deadline until it passes. Then the next round the posting gives takes its place. If
 all have passed, the last one is the deadline. If the posting gives no other date, there is none, because the job is still
 open. Only a date whose own words are about applying can take that place, never a start date, an interview or a graduation. This is looked at each night, without a model call (`rounds.py`).
+
+## Amendment (CH-371, Jan 1): other places, currencies and ways to work
+
+- **A state as the wanted place** takes the well-known cities that boards write alone ("Boston" for Massachusetts). A city
+  whose state isn't said ("Springfield") is shown with a note.
+- **Pay in another currency** counts as not known. Nothing is converted, and it isn't shown as dollars.
+- **"Full consideration by December 15", "review of applications begins"** are first dates, like a priority deadline.
+- **Two ways to work.** A model has one word for "hybrid or fully remote". When the posting offers fully remote, or calls a job
+  hybrid that was read as onsite, it is shown with a note.
+- **"This is a fully remote position" in the text** sends a job to the model although the board lists the head office elsewhere. That
+  costs a reading, and is the exception to ruling out by the listed place.
+- **The usual ITAR paragraph**, which ends in "or be eligible to obtain the required authorizations", is shown with a note to someone who
+  needs sponsorship.

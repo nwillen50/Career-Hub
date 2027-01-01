@@ -161,7 +161,7 @@ HIDDEN_FIELDS = frozenset({"preferred_skills"})
 
 def posting_facts(job: Job) -> dict[str, object]:
     """Return the extracted facts for scoring: all but nice-to-have skills and misread values."""
-    fields = believable_facts((job.structured_fields or {}).get("fields") or {})
+    fields = believable_facts((job.structured_fields or {}).get("fields") or {}, job.raw_text)
     if job.raw_text:
         for name in ("graduation_earliest", "graduation_latest"):
             stated = date.fromisoformat(fields[name]) if fields.get(name) else None

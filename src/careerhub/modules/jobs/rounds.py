@@ -37,6 +37,13 @@ _EARLY = re.compile(
     r"|consideration|review)\b",
     re.I,
 )
+#: The same in the words of labs and universities, which may also stand after the date:
+#: "Applications received by December 15 will receive full consideration" (CH-371).
+_CONSIDERED = re.compile(
+    r"\b(?:full|best|first) consideration\b"
+    r"|\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b",
+    re.I,
+)
 #: After an early word, these say that the date is the end all the same.
 _THE_END = re.compile(
     r"\b(?:final|last|regular|clos(?:e|es|ing))\b|, (?:but )?the deadline\b", re.I
@@ -67,10 +74,14 @@ class _Mention:
     day: int
     year: int | None
     label: str
+    #: The words behind the date, to its sentence's end.
+    after: str = ""
 
     @property
     def early(self) -> bool:
         """Say whether the job stays open after this date, such as a priority deadline."""
+        if _CONSIDERED.search(f"{self.label} {self.after}"):
+            return _THE_END.search(self.label) is None
         found = _EARLY.search(self.label)
         if found is None or _OTHER.search(self.label):
             return False
@@ -114,22 +125,22 @@ def _mentions(text: str) -> list[_Mention]:
         for n, match in enumerate(dates):
             label = _SENTENCE.split(line[end : match.start()])[-1]
             end = match.end()
+            until = dates[n + 1].start() if n + 1 < len(dates) else len(line)
+            after = _SENTENCE.split(line[end:until])[0]
             if date_first:
-                until = dates[n + 1].start() if n + 1 < len(dates) else len(line)
-                label = _SENTENCE.split(line[end:until])[0]
-                label = above if _ONLY_A_TIME.fullmatch(label) else label
-            found.append(_mention(match, label))
+                label = above if _ONLY_A_TIME.fullmatch(after) else after
+            found.append(_mention(match, label, after))
         above = line or above
     return found
 
 
-def _mention(match: re.Match[str], label: str) -> _Mention:
+def _mention(match: re.Match[str], label: str, after: str) -> _Mention:
     part = match.groupdict()
     form = next(n for n in "1234" if part[f"m{n}"])
     month, year = part[f"m{form}"], part[f"y{form}"]
     number = int(month) if month.isdecimal() else _MONTHS.index(month[:3].lower()) + 1
     whole = None if year is None else int(year) + (2000 if len(year) == 2 else 0)
-    return _Mention(number, int(part[f"d{form}"]), whole, label)
+    return _Mention(number, int(part[f"d{form}"]), whole, label, after)
 
 
 def open_round(text: str | None, deadline: date | None, today: date) -> date | None:

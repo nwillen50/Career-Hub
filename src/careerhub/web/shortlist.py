@@ -223,7 +223,7 @@ def _stated(job: Job) -> dict[str, Any]:
 
 def _salary(job: Job) -> str | None:
     """Return the pay range the posting states, in words, or None (also for misread pay)."""
-    facts = believable_facts(_stated(job))
+    facts = believable_facts(_stated(job), job.raw_text)
     low, high = facts.get("salary_min_usd") or None, facts.get("salary_max_usd")
     if isinstance(low, int) and isinstance(high, int):
         return f"${low:,} to ${high:,}" if low != high else f"${low:,}"

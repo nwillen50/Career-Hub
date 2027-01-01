@@ -29,6 +29,7 @@ from careerhub.modules.jobs.believable import (
     graduates_by_january,
     graduates_in_fall,
     graduates_in_spring,
+    pays_other_money,
     states_year,
 )
 from careerhub.modules.jobs.extract import JobFields
@@ -47,6 +48,7 @@ from careerhub.modules.jobs.places import (
     parse_places,
     place_key,
     state_code,
+    state_of_city,
 )
 from careerhub.modules.jobs.store import stopped_sources
 from careerhub.modules.jobs.visa import visa_flag
@@ -205,6 +207,9 @@ def _is_an_offer(found: re.Match[str]) -> bool:
     return not re.search(r"[\w)]$", before) and not re.match(r"[A-Za-z]", after)
 
 
+_ABOVE = r"(?:senior|sr\.?|lead|staff|principal)"
+
+
 def _without_offers(title: str, excluded: list[list[str]]) -> str:
     """Return `title` without each list of levels that offers an early one the user didn't exclude.
 
@@ -220,6 +225,10 @@ def _without_offers(title: str, excluded: list[list[str]]) -> str:
         wanted = [e for e in early if not any(_contains(e, [{w} for w in x]) for x in excluded)]
         return " | " if wanted else offer[0]
 
+    # "(Senior) Backend Engineer" and "Scientist / Senior Scientist" are the plain job too (CH-371).
+    title = re.sub(rf"\({_ABOVE}\)\s*(?=\w)", " | ", title, flags=re.I)
+    again = rf"(?<!\w)((?:\w+ ){{0,3}}\w+)(?:\s*/\s*|\s+or\s+){_ABOVE}\s+\1(?!\w)"
+    title = re.sub(again, r"\1", title, flags=re.I)
     return _LEVELS_OFFERED.sub(keep, _JOB_AGAIN.sub(r"\1 \2\3", title))
 
 
@@ -488,6 +497,10 @@ def _could_include(place: Place, wanted: Place) -> bool:
     if _state_first(place.text) in _metro_names(place_key(wanted.city or "")):
         return True
     told = state_code(place.region) or state_code(place.city)
+    if wanted.city is None and wanted.region and place.city and not told and not place.country:
+        # "Boston" alone, for who wants Massachusetts. "Springfield" doesn't say which state.
+        state = state_of_city(place.text)
+        return state == state_code(wanted.region) if state else may_be_in(place, home or "US")
     if wanted.city is None and wanted.region and place.city and place.country == home and not told:
         return True  # "Toronto, Canada" doesn't say its province
     if place.city is not None and place_key(place.city) == "us":  # "U.S."
@@ -713,6 +726,8 @@ def _pay_ok(minimum: int, fields: JobFields | None, posting: str = "") -> tuple[
     """
     low = (fields.salary_min_usd or None) if fields else None
     top = fields.salary_max_usd if fields else None
+    if (low or top) and pays_other_money(posting):
+        return None, "the pay is not in US dollars"
     if not believable_pay(low, top):
         listed = " to ".join(f"${pay:,}" for pay in (low, top) if pay is not None)
         return None, f"the listed pay ({listed}) doesn't read as a yearly range"
@@ -720,6 +735,9 @@ def _pay_ok(minimum: int, fields: JobFields | None, posting: str = "") -> tuple[
         if low is None:
             return None, "no salary was listed"
         return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")
+    starts = rf"\b(?:start(?:s|ing)?|from|minimum)\b[^.\n$]{{0,30}}\$\s?{top:,}"
+    if top == low and top < minimum and re.search(starts, posting, re.I):
+        return None, f"pay starts at ${top:,}; no top is listed"
     if top < minimum and any(pay >= minimum for pay in _ranges_of_pay(posting)):
         return None, f"pay was read as up to ${top:,}, but the posting also lists a higher range"
     if top < minimum:
@@ -902,6 +920,12 @@ _DEGREE_BY_YEARS = re.compile(
 )
 
 
+#: "PhD in <several fields> with 0+ years, or MS with 3+ years".
+_MASTER_BY_YEARS = re.compile(
+    rf"{_DOCTOR}\.?[^.;\n]{{0,160}}[;,\n]\s{{0,3}}(?:(?i:or)\s+)?(?:(?i:an?)\s+)?{_MASTER}\.?{_YEARS}"
+)
+
+
 def _only_wished_for(posting: str, needed: str) -> bool:
     """Say whether a posting names the `needed` degree, and each time only as "preferred"."""
     posting = re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting)  # Massachusetts, not a degree
@@ -927,7 +951,9 @@ def _names_your_degree(posting: str, needed: str, highest: str) -> str | None:
     ):
         return "bachelor's"
     if rank(highest) >= rank("master") and (
-        _MASTER_WILL_DO.search(about_you) or _LOWER_WILL_DO["master", needed].search(about_you)
+        _MASTER_WILL_DO.search(about_you)
+        or _LOWER_WILL_DO["master", needed].search(about_you)
+        or _MASTER_BY_YEARS.search(about_you)
     ):
         return "master's"
     return None
@@ -1087,11 +1113,32 @@ def _eligibility(
             uncertain.append("open to US citizens and permanent residents only")
         elif me.work_authorization != "us_citizen" and not _asks_for_citizens(posting):
             uncertain.append("read as requiring US citizenship, but the posting doesn't say so")
+        elif me.work_authorization == "needs_sponsorship" and _EXPORT_LICENSE.search(posting):
+            uncertain.append("open to others only with an export authorization from the government")
         elif me.work_authorization != "us_citizen":
             reasons.append(f"requires US citizenship; your setting is {me.work_authorization}")
 
 
-def _also_remote(constraints: HardConstraints, mode: str, location: str | None) -> str | None:
+#: The usual ITAR paragraph: "... or be eligible to obtain the required authorizations from the U.S.
+#: Department of State". Few get one, so the job is shown with a note, not as open (CH-371).
+_EXPORT_LICENSE = re.compile(
+    r"\beligible to (?:obtain|receive)\b[^.\n]{0,60}\bauthorizations?\b", re.I
+)
+_OR_REMOTE = re.compile(r"\bor\s+(?:work\s+)?(?:fully|100%|entirely)\s+remote(?:ly)?\b", re.I)
+_HYBRID_ROLE = re.compile(
+    r"\bhybrid (?:role|position|work|schedule|job)\b|\b(?:role|position|job) is hybrid\b"
+    r"|^Workplace: hybrid\b",
+    re.I | re.M,
+)
+#: Said of the job itself: "remote teams" and "remote sensing" are something else.
+_REMOTE_JOB = re.compile(
+    r"\b(?:fully|100%|entirely)[ -]remote\b(?! sens)|\bremote (?:position|role|job)\b", re.I
+)
+
+
+def _also_remote(
+    constraints: HardConstraints, mode: str, location: str | None, posting: str
+) -> str | None:
     """Return a note if a job read as hybrid is also listed as remote, and you accept remote.
 
     The model has one word for "hybrid in New York, or fully remote". The board must list "Remote"
@@ -1099,6 +1146,8 @@ def _also_remote(constraints: HardConstraints, mode: str, location: str | None) 
     """
     if mode != "hybrid" or not constraints.remote_ok:
         return None
+    if _OR_REMOTE.search(posting):
+        return "read as hybrid, but the posting also offers fully remote"
     apart = [place for place in parse_places([location or ""]) if place.city is None]
     if any(place.remote and "hybrid" not in place.text.lower() for place in apart):
         return f"read as hybrid, but it is listed as {location}"
@@ -1137,6 +1186,14 @@ def apply_filters(
     )
     mode = fields.remote if fields else "unknown"
     switched_off = _mode_switched_off(constraints, mode)
+    if (
+        switched_off
+        and mode == "onsite"
+        and constraints.hybrid_ok
+        and _HYBRID_ROLE.search(job.raw_text or "")
+    ):
+        uncertain.append("read as onsite, but the posting calls it hybrid")
+        mode, switched_off = "hybrid", None
     if switched_off:
         # The model has one word for "New York, NY; Remote", so the office may be a choice (CH-312).
         listed = parse_places([*places, location or ""])
@@ -1147,12 +1204,14 @@ def apply_filters(
                 f"{switched_off}, but it also lists {', '.join(dict.fromkeys(offices))}"
             )
         else:
-            also = _also_remote(constraints, mode, location)
+            also = _also_remote(constraints, mode, location, job.raw_text or "")
             (uncertain if also else reasons).append(also or switched_off)  # not the place as well
     else:
         ok, why = _location_ok(constraints, places, fields, location, job.title or "")
         if ok is False:
-            also = _also_remote(constraints, mode, location) or _office_there(job, constraints)
+            also = _also_remote(constraints, mode, location, job.raw_text or "") or _office_there(
+                job, constraints
+            )
             (uncertain if also else reasons).append(also or why)
         elif ok is None:
             uncertain.append(why)
@@ -1171,6 +1230,13 @@ def apply_filters(
     # Thousands of spaces or empty lines in a row would keep the patterns busy for hours (CH-351).
     posting = re.sub(r"\n[ \n]{2,}", "\n\n", re.sub(r"[^\S\n]+", " ", posting))
     _eligibility(fields, me, reasons, uncertain, posting)
+    if (
+        fields is not None
+        and fields.visa_sponsorship == "no"
+        and me.work_authorization == "needs_sponsorship"
+        and visa_flag(fields, job.location, me.work_rights) is None
+    ):  # "Remote", without a country
+        uncertain.append("the posting won't sponsor a work visa, and doesn't say for which country")
     if constraints.hide_no_visa_abroad and fields is not None:
         flag = visa_flag(fields, job.location, me.work_rights)
         if flag is not None and flag.posting_refuses:  # known facts only; "not stated" passes
@@ -1238,6 +1304,8 @@ def prefilter(
     # A title may say more than the one place a board lists: "(Remote)", "(NYC or SF)" (CH-343).
     names = {n for w in constraints.locations for n in (_city(w), *_metro_names(_city(w)))}
     told = _REMOTE_TITLE.search(job.title) or _says(names, place_key(job.title))
+    # Greenhouse has no field for it: the board names the head office, and the text says remote.
+    told = told or bool(constraints.remote_ok and _REMOTE_JOB.search(job.raw_text or ""))
     if not listed or not sure or told or _REMOTE_HINTS.search(location):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases, location)

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.places import (
     COUNTRY_NAMES,
+    REGION_MEMBERS,
     Place,
     city_country,
     parse_places,
@@ -51,6 +52,23 @@ def foreign_countries(places: list[Place], work_rights: Collection[str] | None) 
     return countries
 
 
+def _region_flag(
+    fields: JobFields | None, places: list[Place], work_rights: Collection[str] | None
+) -> VisaFlag | None:
+    """Return the flag for a job open only in a region where you can't work: "Remote - Europe"."""
+    rights = set(work_rights or [])
+    regions = [place.region for place in places if place.region in REGION_MEMBERS]
+    if not rights or not regions or len(regions) < len(places):
+        return None
+    if any(place.country for place in places) or any(
+        rights & REGION_MEMBERS[r] for r in regions if r
+    ):
+        return None
+    needs_right = bool(fields and fields.work_authorization == "local_right_to_work_required")
+    refuses = needs_right or bool(fields and fields.visa_sponsorship == "no")
+    return VisaFlag(f"Needs a right to work in {' or '.join(filter(None, regions))}", refuses)
+
+
 def visa_flag(
     fields: JobFields | None, location: str | None, work_rights: Collection[str] | None
 ) -> VisaFlag | None:
@@ -65,7 +83,7 @@ def visa_flag(
     places += [o for o in offices if not o.city or place_key(o.city) not in known]
     countries = foreign_countries(places, work_rights)
     if not countries:
-        return None
+        return _region_flag(fields, places, work_rights)
     names = " or ".join(COUNTRY_NAMES.get(code, code) for code in countries)
     sponsorship = fields.visa_sponsorship if fields else "unknown"
     needs_right = bool(fields and fields.work_authorization == "local_right_to_work_required")

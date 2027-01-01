@@ -115,13 +115,18 @@ FOREIGN_CITIES = {
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
 }  # fmt: skip
 #: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
-US_CITIES = frozenset({
-    "new york", "new york city", "nyc", "brooklyn", "san francisco", "san francisco bay area",
-    "bay area", "los angeles", "san diego", "palo alto", "mountain view", "menlo park",
-    "sunnyvale", "cupertino", "redwood city", "oakland", "seattle", "chicago", "boston", "austin",
-    "houston", "dallas", "denver", "atlanta", "philadelphia", "pittsburgh", "miami", "phoenix",
-    "detroit", "minneapolis", "nashville", "raleigh", "salt lake city", "washington dc",
-})  # fmt: skip
+#: The well-known ones, by state: a board often writes "Boston" alone.
+CITIES_OF = {
+    "NY": ("new york", "new york city", "nyc", "brooklyn"),
+    "CA": ("san francisco", "san francisco bay area", "bay area", "los angeles", "san diego",
+           "palo alto", "mountain view", "menlo park", "sunnyvale", "cupertino", "redwood city",
+           "oakland"),
+    "WA": ("seattle",), "IL": ("chicago",), "MA": ("boston",), "CO": ("denver",),
+    "TX": ("austin", "houston", "dallas"), "GA": ("atlanta",), "FL": ("miami",), "AZ": ("phoenix",),
+    "PA": ("philadelphia", "pittsburgh"), "MI": ("detroit",), "MN": ("minneapolis",),
+    "TN": ("nashville",), "NC": ("raleigh",), "UT": ("salt lake city",), "DC": ("washington dc",),
+}  # fmt: skip
+US_CITIES = frozenset(city for cities in CITIES_OF.values() for city in cities)
 #: Regions bigger than a country, kept as the region with no country.
 REGIONS = {
     "eu": "EU", "europe": "Europe", "emea": "EMEA", "apac": "APAC", "latam": "LATAM",
@@ -134,7 +139,7 @@ MAX_PLACES = 60
 _EUROPE = frozenset("GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split())
 _LATIN_AMERICA = frozenset("MX BR AR CL CO PE".split())
 #: The countries of each region that isn't the whole world.
-_REGION_MEMBERS = {
+REGION_MEMBERS = {
     "EU": _EUROPE,
     "Europe": _EUROPE,
     "EMEA": _EUROPE | frozenset("TR IL AE SA EG ZA NG KE".split()),
@@ -378,6 +383,15 @@ def city_country(city: str | None) -> str | None:
     return "US" if key in US_CITIES else FOREIGN_CITIES.get(key)
 
 
+def state_of_city(text: str) -> str | None:
+    """Return the state of a well-known US city named in `text` ("Greater Boston Area"), or None."""
+    key = place_key(text)
+    for state, cities in CITIES_OF.items():
+        if any(re.search(rf"(?<!\w){re.escape(city)}(?!\w)", key) for city in cities):
+            return state
+    return None
+
+
 def state_code(region: str | None) -> str | None:
     """Return the code of a US state or Canadian province, for its name or its code.
 
@@ -396,8 +410,8 @@ def may_be_in(place: Place, country: str) -> bool:
     """
     if place.country is not None:
         return place.country == country
-    if place.region is not None and place.region in _REGION_MEMBERS:
-        return country in _REGION_MEMBERS[place.region]
+    if place.region is not None and place.region in REGION_MEMBERS:
+        return country in REGION_MEMBERS[place.region]
     known = city_country(place.city)
     return known is None or known == country
 

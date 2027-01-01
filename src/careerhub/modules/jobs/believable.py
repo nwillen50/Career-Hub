@@ -229,9 +229,30 @@ def _day(value: object) -> date | None:
         return None
 
 
-def believable_facts(fields: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a copy of a posting's saved facts with misread pay and dates set to None."""
+_OTHER_MONEY = re.compile(
+    r"(?:[\u00a3\u20ac]|\b(?:CA|C|A|AU|S)\$|\b(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b\s?)\s?\d"
+    r"|\d\s?(?:[\u00a3\u20ac]|(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b)"
+)
+_DOLLARS = re.compile(r"(?<![A-Za-z])\$\s?\d|\bUS\$|\bUSD\b")
+
+
+def pays_other_money(text: str | None) -> bool:
+    """Say whether a posting gives amounts in pounds, euros and so on, and none in US dollars.
+
+    A model copies "\u00a350,000" into the field for dollars, which hid a job in London that pays
+    more than the lowest pay asked for (CH-371). Nothing is converted: the pay counts as not known.
+    """
+    return bool(_OTHER_MONEY.search(text or "")) and not _DOLLARS.search(text or "")
+
+
+def believable_facts(fields: Mapping[str, Any], text: str | None = None) -> dict[str, Any]:
+    """Return a copy of a posting's saved facts with misread pay and dates set to None.
+
+    With the posting's `text`, also pay that is in another currency.
+    """
     facts = dict(fields)
+    if pays_other_money(text):
+        facts.update(salary_min_usd=None, salary_max_usd=None)
     if not believable_pay(facts.get("salary_min_usd"), facts.get("salary_max_usd")):
         facts.update(salary_min_usd=None, salary_max_usd=None)
     elif facts.get("salary_max_usd") == 0:
