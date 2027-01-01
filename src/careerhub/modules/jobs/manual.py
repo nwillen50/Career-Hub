@@ -258,10 +258,12 @@ def _without_tracking(url: str) -> str:
     """
     link, _, place = url.partition("#")
     address, _, query = link.partition("?")
-    parts = [(part.split("=")[0], part) for part in query.split("&") if part]
-    kept = [part for name, part in parts if not _TRACKING.fullmatch(name)]
-    if _LINKEDIN.match(url):
-        kept = [part for name, part in parts if not _LINKEDIN_TRACKING.fullmatch(name)]
+    clicked = [_TRACKING, *([_LINKEDIN_TRACKING] if _LINKEDIN.match(url) else [])]
+    kept = [
+        part
+        for part in query.split("&")
+        if part and not any(known.fullmatch(part.split("=")[0]) for known in clicked)
+    ]
     numbered = _JOB_ANCHOR.search(place)
     page = f"#{place}" if place.startswith(("/", "!")) or numbered else ""
     return "?".join((address.rstrip("/"), "&".join(kept))) + page

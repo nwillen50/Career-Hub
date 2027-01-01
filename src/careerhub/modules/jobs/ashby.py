@@ -9,6 +9,7 @@ nightly rules in `ingest.py`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,6 +17,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
+from careerhub.modules.jobs.filters import KNOWN_NAMES
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
 from careerhub.modules.jobs.lever import NOT_FULL_TIME, pay_range
@@ -71,8 +73,11 @@ def _city_of(office: dict[str, Any]) -> str | None:
         return None
     name, city = _text(office.get("location")).strip(), _text(postal.get("addressLocality")).strip()
     place = parse_place(name)
-    says_where = place.country or place.region or place.remote or city_country(place.city)
-    if not city or not name or says_where or place_key(city) in place_key(name):
+    bare = re.sub(r"\b(?:office|hq|headquarters|campus)\b", " ", place_key(name)).strip()
+    says_where = place.country or place.region or place.remote
+    if not city or not name or says_where or city_country(bare) or bare in KNOWN_NAMES:
+        return None
+    if place_key(city) in place_key(name):
         return None
     return ", ".join(filter(None, (city, _text(postal.get("addressRegion")).strip())))
 

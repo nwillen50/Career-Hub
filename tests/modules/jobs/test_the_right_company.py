@@ -21,7 +21,7 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import ashby, careers_page, greenhouse
 from careerhub.modules.jobs.extract import JobFields, build_request
 from careerhub.modules.jobs.filters import apply_filters, prefilter
-from careerhub.modules.jobs.find_boards import find_boards
+from careerhub.modules.jobs.find_boards import find_boards, probe
 from careerhub.modules.jobs.ingest import FetchError
 from careerhub.modules.jobs.manual import ManualJobError, add_job
 from careerhub.modules.jobs.store import store_jobs
@@ -297,3 +297,43 @@ def test_an_ashby_place_that_says_where_it_is_stays_as_it_was(name: str) -> None
               "address": {"postalAddress": postal}}  # fmt: skip
     plain = ashby.normalize({**record, "address": None}, "Zephyr")
     assert ashby.normalize(record, "Zephyr").location == plain.location
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("Notion Labs", "Notion helps teams. Need help? Email accommodations@notion.so."),
+        ("Ramp Technologies", "Ramp makes cards. Learn more at www.ramp.com."),
+        ("Verkada, Inc.", "Verkada makes cameras. Write to recruiting@verkada.com."),
+    ],
+)
+def test_an_address_is_no_ordinary_word(name: str, text: str) -> None:
+    jobs = {"jobs": [{"id": "1", "title": "Engineer", "descriptionPlain": text}]}
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=jobs)))
+    hit = probe("ashby", "x", name, client)
+    assert hit is not None and hit.verified
+
+
+def test_a_shared_linkedin_link_still_finds_its_job(session: Session) -> None:
+    link = "https://www.linkedin.com/jobs/view/4012345678"
+    add_job(session, link, "Zephyr", "Engineer", "Text", offline())
+    shared = f"{link}?utm_source=share&utm_medium=member_desktop"
+    assert add_job(session, shared, client=offline()).listed
+
+
+@pytest.mark.parametrize(
+    ("name", "city", "region"),
+    [
+        ("SF", "San Francisco", "CA"),
+        ("SF Office", "San Francisco", "California"),
+        ("New York HQ", "New York City", "NY"),
+        ("LA", "Los Angeles", "CA"),
+        ("Greater Boston", "Waltham", "MA"),
+    ],
+)
+def test_a_place_the_filters_know_is_not_read_again(name: str, city: str, region: str) -> None:
+    address = {"postalAddress": {"addressLocality": city, "addressRegion": region}}
+    posting: dict[str, Any] = {"id": "1", "title": "Engineer", "jobUrl": "https://x.example/1",
+                               "location": name, "address": address,
+                               "descriptionPlain": "Build."}  # fmt: skip
+    assert ashby.normalize(posting, "Acme").location == name
