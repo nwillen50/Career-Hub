@@ -664,6 +664,8 @@ _NO_PAY = (
     r"|manager|director"
 )
 _NOT_SURE = r"quotas?|ote|on[- ]target|bonus\w*|commissions?"
+#: How far from a range a word still says what it is about.
+_ABOUT = 150
 _NO_PAY_BEFORE = re.compile(rf"\b(?:{_NO_PAY}|{_NOT_SURE})\b", re.I)
 _NO_PAY_AFTER = re.compile(rf"\b(?:{_NO_PAY}|ote|on[- ]target)\b", re.I)
 
@@ -678,8 +680,10 @@ def _ranges_of_pay(posting: str) -> list[int]:
             if (
                 believable_pay(low, top)
                 and top <= 2 * low
-                and not _NO_PAY_BEFORE.search(sentence, 0, found.start())
-                and not _NO_PAY_AFTER.search(sentence, found.end())
+                and not _NO_PAY_BEFORE.search(
+                    sentence, max(found.start() - _ABOUT, 0), found.start()
+                )
+                and not _NO_PAY_AFTER.search(sentence, found.end(), found.end() + _ABOUT)
             ):
                 tops.append(top)
     return tops

@@ -68,4 +68,4 @@ doubt the posting's requirement counts, as before.
 
 A first round or a priority deadline is the deadline until it passes. Then the next round the posting gives takes its place. If
 all have passed, the last one is the deadline. If the posting gives no other date, there is none, because the job is still
-open. This is looked at each night, without a model call (`rounds.py`).
+open. Only a date whose own words are about applying can take that place, never a start date, an interview or a graduation. This is looked at each night, without a model call (`rounds.py`).

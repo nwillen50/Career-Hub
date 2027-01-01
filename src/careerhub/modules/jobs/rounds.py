@@ -35,14 +35,16 @@ _THE_END = re.compile(
     r"\b(?:final|last|regular|clos(?:e|es|ing))\b|, (?:but )?the deadline\b", re.I
 )
 #: One round of several. A later one may follow, but without one this was the end.
-_ROUND = re.compile(r"\b(?:round (?:\d|two|three|ii|iii)|(?:second|third)[- ]round)\b", re.I)
+_ROUND = re.compile(
+    r"\b(?:round (?:\d|two|three|ii|iii)|(?:second|third|final|last)[- ]round)\b", re.I
+)
 #: A day to apply by. A date about anything else never takes the place of a deadline.
 _APPLYING = re.compile(
     r"\bappl(?:y|ications?)\b|\bdeadline\b|\bclos(?:e|es|ing)\b|\bsubmi(?:t|ssions?)\b", re.I
 )
 _OTHER = re.compile(
-    r"\b(?:graduat\w*|degree|starts?|starting|begins?|runs?|interview\w*|offers?|decisions? by|updated"
-    r"|posted|opens?|events?|sessions?|webinar|rsvp|register|notif\w+)\b",
+    r"\b(?:graduat\w*|degree|starts?|starting|begins?|runs?|interview\w*|offers?"
+    r"|decisions? by|updated|posted|opens?|events?|sessions?|webinar|rsvp|register|notif\w+)\b",
     re.I,
 )
 

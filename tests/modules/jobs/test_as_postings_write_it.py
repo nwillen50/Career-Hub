@@ -95,7 +95,8 @@ def test_the_date_before_its_words_the_first() -> None:
         "<ul><li>Master's degree in statistics</li></ul>",
         "<p>Requirements:</p><ul><li>Bachelor's degree</li></ul><p>Preferred Requirements:</p>"
         "<ul><li>Master's degree in statistics</li></ul>",
-        "<p>Bachelor's degree</p><p>Nice to have (not required):</p><ul><li>Master's degree</li></ul>",
+        "<p>Bachelor's degree</p><p>Nice to have (not required):</p>"
+        "<ul><li>Master's degree</li></ul>",
     ],
 )
 def test_preferred_headings(body: str) -> None:
@@ -169,7 +170,8 @@ def test_a_date_in_figures_at_the_end_of_a_sentence() -> None:
 @pytest.mark.parametrize(
     ("text", "then"),
     [
-        ("Priority deadline\nOctober 15, 2026\nFinal deadline\nJanuary 20, 2027", date(2027, 1, 20)),
+        ("Priority deadline\nOctober 15, 2026\nFinal deadline\nJanuary 20, 2027",
+         date(2027, 1, 20)),
         ("Priority deadline: October 15, 2026. Summer program applications close January 20, 2027.",
          date(2027, 1, 20)),
         ("Round 1: October 15, 2026. Round 1 interviews: November 3, 2026.", None),
