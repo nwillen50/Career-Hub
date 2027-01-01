@@ -9,6 +9,7 @@ declined is not proposed again for `proposal_repeat_days`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -445,12 +446,26 @@ def _pending(session: Session, proposal_id: int) -> Proposal:
     return proposal
 
 
-def accept(session: Session, proposal_id: int, now: datetime | None = None) -> Proposal:
+def diff_mark(proposal: Proposal) -> str:
+    """Return a short mark of the before/after a page shows, to send back with Accept."""
+    return hashlib.sha256((proposal.diff or "").encode()).hexdigest()[:16]
+
+
+def accept(
+    session: Session, proposal_id: int, now: datetime | None = None, seen: str | None = None
+) -> Proposal:
     """Apply a pending proposal to preferences.yaml (keeping a backup copy), mark it accepted.
 
-    The change is applied only if the file still shows the same before/after the user saw.
+    The change is applied only if the file still shows the same before/after the user saw. `seen` is
+    the `diff_mark` of the page the press came from: an older page, or the second press of a double
+    click, must not accept a before/after that was worked out since (CH-365).
     """
     proposal = _pending(session, proposal_id)
+    if seen is not None and seen != diff_mark(proposal):
+        raise ProposalError(
+            "This suggestion has changed since that page was opened. "
+            "Check it below and press Accept again."
+        )
     when = now or utcnow()
     if proposal.kind == SOURCE_KIND:
         from careerhub.modules.source_proposals import accept_source

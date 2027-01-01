@@ -109,7 +109,7 @@ def fetch_ashby(source: Source, client: httpx.Client | None = None) -> list[Norm
             if not isinstance(record, dict) or record.get("isListed", True)
         ]
         return read_listing(listed, lambda record: normalize(record, source.name))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise FetchError("Ashby's reply had an unexpected shape.") from None
 
 

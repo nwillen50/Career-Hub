@@ -157,9 +157,13 @@ def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | 
     if reply.status_code != 200:
         return None
     try:
-        body = reply.json()
-    except ValueError:
+        return _read_answer(kind, token, name, reply.json())
+    except (ValueError, RecursionError):  # not JSON, or nested too deeply to be a list of jobs
         return None
+
+
+def _read_answer(kind: str, token: str, name: str, body: object) -> BoardHit | None:
+    """Say whether a board's answer shows jobs, and whether it names the company."""
     jobs = body.get("jobs") if isinstance(body, dict) else body
     if not jobs:  # an empty answer does not prove the board is this company's
         return None

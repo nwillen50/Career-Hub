@@ -49,6 +49,7 @@ _VAGUE_NAMES = ("contact", "contactname", "person")
 _OTHER_SPREADSHEETS = (".xls", ".numbers", ".ods")
 #: What may stand between two cells of a text file.
 _DELIMITERS = ",;\t|"
+EXCEL_ROWS = 1_048_576  # the last row an Excel sheet can have
 MAX_ROWS = 50_000
 #: A spreadsheet row is read only this far to the right (a sheet can declare thousands of columns).
 MAX_COLUMNS = 200
@@ -147,7 +148,11 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         rows: list[list[str]] = []
         if hasattr(worksheet, "reset_dimensions"):
             worksheet.reset_dimensions()  # some exporters write a wrong size, which hid every row
-        for values in worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS):
+        for number, values in enumerate(
+            worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS), start=1
+        ):
+            if number > EXCEL_ROWS:  # a damaged row number: the gap before it never ends (CH-365)
+                return rows, True
             row = ["" if cell is None else str(cell) for cell in values]
             while row and not row[-1].strip():
                 row.pop()  # a sheet can pad every row with empty cells out to its declared width

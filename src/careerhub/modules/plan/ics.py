@@ -162,7 +162,8 @@ def _blocks(text: str) -> tuple[list[str], list[str]]:
     inside: list[str] = []  # the parts we are in, below the calendar itself
     # A long line goes on in the next one, after a space. `splitlines` also cuts at marks inside
     # an event's text, and what follows them would be read as a line of its own.
-    whole = re.sub(r"(?:\r?\n)+[ \t]", "", text)
+    # Empty lines go first: one pattern for both takes minutes on a long run of them (CH-365).
+    whole = re.sub(r"\r?\n[ \t]", "", re.sub(r"(?:\r?\n){2,}", "\n", text))
     for line in re.split(r"\r?\n", whole):
         word, _, name = line.rstrip().upper().partition(":")
         if word == "BEGIN" and name != "VCALENDAR":

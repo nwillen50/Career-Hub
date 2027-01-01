@@ -199,7 +199,7 @@ def fetch_posting(
         for record in reply.json()["jobs"]:
             if str(record.get("id")) == ref.posting_id and record.get("isListed", True):
                 return ashby.normalize(record, name)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ManualJobError("The job board's reply had an unexpected shape.") from None
     raise ManualJobError("That posting was not found on the company's board (it may be closed).")
 

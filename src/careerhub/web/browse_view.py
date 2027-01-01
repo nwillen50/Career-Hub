@@ -43,10 +43,19 @@ REACTED = {
 }
 
 
+def whole_number(value: str | None, below: int) -> int | None:
+    """Read a number from 0 up to `below` from the URL; anything else is None.
+
+    The length is checked first: Python refuses to read a number of thousands of digits (CH-365).
+    """
+    if not value or len(value) > 19 or not (value.isascii() and value.isdigit()):
+        return None
+    return number if (number := int(value)) < below else None
+
+
 def _score(value: str | None) -> int | None:
     """Read a score bound (0 to 100) from the URL; anything else means no bound."""
-    ok = value and value.isascii() and value.isdigit() and int(value) <= 100
-    return int(value) if value and ok else None
+    return whole_number(value, 101)
 
 
 #: A page link is good for one sitting. In a bookmark or a tab from yesterday, "hide" hides all.
@@ -55,8 +64,7 @@ AS_OF_HOURS = 12
 
 def _moment(value: str | None) -> int | None:
     """Read a time in microseconds from the URL; anything unexpected means none."""
-    ok = value and value.isascii() and value.isdigit() and int(value) < 10**16
-    return int(value) if value and ok else None
+    return whole_number(value, 10**16)
 
 
 @dataclass(frozen=True)
@@ -84,7 +92,6 @@ class BrowseQuery:
     @classmethod
     def clean(cls, raw: Mapping[str, str | None]) -> BrowseQuery:
         """Build a query from raw URL values; anything unexpected becomes the default."""
-        page, source = raw.get("page"), raw.get("source")
 
         def text(key: str) -> str:
             return " ".join((raw.get(key) or "").split())[:MAX_SEARCH]
@@ -92,9 +99,7 @@ class BrowseQuery:
         return cls(
             text("q"),
             raw.get("sort") if raw.get("sort") in SORTS else DEFAULT_SORT,  # type: ignore[arg-type]
-            int(page)
-            if page and page.isascii() and page.isdigit() and 0 < int(page) < 10_000
-            else 1,
+            whole_number(raw.get("page"), 10_000) or 1,
             raw.get("group") == "place",
             _score(raw.get("min_score")),
             _score(raw.get("max_score")),
@@ -102,9 +107,7 @@ class BrowseQuery:
             text("place"),
             raw.get("mode") if raw.get("mode") in MODES else "",  # type: ignore[arg-type]
             raw.get("age") if raw.get("age") in AGES else "",  # type: ignore[arg-type]
-            int(source)
-            if source and source.isascii() and source.isdigit() and int(source) < 2**62
-            else None,
+            whole_number(raw.get("source"), 2**62),
             raw.get("reacted") if raw.get("reacted") in REACTED else "",  # type: ignore[arg-type]
             raw.get("filtered") == "1",
             _moment(raw.get("as_of")),

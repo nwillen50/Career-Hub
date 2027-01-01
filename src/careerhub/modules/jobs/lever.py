@@ -127,7 +127,7 @@ def fetch_lever(source: Source, client: httpx.Client | None = None) -> list[Norm
         )
     try:
         return read_listing(reply.json(), lambda record: normalize(record, source.name))
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise FetchError("Lever's reply had an unexpected shape.") from None
 
 

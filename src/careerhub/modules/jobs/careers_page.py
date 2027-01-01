@@ -15,6 +15,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -157,13 +158,24 @@ def allowed_address(url: str) -> str | None:
     return None
 
 
+#: The longest one page may take in all, in seconds, and the packings that are read.
+MAX_SECONDS = 60.0
+_PACKINGS = ("", "identity", "gzip", "deflate")
 #: What a request can end in. httpx reads a redirect's address too, and an odd one is no HTTPError.
 _UNREACHABLE = (httpx.HTTPError, httpx.InvalidURL, UnicodeError)
 
 
 def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx.Headers, str]:
-    """GET `url` and keep at most `limit` bytes of the body (the rest is never downloaded)."""
-    with client.stream("GET", url) as reply:
+    """GET `url` and keep at most `limit` bytes of the body (the rest is never downloaded).
+
+    The limit counts unpacked bytes, and a page packed twice can unpack one small piece into
+    gigabytes, so the page is asked for unpacked and only a simple packing is read. The usual
+    timeout is for each piece; `MAX_SECONDS` is for all of them (CH-365).
+    """
+    started = time.monotonic()
+    with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as reply:
+        if reply.headers.get("content-encoding", "").strip().lower() not in _PACKINGS:
+            raise httpx.DecodingError("packed in a way that is not read")
         chunks: list[bytes] = []
         size = 0
         for chunk in reply.iter_bytes():
@@ -171,6 +183,8 @@ def _read_capped(client: httpx.Client, url: str, limit: int) -> tuple[int, httpx
             size += len(chunk)
             if size >= limit:
                 break
+            if time.monotonic() - started > MAX_SECONDS:
+                raise httpx.ReadTimeout("the page took too long")
         body = b"".join(chunks)
         try:
             text = body.decode(reply.encoding or "utf-8", errors="replace")

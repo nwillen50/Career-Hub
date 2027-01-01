@@ -86,6 +86,7 @@ from careerhub.modules.proposals import (
     RUBRIC_KIND,
     ProposalError,
     declined_proposals,
+    diff_mark,
     pending_proposals,
 )
 from careerhub.modules.proposals import accept as accept_proposal
@@ -114,6 +115,7 @@ from careerhub.web.browse_view import (
     SORTS,
     BrowseQuery,
     gather_browse,
+    whole_number,
 )
 from careerhub.web.grouping import group_by_place
 from careerhub.web.job_detail import gather_job
@@ -316,6 +318,7 @@ def create_app(
     )
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
     templates.env.globals["score_tier"] = score_tier
+    templates.env.globals["diff_mark"] = diff_mark
     sessions: dict[str, str] = {}  # session id -> CSRF token
     # Browsers share cookies between ports, so the port is in the name: the demo and the real app
     # must not end each other's session when both are open (CH-258).
@@ -575,8 +578,7 @@ def create_app(
 
     def skipped(value: str | None) -> int:
         """Read how many postings the user skipped; anything unexpected is 0."""
-        ok = value and value.isascii() and value.isdigit() and int(value) < 10_000
-        return int(value) if value and ok else 0
+        return whole_number(value, 10_000) or 0
 
     @app.get("/browse/label", response_class=HTMLResponse)
     def label_view(request: Request, skip: str | None = None) -> Response:
@@ -1324,10 +1326,11 @@ def create_app(
     async def decide_proposal(request: Request, proposal_id: JobId, decision: str) -> Response:
         if open_session is None or decision not in ("accept", "reject", "reopen"):
             return HTMLResponse("Not found.", status_code=404)
+        form = parse_qs((await request.body()).decode("utf-8", "replace"))
         with open_session() as session:
             try:
                 if decision == "accept":
-                    accept_proposal(session, proposal_id)
+                    accept_proposal(session, proposal_id, seen=form.get("seen", [None])[0])
                 elif decision == "reject":
                     reject_proposal(session, proposal_id)
                 else:

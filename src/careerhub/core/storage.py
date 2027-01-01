@@ -156,7 +156,10 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
         conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
 
     pool: dict[str, Any] = {"poolclass": NullPool} if one_connection_per_use else {}
-    engine = create_engine("sqlite://", creator=connect, module=sqlcipher3.dbapi2, **pool)
+    # Without hide_parameters, an error such as "database is locked" shows what was being saved.
+    engine = create_engine(
+        "sqlite://", creator=connect, module=sqlcipher3.dbapi2, hide_parameters=True, **pool
+    )
 
     # Open one connection now so the file exists (with private permissions) and a wrong key is
     # reported immediately.

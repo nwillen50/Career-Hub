@@ -94,7 +94,7 @@ def fetch_muse(source: Source, client: httpx.Client | None = None) -> list[Norma
             count = str(body.get("page_count"))
             if page + 1 >= (int(count) if count.isdecimal() else 0):  # null: no more pages
                 break  # that was the last page
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise FetchError("The Muse's reply had an unexpected shape.") from None
         if reply.headers.get("X-RateLimit-Remaining", "1") in ("0", ""):
             break  # out of requests for now; keep what we have

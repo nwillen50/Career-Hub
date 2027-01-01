@@ -118,7 +118,7 @@ def fetch_greenhouse(source: Source, client: httpx.Client | None = None) -> list
         )
     try:
         return read_listing(reply.json()["jobs"], lambda record: normalize(record, source.name))
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise FetchError("Greenhouse's reply had an unexpected shape.") from None
 
 
