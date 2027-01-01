@@ -15,11 +15,10 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Company, Interaction, Person
 from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
-from careerhub.modules.network.interactions import CHANNELS
+from careerhub.modules.network.interactions import CHANNELS, is_import_tag
 
 MAX_CONTACTS = 300
 MAX_INTERACTIONS = 100
-_IMPORTED_PREFIX = "alumni:"
 
 
 @dataclass(frozen=True)
@@ -60,8 +59,8 @@ def _day(moment: datetime | None, zone: ZoneInfo) -> str:
 def split_how_known(how_known: str | None) -> tuple[str, str]:
     """Split `how_known` into the user's own words and the imported alumni tags."""
     notes = [n.strip() for n in (how_known or "").split(";") if n.strip()]
-    imported = [n for n in notes if n.lower().startswith(_IMPORTED_PREFIX)]
-    own = [n for n in notes if not n.lower().startswith(_IMPORTED_PREFIX)]
+    imported = [n for n in notes if is_import_tag(n)]
+    own = [n for n in notes if not is_import_tag(n)]
     return "; ".join(own), "; ".join(imported)
 
 

@@ -11,11 +11,13 @@
   <p class="muted">A job that breaks one of these rules is filtered out before it is scored. Browse can show those jobs.</p>
   {{ box(form, "locations", "Places", "One per line, such as Boston, MA. Leave it empty for anywhere. Boston covers Cambridge, Somerville and Brookline, and New York its boroughs; list other towns yourself.", 4) }}
   {% set error = form.errors.get("remote_ok") %}
+  {# The browser puts a ticked box and a list back on Back, also where the user changed nothing, over what another
+     tab saved since. So they say autocomplete="off"; typed text still comes back (CH-362). #}
   <fieldset><legend>How you would work</legend>
     <input type="hidden" name="modes" value="1">
     {% if error %}<strong class="field-error" id="remote_ok-error">{{ error }}</strong>{% endif %}
     {% for name, label in (("remote_ok", "Remote, from anywhere"), ("hybrid_ok", "Hybrid, in one of your places"), ("onsite_ok", "On site, in one of your places")) %}
-    <p><label for="{{ name }}"><input type="checkbox" id="{{ name }}" name="{{ name }}" value="yes"{% if error %} aria-describedby="remote_ok-error"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% if form.values.get(name) %} checked{% endif %}> {{ label }}</label></p>
+    <p><label for="{{ name }}"><input type="checkbox" autocomplete="off" id="{{ name }}" name="{{ name }}" value="yes"{% if error %} aria-describedby="remote_ok-error"{% if name == form.errors|first %} autofocus{% endif %}{% endif %}{% if form.values.get(name) %} checked{% endif %}> {{ label }}</label></p>
     {% endfor %}
   </fieldset>
   {{ box(form, "min_salary_usd", "Lowest yearly pay, in US dollars", "Such as 90000. Leave it empty for no minimum. A job that doesn't state its pay is kept.") }}

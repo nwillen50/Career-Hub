@@ -549,7 +549,11 @@ def create_app(
         )
 
     def label_page(
-        request: Request, session: Session, skip: int, note: str | None = None
+        request: Request,
+        session: Session,
+        skip: int,
+        note: str | None = None,
+        reason: str = "",
     ) -> Response:
         try:
             job, found = next_to_label(session, skip), label_counts()
@@ -558,10 +562,11 @@ def create_app(
         return templates.TemplateResponse(
             request, "label.html",
             {
-                "tabs": TABS, "current": "/browse", "title": "Label postings",
+                "tabs": TABS, "current": "/browse",
+                "title": ("Problem: " if note else "") + "Label postings",
                 "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "heading": "Label postings", "job": job, "skip": skip, "counts": found,
-                "note": note,
+                "note": note, "reason": reason,
             },
         )  # fmt: skip
 
@@ -588,10 +593,11 @@ def create_app(
             job = session.get(Job, number) if number is not None else None
             if job is None:
                 return label_page(request, session, skip, "That posting is gone.")
+            reason = form.get("reason", [""])[0]
             try:
-                save_label(job, form.get("label", [""])[0], form.get("reason", [""])[0])
+                save_label(job, form.get("label", [""])[0], reason)
             except LabelError as error:
-                return label_page(request, session, skip, str(error))
+                return label_page(request, session, skip, str(error), reason)
         # The posting just labeled leaves the list, so the same number is the next one.
         return RedirectResponse(f"/browse/label{f'?skip={skip}' if skip else ''}", status_code=303)
 
@@ -690,16 +696,17 @@ def create_app(
     add_plan_routes(app, open_session)
 
     def add_job_page(
-        request: Request, form: AddJobForm, problem: str | None, status: int
+        request: Request, form: AddJobForm, problem: str | None, status: int, field: str = ""
     ) -> Response:
         context = {
             "tabs": TABS,
             "current": "/browse",
             "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
-            "title": "Add a job",
+            "title": ("Problem: " if problem else "") + "Add a job",
             "heading": "Add a job by link",
             "form": form,
             "problem": problem,
+            "field": field,
         }
         return templates.TemplateResponse(request, "add_job.html", context, status_code=status)
 
@@ -870,7 +877,7 @@ def create_app(
         request: Request,
         query: TrackerQuery,
         rows: list[RowView],
-        refused: dict[int, tuple[RowView, str]] | None = None,
+        refused: dict[int, tuple[RowView, str, str]] | None = None,
     ) -> Response:
         """Show the Tracker. `refused` holds, by row, what is saved and why the change was not."""
         return templates.TemplateResponse(
@@ -941,6 +948,7 @@ def create_app(
             return HTMLResponse("No data.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
         error: str | None = None
+        field = ""  # the box the error is about
         with open_session() as session:
             application = session.get(Application, application_id)
             # A removed row's number is given to the next one, so a page left open could save its
@@ -965,7 +973,7 @@ def create_app(
                 error = str(problem)
             except ValueError:  # a date that is not YYYY-MM-DD
                 session.rollback()
-                error = BAD_DATE
+                error, field = BAD_DATE, "follow_up"
             rows = gather_tracker(session, TrackerQuery(), utcnow())
             row = next((r for r in rows if r.application_id == application_id), None)
         whole_page = request.headers.get("hx-request") != "true"
@@ -979,16 +987,19 @@ def create_app(
             row = replace(row, **typed)
             if whole_page:  # without JavaScript the reason would be lost (CH-354)
                 shown = [row if r.application_id == application_id else r for r in rows]
-                refused = {application_id: (saved, error)}
+                refused = {application_id: (saved, error, field)}
                 return tracker_answer(request, TrackerQuery(), shown, refused)
         return templates.TemplateResponse(
-            request, "tracker_row.html", tracker_context(request, row=row, saved=saved, error=error)
+            request,
+            "tracker_row.html",
+            tracker_context(request, row=row, saved=saved, error=error, field=field),
         )
 
     def people_page(
         request: Request, path: str, template: str, session: Session, **extra: Any
     ) -> Response:
         title = PAGES[path][0]
+        problem = "Problem: " if extra.get("note") else ""
         return templates.TemplateResponse(
             request,
             template,
@@ -996,7 +1007,7 @@ def create_app(
                 "tabs": TABS,
                 "current": path,
                 "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
-                "title": title,
+                "title": f"{problem}{title}",
                 "heading": title,
                 "note": None,
                 **extra,
@@ -1005,9 +1016,9 @@ def create_app(
 
     def contacts_page(
         request: Request, session: Session, text: str = "", note: str | None = None,
-        person_id: int | None = None, typed: dict[str, Any] | None = None,
+        person_id: int | None = None, typed: dict[str, Any] | None = None, field: str = "",
     ) -> Response:  # fmt: skip
-        """Show the contacts. With `person_id`, `note` says why that row was not saved."""
+        """Show the contacts. With `person_id`, `note` says why `field` in that row was refused."""
         contacts = gather_contacts(session, text)
         saved = {c.id: c for c in contacts}
         if typed:  # a refused edit: show what was typed, not what is saved
@@ -1017,19 +1028,19 @@ def create_app(
             contacts=contacts, saved=saved, total=count_contacts(session, text), text=text,
             # HTMX swaps the row alone, and the top of the page may be out of sight (CH-334).
             note=note if person_id is None or request.headers.get("hx-request") != "true" else None,
-            refused=person_id, why=note,
+            refused=person_id, why=note, field=field,
         )  # fmt: skip
 
     def interactions_page(
         request: Request, session: Session, person_id: int | None = None, note: str | None = None,
-        typed: dict[str, str] | None = None,
+        typed: dict[str, str] | None = None, field: str = "",
     ) -> Response:  # fmt: skip
         shown = gather_interactions(session, utcnow())
         return people_page(
             request, "/interactions", "interactions.html", session,
             interactions=shown, people=people_choices(session),
             older=older_interactions(session, len(shown)),
-            channels=CHANNELS, person_id=person_id, note=note, typed=typed or {},
+            channels=CHANNELS, person_id=person_id, note=note, typed=typed or {}, field=field,
         )  # fmt: skip
 
     @app.get("/contacts", response_class=HTMLResponse)
@@ -1067,7 +1078,9 @@ def create_app(
                 return contacts_page(request, session, text, "That person is gone.")
             except InteractionError as problem:
                 session.rollback()
-                return contacts_page(request, session, text, str(problem), person_id, typed)
+                return contacts_page(
+                    request, session, text, str(problem), person_id, typed, problem.field
+                )
         query = f"?{urlencode({'q': text})}" if text else ""
         return RedirectResponse(f"/contacts{query}", status_code=303)
 
@@ -1090,7 +1103,7 @@ def create_app(
         with open_session() as session:
             try:
                 if person_id is None:
-                    raise InteractionError("Choose who you contacted.")
+                    raise InteractionError("Choose who you contacted.", "person")
                 due = follow_up_from_text(form.get("follow_up", [""])[0])
                 log_interaction(
                     session, person_id, form.get("channel", ["other"])[0],
@@ -1100,7 +1113,9 @@ def create_app(
                 return interactions_page(request, session, note="That person is gone.", typed=typed)
             except InteractionError as problem:
                 session.rollback()
-                return interactions_page(request, session, person_id, str(problem), typed)
+                return interactions_page(
+                    request, session, person_id, str(problem), typed, problem.field
+                )
             except ValueError:  # a date that is not YYYY-MM-DD
                 session.rollback()
                 return interactions_page(
@@ -1109,6 +1124,7 @@ def create_app(
                     person_id,
                     BAD_DATE,
                     typed,
+                    "follow_up",
                 )
         return RedirectResponse("/interactions", status_code=303)
 

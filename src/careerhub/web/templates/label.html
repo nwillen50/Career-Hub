@@ -2,7 +2,7 @@
 {% block content %}
 <p><a href="/browse">&larr; Back to Browse</a></p>
 <p class="muted">Label postings great, okay, or no. This is separate from your reactions: it only builds the labeled set the ranking checks use. Labeled so far: great {{ counts.great }}, okay {{ counts.okay }}, no {{ counts.no }}.</p>
-{% if note %}<section class="card error" role="alert"><p>{{ note }}</p></section>{% endif %}
+{% if note %}<section class="card error" role="alert"><p id="label-note">{{ note }}</p></section>{% endif %}
 {% if job %}
 <article class="card job">
   <h2>{{ job.title }} · {{ job.company.name }}</h2>
@@ -15,8 +15,10 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="job" value="{{ job.id }}">
     <input type="hidden" name="skip" value="{{ skip }}">
+    {# Enter in the box presses the first button, which must not choose a label (CH-362) #}
+    <button type="submit" hidden>Save</button>
     <p><label for="reason">Why (one line, optional)</label>
-    <input id="reason" name="reason" type="text" maxlength="300"></p>
+    <input id="reason" name="reason" type="text" maxlength="300" value="{{ reason }}"{% if note %} aria-describedby="label-note" autofocus{% endif %}></p>
     <p>
       <button type="submit" name="label" value="great">Great fit</button>
       <button type="submit" name="label" value="okay">Okay</button>

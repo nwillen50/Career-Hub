@@ -13,7 +13,7 @@
 {% macro choice(form, name, label, choices, hint="") %}
 <p><label for="{{ name }}">{{ label }}</label><br>
   {% if hint %}<span class="muted" id="{{ name }}-hint">{{ hint }}</span><br>{% endif %}
-  <select id="{{ name }}" name="{{ name }}"{% if hint %} aria-describedby="{{ name }}-hint"{% endif %}>
+  <select autocomplete="off" id="{{ name }}" name="{{ name }}"{% if hint %} aria-describedby="{{ name }}-hint"{% endif %}>
   {% for value, text in choices %}<option value="{{ value }}"{% if form.values.get(name, "") == value %} selected{% endif %}>{{ text }}</option>{% endfor %}
   </select></p>
 {% endmacro %}

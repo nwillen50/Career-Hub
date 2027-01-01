@@ -70,7 +70,15 @@ PASTED = {"added": "manual"}
 
 
 class ManualJobError(Exception):
-    """The job couldn't be added; the message says what the user can do (no page content)."""
+    """The job couldn't be added; the message says what the user can do (no page content).
+
+    `field` names the box of the web form that has to change: url, company, title or text (CH-362).
+    """
+
+    def __init__(self, message: str, field: str = "url") -> None:
+        """Keep the message and the box it is about."""
+        super().__init__(message)
+        self.field = field
 
 
 @dataclass(frozen=True)
@@ -332,7 +340,8 @@ def find_known(
     listed = "; ".join(sorted({job.location or "no place" for job in same})[:5])
     raise ManualJobError(
         f"{same[0].company.name} has several open jobs with that title ({listed}), and they are "
-        "already in your list. To add yours as well, paste its description."
+        "already in your list. To add yours as well, paste its description.",
+        "text",
     )
 
 
@@ -517,7 +526,8 @@ def add_job(
     raise ManualJobError(
         "Not found on a company board. To add it, give " + ", ".join(missing) + "."
         if missing
-        else "The job could not be added."
+        else "The job could not be added.",
+        missing[0].split()[-1] if missing else "url",
     )
 
 

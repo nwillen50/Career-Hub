@@ -27,7 +27,7 @@ that file** (a test checks the shortlist page's styles). Roles:
 
 | Role | Tokens |
 | --- | --- |
-| Surfaces | `--page`, `--surface`, `--border`, `--divider`, `--chip-border`, `--chip-selected(-border/-text)` |
+| Surfaces | `--page`, `--surface`, `--border`, `--input-border`, `--divider`, `--chip-border`, `--chip-selected(-border/-text)` |
 | Text | `--text`, `--muted`, `--brass-text`, `--overdue` |
 | Header and tabs | `--header`, `--header-text`, `--tab-inactive`, `--tab-active`, `--brass-rule` |
 | Accent and panel | `--accent`, `--accent-hover`, `--panel`, `--panel-border`, `--panel-text` |
@@ -62,11 +62,13 @@ Targets WCAG AA in both modes. `tests/web/test_design_tokens.py` checks that eve
 dark value, that every text/background pair in use meets 4.5:1, and that score bubbles (large bold
 text) meet 3:1.
 
-Two values differ from the approved palette, for contrast, and are flagged for Nicholas:
+Three values differ from the approved palette, for contrast, and are flagged for Nicholas:
 
 - **Brass text in light mode** is `#7F5C25`, not `#9A7330`: the approved brass is only 4.07:1 on the
   card and 3.51:1 on the page, below AA for small text. The brass **rule** under the header keeps
   `#9A7330` (it is not text).
+- **The edge of a box you type in** is its own token, `--input-border` (`#8F7C62` light, `#85705A` dark, CH-362).
+  The approved `--border` is 1.5:1 on the card and 1.25:1 in dark mode, where AA asks for 3:1 (WCAG 1.4.11).
 - The approved dark "high" bubble (`#F4EEE3` on `#3E7A55`) is 4.41:1; it passes as large bold text
   (3:1) and is left as approved.
 

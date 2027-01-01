@@ -301,3 +301,9 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   no usable text". Open three scored jobs: the reasons should fit the posting (Claude is asked for low effort).
 - [ ] CH-356: with the schedule installed, open the Mac on a morning after a normal night. Success: the notification says nothing about
   a run that did not start. If it does although System status shows last night's run, note both times on CH-356.
+
+## Back, and a refused change (CH-362)
+
+- [ ] In Safari, open Tracker, open an Interested job from it, press **Applied**, then Back. Success: the Tracker says Applied. (Checked in
+  Chromium only; Safari keeps pages in its own way.)
+- [ ] On Contacts, type "call me" as a phone number and press Save. Success: the reason is under the phone box, and VoiceOver reads it.

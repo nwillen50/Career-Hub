@@ -26,7 +26,7 @@
   <caption class="muted">{{ rows|length }} application{{ "s" if rows|length != 1 }}. Sort by choosing a column heading.</caption>
   <thead><tr>
     {% for key, label in columns %}
-    <th scope="col"><a href="/tracker?{{ query.params(sort=key, dir=("asc" if query.sort == key and query.descending else "desc" if query.sort == key else "asc")) }}"{% if query.sort == key %} aria-sort="{{ "descending" if query.descending else "ascending" }}"{% endif %}>{{ label }}</a></th>
+    <th scope="col"{% if query.sort == key %} aria-sort="{{ "descending" if query.descending else "ascending" }}"{% endif %}><a href="/tracker?{{ query.params(sort=key, dir=("asc" if query.sort == key and query.descending else "desc" if query.sort == key else "asc")) }}">{{ label }}</a></th>
     {% endfor %}
     <th scope="col">Next step</th><th scope="col"><span class="visually-hidden">Save</span></th>
   </tr></thead>
@@ -36,13 +36,13 @@
     <tr><th scope="rowgroup" colspan="7">{{ group.name }} ({{ group.count }})</th></tr>
     {% for city in group.cities %}
     {% if city.name %}<tr><th scope="rowgroup" colspan="7" class="muted">{{ city.name }} ({{ city.positions|length }})</th></tr>{% endif %}
-    {% for position in city.positions %}{% set row = rows[position] %}{% set saved, error = refused.get(row.application_id, (none, none)) %}{% include "tracker_row.html" %}{% endfor %}
+    {% for position in city.positions %}{% set row = rows[position] %}{% set saved, error, field = refused.get(row.application_id, (none, none, "")) %}{% include "tracker_row.html" %}{% endfor %}
     {% endfor %}
   </tbody>
   {% endfor %}
   {% else %}
   <tbody>
-    {% for row in rows %}{% set saved, error = refused.get(row.application_id, (none, none)) %}{% include "tracker_row.html" %}{% endfor %}
+    {% for row in rows %}{% set saved, error, field = refused.get(row.application_id, (none, none, "")) %}{% include "tracker_row.html" %}{% endfor %}
   </tbody>
   {% endif %}
 </table>

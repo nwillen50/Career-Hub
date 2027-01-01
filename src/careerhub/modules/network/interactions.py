@@ -29,10 +29,24 @@ _SAME_PRESS = timedelta(seconds=10)
 MAX_HOW_KNOWN = 500
 #: Imported alumni tags look like "alumni: Tufts Jumbos"; they are not the user's own words.
 _IMPORTED_PREFIX = "alumni:"
+ALUMNI_REFUSED = 'Words that start with "alumni:" are kept for imported lists. Put it another way.'
+
+
+def is_import_tag(note: str) -> bool:
+    """Say whether one note of `how_known` came from an alumni import ("alumni: Tufts Jumbos")."""
+    return note.strip().lower().startswith(_IMPORTED_PREFIX)
 
 
 class InteractionError(ValueError):
-    """The change can't be made; the message says why in plain words."""
+    """The change can't be made; the message says why in plain words.
+
+    `field` names the box of the web form that has to change, if it is one of them (CH-362).
+    """
+
+    def __init__(self, message: str, field: str = "") -> None:
+        """Keep the message and the box it is about."""
+        super().__init__(message)
+        self.field = field
 
 
 def log_interaction(
@@ -50,10 +64,10 @@ def log_interaction(
     if session.get(Person, person_id) is None:
         raise UnknownPerson(person_id)
     if channel not in dict(CHANNELS):
-        raise InteractionError(f"Unknown channel {channel!r}.")
+        raise InteractionError(f"Unknown channel {channel!r}.", "channel")
     text = (summary or "").strip()
     if len(text) > MAX_SUMMARY:
-        raise InteractionError(f"Keep the summary under {MAX_SUMMARY} characters.")
+        raise InteractionError(f"Keep the summary under {MAX_SUMMARY} characters.", "summary")
     when = occurred_at or utcnow()
     twin = session.scalars(
         select(Interaction)
@@ -113,14 +127,12 @@ def set_own_words(session: Session, person_id: int, text: str, commit: bool = Tr
     if person is None:
         raise UnknownPerson(person_id)
     own = " ".join(text.replace(";", ",").split())
-    kept = [
-        note.strip()
-        for note in (person.how_known or "").split(";")
-        if note.strip().lower().startswith(_IMPORTED_PREFIX)
-    ]
+    if is_import_tag(own):  # it would count as an import's, and could never be changed again
+        raise InteractionError(ALUMNI_REFUSED, "how_known")
+    kept = [note.strip() for note in (person.how_known or "").split(";") if is_import_tag(note)]
     combined = "; ".join([own, *kept] if own else kept)
     if len(combined) > MAX_HOW_KNOWN:
-        raise InteractionError("That is too long. Keep it to a short phrase.")
+        raise InteractionError("That is too long. Keep it to a short phrase.", "how_known")
     person.how_known = combined or None
     if commit:
         session.commit()
@@ -153,9 +165,11 @@ def set_contact_details(
     mail = None if email is None else email.strip()
     number = None if phone is None else " ".join(phone.split())
     if mail and (len(mail) > 320 or not _EMAIL.fullmatch(mail)):
-        raise InteractionError("That does not look like an email address.")
+        raise InteractionError("That does not look like an email address.", "email")
     if number and not _PHONE.fullmatch(number):
-        raise InteractionError("A phone number may have digits, spaces, + ( ) . and -, up to 40.")
+        raise InteractionError(
+            "A phone number may have digits, spaces, + ( ) . and -, up to 40.", "phone"
+        )
     if mail is not None:
         person.email = mail or None
     if number is not None:

@@ -19,6 +19,12 @@
   document.addEventListener("htmx:sendError", function () {
     say("Career Hub isn't running. Start it again with hub web in your terminal, open its link, then make the change again.");
   });
+  // A refused row comes back with its reason under the box at fault, which may be out of sight in a
+  // wide table. Going to that box also scrolls to it (CH-362).
+  document.addEventListener("htmx:afterSettle", function (event) {
+    var wrong = event.target.querySelector && event.target.querySelector('[aria-invalid="true"]');
+    if (wrong) { wrong.focus(); }
+  });
   document.addEventListener("htmx:afterOnLoad", function (event) {
     if (event.detail.xhr.status < 400) { bar.textContent = ""; }  // a later change worked
   });

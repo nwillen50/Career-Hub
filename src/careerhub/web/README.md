@@ -96,3 +96,7 @@ messages come from `templates/form_fields.html`; the writing is `profile/edit.py
 Seen by whole journeys in a browser (CH-354): when a stopped source hides ranked jobs and nothing else is left, Today says so. Without
 JavaScript, a refused change shows the Tracker again with the reason and what was typed. The note after Undo has the reaction
 buttons. "Anywhere" is refused as a place, because an empty box means that.
+
+A box that was refused says why right under it, is marked for a screen reader, and gets the focus, which also scrolls it into
+view in a wide table (CH-362). Chromium puts ticked boxes and lists back on Back, even ones you never touched, over what another page saved
+since; the Tracker, Contacts and the rules form turn that off with `autocomplete="off"`. Typed text in the Profile forms still comes back.
