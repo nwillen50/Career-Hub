@@ -30,7 +30,7 @@ from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.contact_names import contact_remover, request_without_contacts
 from careerhub.profile.extract import ProfileFacts, file_sha256
 from careerhub.profile.facts import accepted_facts
-from careerhub.profile.inputs import find_resume
+from careerhub.profile.inputs import ResumeFiles, find_resume
 from careerhub.profile.models import ProfileDoc
 from careerhub.profile.redact import Hide, personal_text
 from careerhub.prompts import load_prompt, render
@@ -98,23 +98,31 @@ def build_request(
     return LLMRequest(prompt=prompt, tier=PrivacyTier.PERSONAL, max_tokens=900, essential=False)
 
 
-def _resume_file() -> str | None:
-    """Return the hash of the resume file that is there now, or None."""
-    resume, _ = find_resume()
+def _file_hash(resume: ResumeFiles | None) -> str | None:
+    """Return the hash of the resume file, or None when there is none to read."""
     try:
         return file_sha256(resume.main) if resume else None
     except OSError:
         return None
 
 
+def _words_hash(text: str) -> str:
+    """Hash a resume's words, so that new margins or a fresh export are no new resume."""
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
 def notes_are_old(assessment: Assessment) -> bool:
-    """Say whether the saved notes were written for another resume file than today's.
+    """Say whether the saved notes were written for a resume with other words than today's.
 
     Notes are renewed for the next few jobs only. Unknown (notes from before CH-367) isn't old, and
-    neither is a resume that isn't there now.
+    neither is a resume that isn't there now. The file is read only when it is another one.
     """
-    written_for, now = (assessment.tailoring or {}).get("resume_file"), _resume_file()
-    return bool(written_for and now) and written_for != now
+    saved = assessment.tailoring or {}
+    resume, _ = find_resume()
+    now = _file_hash(resume)
+    if resume is None or now is None or saved.get("resume_file") in (None, now):
+        return False
+    return _words_hash(resume.text()) != saved.get("resume_words")
 
 
 def tailor_job(
@@ -167,7 +175,8 @@ def tailor_job(
         "notes": notes.model_dump(),
         "prompt_version": PROMPT_VERSION,
         "resume_sha256": digest,
-        "resume_file": _resume_file(),
+        "resume_file": _file_hash(find_resume()[0]),
+        "resume_words": _words_hash(resume_text),
         "model": f"{response.provider}:{response.model}",
     }
     session.commit()

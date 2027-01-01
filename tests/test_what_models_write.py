@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.migrate import migrate
@@ -28,9 +29,10 @@ from careerhub.llm.cache import ResponseCache
 from careerhub.llm.fake import FakeProvider
 from careerhub.modules.conversation import ask
 from careerhub.modules.jobs.scoring import score_job
-from careerhub.modules.jobs.tailoring import build_request, tailor_job
+from careerhub.modules.jobs.tailoring import build_request, notes_are_old, tailor_job
 from careerhub.modules.jobs.todo import jobs_to_prepare
 from careerhub.profile.extract import extract_and_save
+from careerhub.profile.inputs import find_resume
 from careerhub.profile.models import ProfileDoc
 from careerhub.profile.rubric import starter_rubric, write_starter_rubric
 from careerhub.web.app import create_app
@@ -267,3 +269,27 @@ def test_one_suggestion_says_nothing_about_a_second(session: Session) -> None:
     change = {"key": "remote_ok", "action": "set", "value": False}
     result = chat(session, "no remote", {"answer": "Ok.", "change": change, "rubric": None})
     assert result.proposal_id and "Not suggested" not in result.text
+
+
+def test_a_resume_that_says_the_same_is_not_an_earlier_version(
+    session: Session, tmp_path: Path
+) -> None:
+    main = tmp_path / "inputs" / "resume" / "main.tex"
+    main.parent.mkdir(parents=True)
+    body = "\\begin{document}Python at Globex%s\n\\end{document}\n"
+    main.write_text(body % "", encoding="utf-8")
+    job = make_job(session)
+    reply = json.dumps({"lead_with": ["Python"], "gaps": [], "resume_suggestions": []})
+    router = Router([FakeProvider("m", replies=[reply, reply])])
+    doc = ProfileDoc(name="Robin Sample")
+
+    def night() -> bool:
+        resume, _ = find_resume()
+        assert resume is not None
+        return tailor_job(session, router, job, doc, resume.read().text, ["m"]) is not None
+
+    assert night()
+    main.write_text(body % " % margins are fine now", encoding="utf-8")
+    assert not night()  # the same words: the notes are up to date, and never renewed
+    assessment = session.scalars(select(Assessment)).one()
+    assert not notes_are_old(assessment)
