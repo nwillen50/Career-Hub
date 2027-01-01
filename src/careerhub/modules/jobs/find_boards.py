@@ -12,14 +12,16 @@ never in the nightly run.
 from __future__ import annotations
 
 import re
+import shlex
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy.orm import Session
 
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.lever import EU_HOST
+from careerhub.modules.jobs.sources import is_rejected, propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
 
 TIMEOUT_SECONDS = 15.0
@@ -67,6 +69,20 @@ class BoardHit:
     kind: str
     token: str
     verified: bool
+    #: "eu" for a company on Lever's European site.
+    region: str = "us"
+
+    @property
+    def url(self) -> str:
+        """The board's public address."""
+        if self.region == "eu":
+            return f"https://{EU_HOST}/{self.token}"
+        return BOARD_URLS[self.kind].format(token=self.token)
+
+    @property
+    def config(self) -> dict[str, str]:
+        """What a source needs to read the board."""
+        return {"board": self.token} | ({"region": "eu"} if self.region == "eu" else {})
 
 
 @dataclass
@@ -101,6 +117,18 @@ def candidate_tokens(name: str) -> list[str]:
     return seen[:MAX_TOKENS]
 
 
+def _texts(body: object) -> Iterator[str]:
+    """Return every text in a board's answer, each on its own."""
+    if isinstance(body, str):
+        yield body
+    elif isinstance(body, dict):
+        for value in body.values():
+            yield from _texts(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _texts(value)
+
+
 def _mentions(body: object, name: str) -> bool:
     """Say whether the board's answer names the company (every distinctive word, whole words).
 
@@ -110,8 +138,37 @@ def _mentions(body: object, name: str) -> bool:
     words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in _GENERIC]
     if not words:
         return False
-    text = str(body).lower()
+    # Not in an address: that holds the name we guessed, whoever's board it is (CH-357).
+    text = re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(body))).lower()
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
+
+
+def _is_theirs(text: str, name: str) -> bool:
+    """Say whether a name or a text that mentions `name`'s own words is really about that company.
+
+    "Form Energy" is looked for as "form" too, and "application form" holds that word (CH-368).
+    Only a name that loses a word is in doubt: then the whole name must be there, or its one word
+    written as a name ("Form") and nowhere as an ordinary one.
+    """
+    words = re.findall(r"[a-z0-9]+", name.lower())
+    own = [word for word in words if word not in _GENERIC]
+    if len(own) == len(words) or len(own) != 1:
+        return True
+    if re.search(r"\W+".join(rf"\b{re.escape(word)}\b" for word in words), text, re.I):
+        return True
+    found = re.findall(rf"\b{re.escape(own[0])}\b", text, re.I)
+    return bool(found) and all(word[0].isupper() or word[0].isdigit() for word in found)
+
+
+def _names_another(theirs: str, name: str) -> bool:
+    """Say whether a board's company name has a word of its own beside ours.
+
+    "Sublime Cybersecurity" isn't "Sublime Systems". "Anduril Industries" is "Anduril": only a name
+    that lost a word, as "Systems" here, is in doubt.
+    """
+    words, other = (re.findall(r"[a-z0-9]+", text.lower()) for text in (name, theirs))
+    dropped = [word for word in words if word in _GENERIC and word not in other]
+    return bool(dropped) and any(w not in words and w not in _GENERIC for w in other)
 
 
 def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | None:
@@ -128,18 +185,41 @@ def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | 
     if reply.status_code != 200:
         return None
     try:
-        body = reply.json()
-    except ValueError:
+        return _read_answer(kind, token, name, reply.json())
+    except (ValueError, RecursionError):  # not JSON, or nested too deeply to be a list of jobs
         return None
+
+
+def _says_name(jobs: object, name: str) -> bool:
+    """Say whether the texts of a board's jobs name the company."""
+    if not _mentions(jobs, name):
+        return False
+    # "accommodations@notion.so" and "www.ramp.com" are no ordinary words in small letters.
+    address = r"https?://[^\s\"'<>]+|\S+@\S+|\b(?:[\w-]+\.)+[a-z]{2,}\b\S*"
+    return _is_theirs(re.sub(address, " ", " \n".join(_texts(jobs))), name)
+
+
+def _read_answer(kind: str, token: str, name: str, body: object) -> BoardHit | None:
+    """Say whether a board's answer shows jobs, and whether it names the company."""
     jobs = body.get("jobs") if isinstance(body, dict) else body
     if not jobs:  # an empty answer does not prove the board is this company's
         return None
     if kind == "greenhouse" and isinstance(jobs, list):
         names = {str(j.get("company_name", "")).lower() for j in jobs if isinstance(j, dict)}
-        if any(names) and not any(_mentions(n, name) for n in names):
+        if any(names) and not any(
+            _mentions(n, name) and not _names_another(n, name) for n in names
+        ):
             return BoardHit(kind, token, False)  # a board with another company's name on it
-        return BoardHit(kind, token, any(names) or _mentions(jobs, name))
-    return BoardHit(kind, token, _mentions(jobs, name))
+        return BoardHit(kind, token, any(names) or _says_name(jobs, name))
+    return BoardHit(kind, token, _says_name(jobs, name))
+
+
+def how_to_add(name: str, hit: BoardHit) -> str:
+    """Say how to use a board that Career Hub isn't sure about."""
+    return (
+        f"  Look at {hit.url}. If it is theirs: hub sources add {hit.kind} "
+        f"{shlex.quote(name)} {hit.url}"
+    )
 
 
 def find_boards(
@@ -158,6 +238,10 @@ def find_boards(
     say = progress or (lambda _line: None)
     http = client or httpx.Client(timeout=TIMEOUT_SECONDS)
     report = FindReport()
+    rejected = rejected_boards(session)
+    for target in targets:
+        if target.enabled and is_rejected(rejected, target.name, target.board_kind, target.board):
+            target.board_kind = target.board = None  # the user said it is another company's
     todo = [t for t in targets if t.enabled and not t.board and not t.unsupported_ats]
     if todo:
         worst = len(todo) * MAX_TOKENS * len(BOARD_URLS) * REQUEST_DELAY_SECONDS
@@ -186,6 +270,8 @@ def find_boards(
         try:
             for token in candidate_tokens(target.name):
                 for kind in BOARD_URLS:
+                    if is_rejected(rejected, target.name, kind, token):
+                        continue
                     if not first:
                         sleep(REQUEST_DELAY_SECONDS)
                     first = False

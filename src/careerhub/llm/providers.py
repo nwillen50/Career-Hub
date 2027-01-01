@@ -10,6 +10,7 @@ API keys live in the Keychain under `api_key_name(provider_name)`; use `load_api
 
 from __future__ import annotations
 
+import re
 from contextlib import suppress
 from typing import Any
 
@@ -22,6 +23,12 @@ from careerhub.llm.types import LLMRequest, LLMResponse
 
 #: Seconds to wait for a model before giving up.
 TIMEOUT_SECONDS = 120.0
+#: Cloud models think before they write, and that counts toward the same limit as the answer. This
+#: much is added to every limit, or a long think leaves no room for the answer (CH-318). Only what
+#: is used is billed.
+THINKING_ROOM = 4000
+#: "claude-haiku-5-5" is generation 5. From there on, a Claude model takes an `effort`.
+_CLAUDE = re.compile(r"claude-[a-z]+-(\d+)")
 
 
 class ProviderError(Exception):
@@ -29,8 +36,13 @@ class ProviderError(Exception):
 
     `reason` is the short, safe cause (for example "HTTP 401 (key rejected)"), without the
     provider's name; it defaults to the message. `status` is the HTTP status code when the
-    provider replied at all (the router waits and retries once on 429).
+    provider replied at all (the router waits and retries once on 429). `out_of_credit` marks an
+    empty account (or a model with no free quota), which no waiting will help, and `day_used_up` one
+    whose daily quota is gone.
     """
+
+    out_of_credit = False
+    day_used_up = False
 
     def __init__(self, message: str, reason: str | None = None, status: int | None = None) -> None:
         """Keep the message, the short `reason` (the message itself if none) and the `status`."""
@@ -43,8 +55,11 @@ class UnusableReply(ProviderError):
     """The provider answered, but with no text we can use (blocked, or cut off while thinking).
 
     It says little about whether the model is healthy, and the tokens it reports were still
-    billed, so they are carried here for the cost log (CH-227).
+    billed, so they are carried here for the cost log (CH-227). `all_answered` is false when another
+    model on the route was away, as in `ValidationFailed`.
     """
+
+    all_answered = True
 
     def __init__(self, message: str, input_tokens: int = 0, output_tokens: int = 0) -> None:
         """Keep the message and the tokens the reply says it used."""
@@ -65,6 +80,7 @@ def _tokens(usage: object, *names: str) -> int:
 _STATUS_HINTS = {
     400: "often no credit",
     401: "key rejected",
+    402: "no credit",
     403: "key rejected",
     404: "model id unknown",
     429: "busy",
@@ -98,6 +114,57 @@ def load_api_key(store: KeyStore, provider_name: str) -> str:
     return key
 
 
+def _says_no_credit(reply: httpx.Response) -> bool:
+    """Say whether a failed reply means an empty account.
+
+    OpenAI answers 429 with a code of its own. Anthropic answers 400, as for a request it can't
+    read, and only the words tell them apart (CH-328). Nothing of the body is kept.
+    """
+    if reply.status_code == 402:
+        return True
+    try:
+        error = reply.json()["error"]
+        if reply.status_code == 429:
+            return "insufficient_quota" in (error.get("code"), error.get("type"))
+        return reply.status_code == 400 and "credit balance is too low" in error["message"]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _says_day_used_up(reply: httpx.Response) -> bool:
+    """Say whether a 429 means that today's quota is gone, as Google's does (CH-328).
+
+    It names the quota: "GenerateRequestsPerDayPerProjectPerModel-FreeTier". One per minute passes.
+    """
+    try:
+        details = reply.json()["error"]["details"]
+        names = [v.get("quotaId") for d in details for v in d.get("violations", [])]
+        return any("PerDay" in str(name) for name in names)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _says_no_quota(reply: httpx.Response) -> bool:
+    """Say whether a 429 means a quota of zero, as Google's does for a model with no free tier.
+
+    "limit: 0" stands in its message. Taken for a day that is used up, the postings waited for a
+    tomorrow that never helps (CH-353).
+    """
+    try:
+        return re.search(r"\blimit: 0(?![\d.]*[1-9])", reply.json()["error"]["message"]) is not None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _says_bad_key(reply: httpx.Response) -> bool:
+    """Say whether a 400 means a wrong key, as Google's does (only its code is read)."""
+    try:
+        details = reply.json()["error"]["details"]
+        return any(item.get("reason") == "API_KEY_INVALID" for item in details)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 class _HttpProvider:
     """Shared plumbing: one JSON POST, with a safe error."""
 
@@ -125,14 +192,30 @@ class _HttpProvider:
 
     def _post(self, path: str, body: dict[str, Any], headers: dict[str, str]) -> dict[str, Any]:
         """POST `body` as JSON and return the decoded reply."""
+        if not (self._api_key or "").isascii():  # copied from where it is shown as "sk-…abc"
+            reason = "the saved key has a character no key has; add it again"
+            raise ProviderError(f"{self.name}: {reason}", reason, 401)
         try:
             reply = self._client.post(f"{self._base_url}{path}", json=body, headers=headers)
         except httpx.HTTPError as error:
             reason = f"request failed ({type(error).__name__})"
             raise ProviderError(f"{self.name}: {reason}", reason) from None
+        except UnicodeError:  # half an emoji in the text
+            reason = "the request could not be written"
+            raise ProviderError(f"{self.name}: {reason}", reason, 400) from None
         if reply.status_code != 200:
-            reason = describe_status(reply.status_code)
-            raise ProviderError(f"{self.name}: {reason}", reason, reply.status_code)
+            no_credit = _says_no_credit(reply)
+            status = reply.status_code
+            if status == 400 and _says_bad_key(reply):
+                status = 401  # so it is told, and treated, as any other rejected key
+            no_quota = status == 429 and _says_no_quota(reply)
+            reason = f"HTTP {status} (no credit)" if no_credit else describe_status(status)
+            if no_quota:
+                reason = "HTTP 429 (no free quota for this model with this key; use another)"
+            problem = ProviderError(f"{self.name}: {reason}", reason, status)
+            problem.out_of_credit = no_credit or no_quota
+            problem.day_used_up = status == 429 and not no_quota and _says_day_used_up(reply)
+            raise problem
         try:
             data: dict[str, Any] = reply.json()
         except ValueError:
@@ -165,6 +248,11 @@ class AnthropicProvider(_HttpProvider):
             "max_tokens": request.max_tokens,
             "messages": [{"role": "user", "content": request.prompt}],
         }
+        generation = _CLAUDE.match(self.model)
+        if generation and int(generation[1]) >= 5:
+            body["max_tokens"] += THINKING_ROOM
+            # Judging one posting needs little thought; older models refuse the setting (ADR-0007).
+            body["output_config"] = {"effort": "low"}
         if request.system:
             body["system"] = request.system
         data = self._post(
@@ -186,6 +274,9 @@ class OpenAIProvider(_HttpProvider):
         """Create the adapter; `base_url` defaults to OpenAI's API."""
         kwargs.setdefault("base_url", "https://api.openai.com/v1")
         super().__init__(name, model, api_key, **kwargs)
+        # Another server may have a small context, which counts the limit too, and refuse the call.
+        at_openai = httpx.URL(self._base_url).host == "api.openai.com"
+        self._thinking_room = THINKING_ROOM if at_openai else 0
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         """Send the request and return the model's text."""
@@ -198,7 +289,7 @@ class OpenAIProvider(_HttpProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                "max_completion_tokens": request.max_tokens,
+                "max_completion_tokens": request.max_tokens + self._thinking_room,
             },
             headers,
         )
@@ -249,7 +340,7 @@ class GoogleProvider(_HttpProvider):
         """Send the request and return the model's text."""
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": [{"text": request.prompt}]}],
-            "generationConfig": {"maxOutputTokens": request.max_tokens},
+            "generationConfig": {"maxOutputTokens": request.max_tokens + THINKING_ROOM},
         }
         if request.system:
             body["systemInstruction"] = {"parts": [{"text": request.system}]}
