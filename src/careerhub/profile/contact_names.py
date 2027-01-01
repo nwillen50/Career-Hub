@@ -152,6 +152,17 @@ def is_unlike_a_word(name: str) -> bool:
     return bool(one) and " " not in one and (any(c.isdigit() for c in one) or min(one) >= "\u2e80")
 
 
+def _joined_names(name: str) -> list[str]:
+    """Return the ways a name in Chinese, Japanese or Korean letters is written without a space.
+
+    LinkedIn gives the first name first, a resume the last name, with nothing between
+    them. One letter alone is left out: it is part of too many words.
+    """
+    parts = re.findall("[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]+", normalize(name))
+    both = ["".join(parts), "".join(reversed(parts))]
+    return [whole for whole in dict.fromkeys(both) if len(whole) > 1]
+
+
 def name_pairs(name: str) -> list[tuple[str, str]]:
     """Return each (first, last) name `name` may go by, the longest first and without repeats."""
     words, nicknames = _words(name)
@@ -187,6 +198,8 @@ class People:
     pairs: list[tuple[str, str]] = field(default_factory=list)
     #: Every word of each longer name: "Ana de la Cruz".
     whole: list[tuple[str, ...]] = field(default_factory=list)
+    #: Names in Chinese, Japanese or Korean letters, which stand without spaces (CH-363).
+    joined: list[str] = field(default_factory=list)
     #: First names and nicknames, in lowercase without accents.
     firsts: set[str] = field(default_factory=set)
 
@@ -197,6 +210,7 @@ class People:
         for name in names:
             words, nicknames = _words(name)
             people.pairs += name_pairs(name)
+            people.joined += _joined_names(name)
             # The import keeps "Garcia Lopez, Miguel", which looks like "Di Lee, Recruiter", as it
             # is. Here the other reading is tried too, or the name would be sent.
             left, _, right = normalize(name).partition(",")
@@ -236,6 +250,9 @@ def remove_people(
     for words in dict.fromkeys(people.whole):
         if all(plain_words(word) & there for word in words):
             text = remove_in_a_row(text, words, marker)
+    for joined in dict.fromkeys(people.joined):
+        if joined in text:
+            text = text.replace(joined, marker)
     for first, last in dict.fromkeys(people.pairs):
         if plain_words(first) & there and plain_words(last) & there:
             text = remove_first_and_last(text, first, last, marker)

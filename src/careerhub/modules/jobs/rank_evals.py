@@ -27,6 +27,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Assessment, Base, Job, Person, Source
+from careerhub.core.people import names_before
 from careerhub.core.yamlfile import load_yaml
 from careerhub.llm import Router
 from careerhub.llm.providers import ProviderError
@@ -138,8 +139,13 @@ def require_unique_ids(path: Path, ids: Sequence[str]) -> None:
 
 
 def people_in(known: Session) -> list[Person]:
-    """Return the user's contacts, names only, to add to an eval's scratch database."""
-    return [Person(full_name=name) for name in known.scalars(select(Person.full_name))]
+    """Return the user's contacts, names only, to add to an eval's scratch database.
+
+    One saved under another name before is there under both, as for `contact_remover` (CH-363).
+    """
+    saved = known.execute(select(Person.full_name, Person.notes)).all()
+    names = [name for full, notes in saved for name in (full, *names_before(notes))]
+    return [Person(full_name=name) for name in names]
 
 
 def run_ranking_eval(

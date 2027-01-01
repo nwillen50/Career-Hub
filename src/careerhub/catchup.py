@@ -72,13 +72,14 @@ def _closes(skip: RunLog, settings: Settings) -> datetime:
     differ from the `timezone` setting.
     """
     hour, minute = parse_clock(settings.nightly_run_time)
-    skipped = skip.started_at.astimezone()
+    # Plain clock times, and the offset only at the end: it can change in between (CH-363).
+    skipped = skip.started_at.astimezone().replace(tzinfo=None)
     due = skipped.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if due > skipped:
         due -= timedelta(days=1)
     hour, minute = parse_clock(settings.catchup_until)
     closes = due.replace(hour=hour, minute=minute)
-    return closes if closes > due else closes + timedelta(days=1)
+    return (closes if closes > due else closes + timedelta(days=1)).astimezone()
 
 
 def decide(session: Session, now: datetime, power: str, settings: Settings) -> CatchUpDecision:

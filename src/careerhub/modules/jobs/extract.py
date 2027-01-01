@@ -209,12 +209,13 @@ def _deadline_year(
         earliest = job.first_seen_at.date() - _LONG_PAST
     if deadline.year < earliest.year - _GUESS_YEARS:
         return None
+    year, day = deadline.year, (deadline.month, deadline.day)
+    while (year, *day) < (earliest.year, earliest.month, earliest.day):
+        year += 1
     try:
-        while deadline < earliest:
-            deadline = deadline.replace(year=deadline.year + 1)
-    except ValueError:  # February 29
+        return deadline.replace(year=year)
+    except ValueError:  # February 29, in a year without one
         return None
-    return deadline
 
 
 def posting_hash(job: Job) -> str:

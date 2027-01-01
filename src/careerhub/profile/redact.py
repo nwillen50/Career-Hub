@@ -33,12 +33,6 @@ _SPACED_EMAIL = re.compile(
     r"|(?<![\w.+-])[\w.+-]+\s*[(\[]\s*at\s*[)\]]\s*[\w-]+(?:\.[\w-]+)+",  # "jane [at] example.com"
     re.IGNORECASE,
 )
-# "name at example dot com", "name (at) example (dot) com", "name [at] example [dot] com".
-_SPOKEN_EMAIL = re.compile(
-    r"(?<![\w.+-])[\w.+-]+\s*(?:\(at\)|\[at\]|\sat\s)\s*[\w-]+"
-    r"(?:\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*[\w-]+)+(?![\w])",
-    re.IGNORECASE,
-)
 _URL = re.compile(r"(?:h(?:tt|xx)ps?://|www\.)\S+", re.IGNORECASE)
 # A web address with no "https://": a domain ending in a suffix, with an optional path.
 _TLD = (
@@ -46,6 +40,22 @@ _TLD = (
     r"com|org|net|io|dev|edu|me|ai|co|xyz|app|page|tech|us|uk|ly|info|biz|site|online|blog|cloud|"
     r"design|work|space|link|gg|cc|tv|fm|ws|ca|de|fr|in|au|nz|"
     r"eu|ch|nl|es|se|pl|ie|studio"
+)
+_SPOKEN_TLD = _TLD.replace(r"\.", r"\sdot\s")  # "co dot uk"
+# "name (at) example (dot) com", "name [at] example dot com".
+_BRACKET_EMAIL = re.compile(
+    r"(?<![\w.+-])[\w.+-]+\s*(?:\(at\)|\[at\])\s*[\w-]+"
+    r"(?:\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*[\w-]+)+(?![\w])",
+    re.IGNORECASE,
+)
+# "name at example dot com". Plain words also say "Intern at NVIDIA. Dot product kernels" and "at
+# Microsoft dot NET team", so it has to end as an address does: in a known ending, or with the line.
+_SPOKEN_EMAIL = re.compile(
+    r"(?<![\w.+-])[\w.+-]+\sat\s\s*[\w-]+(?:\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*[\w-]+)*?"
+    r"\s*(?:\(dot\)|\[dot\]|\sdot\s)\s*"
+    rf"(?:(?!(?-i:NET|Net)[ \t]+\w)(?:{_SPOKEN_TLD})(?![\w-])"
+    r"|(?!(?:product|plot|matrix|net|file|blot|chart|array)s?\b)[a-z]{2,}(?=[ \t]*(?:[|,;)\n]|$)))",
+    re.IGNORECASE,
 )
 _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.IGNORECASE)
 #: Tech names that look like web addresses and must stay (skills lists).
@@ -84,13 +94,23 @@ _PHONE = re.compile(
 # An international number written with country code and groups, like "+44 (0)20 7946 0958" or
 # "+33 1 42 68 53 00" (the area code can be one digit).
 _INTERNATIONAL = re.compile(
-    r"(?<![\w+])\+\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
+    # "0091 98765 43210": 00 is dialed for the +, and with fewer digits it may be a course number.
+    r"(?<![\w+])(?:\+|00(?=[1-9](?:[ .-]?\d){10}))"
+    r"\d{1,3}(?:[\s.-]?\(0\))?[\s.-]{0,3}\(?\d{1,4}\)?(?:[\s.-]{0,3}\d{2,4}){2,5}(?!\d)"
 )
 # "Mobile: 98765 43210" and "(11) 98765-4321": other countries' groups need a label or brackets.
 _LABELLED_PHONE = re.compile(
-    r"(?i)\b((?:tele)?phone|mobile|tel|cell|whatsapp)\b\.?[ \t]{0,3}[:#][ \t]{0,3}"
+    r"(?i)\b((?:tele)?phone|mobile|tel|cell|whatsapp)\b\.?"
+    r"(?:[ \t]?(?:no|num|number)\b\.?)?[ \t]{0,3}[:#][ \t]{0,3}"
     r"(?!(?:19|20)\d\d[ ]?-[ ]?(?:19|20)\d\d)"  # "Mobile: 2022-2024" is work on phones
     r"\+?[(\d][\d ().-]{6,18}\d(?!\d)"
+)
+# As numbers are written in India: "Ph: 98765 43210", "Mobile 98765-43210", "Mob No. 9876543210".
+# ("pH" is chemistry.)
+_LABELLED_MOBILE = re.compile(
+    r"\b((?i:(?:tele)?phone|mobile|mob|tel|cell|whatsapp|contact)|Ph|PH|ph)\b\.?"
+    r"(?:[ \t]?(?i:no|num|number)\b\.?)?[ \t]{0,3}[:#-]?[ \t]{0,3}"
+    r"(?:\+?\d{1,3}[ -])?\d{5}[ -]?\d{5}(?!\d)"
 )
 _BRACKETED = re.compile(r"(?<!\w)\(\d{2,3}\)[ ]?\d{4,5}-\d{4}(?!\d)")
 # A UK-style national number ("07911 123456") and digits typed one by one ("6 1 7 5 5 5 0 1 4 2").
@@ -475,13 +495,14 @@ def redact_profile_links(text: str) -> str:
 
 
 def _emails(text: str) -> str:
-    for pattern in (_EMAIL, _SPACED_EMAIL, _SPOKEN_EMAIL):
+    for pattern in (_EMAIL, _SPACED_EMAIL, _BRACKET_EMAIL, _SPOKEN_EMAIL):
         text = pattern.sub("[email]", text)
     return text
 
 
 def _phones(text: str) -> str:
     text = _LABELLED_PHONE.sub(lambda m: f"{m.group(1)}: [phone]", text)
+    text = _LABELLED_MOBILE.sub(lambda m: f"{m.group(1)}: [phone]", text)
     for pattern in (_PHONE, _INTERNATIONAL, _NATIONAL, _TRUNK, _BRACKETED, _SPACED_DIGITS):
         text = pattern.sub(_phone_or_keep, text)
     return text
@@ -617,6 +638,12 @@ def remove_name(text: str, name: str, aliases: Sequence[str] = ()) -> str:
         backward = r"[,\s\-]+".join(_letters_pattern(p) for p in reversed(pieces))
         for order in (forward, backward):
             text = re.sub(rf"(?<!\w)(?:{order})(?!\w)", "[name]", text, flags=re.IGNORECASE)
+        if all(
+            p >= _NO_ACCENTS for p in pieces
+        ):  # a resume writes "\u674e \u4f1f" without the space
+            for turned in (pieces, pieces[::-1]):
+                together = r"[,\s\-]*".join(_letters_pattern(p) for p in turned)
+                text = re.sub(together, "[name]", text)
     for one, two in zip(pieces, pieces[1:], strict=False):  # "Nicholas Wil len", as a PDF spaces it
         if len(two) >= 4 and len(one) >= 3 and (one + two).isalpha() and one < _NO_ACCENTS:
             loose = (
