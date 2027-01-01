@@ -230,7 +230,9 @@ def _value(data: dict[str, Any], key: str) -> Any:
 def apply_change(data: dict[str, Any], change: PreferenceChange) -> dict[str, Any]:
     """Return a copy of the preferences dict with `change` applied (no file is touched)."""
     new: dict[str, Any] = json.loads(json.dumps(data, default=str))
-    hard = new.setdefault("hard_constraints", {})
+    if new.get("hard_constraints") is None:  # also the heading with nothing under it
+        new["hard_constraints"] = {}
+    hard = new["hard_constraints"]
     if not isinstance(hard, dict):
         raise ProposalError("hard_constraints in preferences.yaml is not a set of named values.")
     if change.key in LIST_KEYS:
