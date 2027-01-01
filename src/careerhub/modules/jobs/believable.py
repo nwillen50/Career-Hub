@@ -233,6 +233,10 @@ _OTHER_MONEY = re.compile(
     r"(?:[\u00a3\u20ac]|\b(?:CA|C|A|AU|S)\$|\b(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b\s?)\s?\d"
     r"|\d\s?(?:[\u00a3\u20ac]|(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b)"
 )
+_AMOUNT = r"\$\s?[\d.,]+[kK]?(?:\s{0,2}(?:-|\u2013|\u2014|to)\s{0,2}\$?\s?[\d.,]+[kK]?)?"
+_OTHER_DOLLARS = re.compile(
+    rf"\b(?:CAD|AUD|NZD|SGD|HKD)\s?{_AMOUNT}|{_AMOUNT}\s?(?:\(\s?)?(?:CAD|AUD|NZD|SGD|HKD)\b"
+)
 _DOLLARS = re.compile(r"(?<![A-Za-z])\$\s?\d|\bUS\$|\bUSD\b")
 
 
@@ -242,7 +246,10 @@ def pays_other_money(text: str | None) -> bool:
     A model copies "\u00a350,000" into the field for dollars, which hid a job in London that pays
     more than the lowest pay asked for (CH-371). Nothing is converted: the pay counts as not known.
     """
-    return bool(_OTHER_MONEY.search(text or "")) and not _DOLLARS.search(text or "")
+    text = text or ""
+    if _OTHER_DOLLARS.search(text):  # "$85,000 - $95,000 CAD"
+        return not _DOLLARS.search(_OTHER_DOLLARS.sub(" ", text))
+    return bool(_OTHER_MONEY.search(text)) and not _DOLLARS.search(text)
 
 
 def believable_facts(fields: Mapping[str, Any], text: str | None = None) -> dict[str, Any]:

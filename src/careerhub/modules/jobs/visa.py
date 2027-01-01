@@ -57,9 +57,9 @@ def _region_flag(
 ) -> VisaFlag | None:
     """Return the flag for a job open only in a region where you can't work: "Remote - Europe"."""
     rights = set(work_rights or [])
-    regions = [place.region for place in places if place.region in REGION_MEMBERS]
-    if not rights or not regions or len(regions) < len(places):
+    if not rights or not places or any(place.region not in REGION_MEMBERS for place in places):
         return None
+    regions = list(dict.fromkeys(place.region for place in places))  # the board says it again
     if any(place.country for place in places) or any(
         rights & REGION_MEMBERS[r] for r in regions if r
     ):

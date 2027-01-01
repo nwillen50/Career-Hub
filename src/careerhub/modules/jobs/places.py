@@ -136,7 +136,10 @@ REGIONS = {
 
 #: The most places kept for one job (a few postings list every office of a large company).
 MAX_PLACES = 60
-_EUROPE = frozenset("GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split())
+_EUROPE = frozenset(
+    "GB IE DE FR ES IT NL BE CH AT SE NO DK FI PL PT CZ RO UA EE LT LV GR".split()
+    + "HU BG HR SK SI LU CY MT IS LI".split()
+)
 _LATIN_AMERICA = frozenset("MX BR AR CL CO PE".split())
 #: The countries of each region that isn't the whole world.
 REGION_MEMBERS = {

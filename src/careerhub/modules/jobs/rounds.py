@@ -39,9 +39,14 @@ _EARLY = re.compile(
 )
 #: The same in the words of labs and universities, which may also stand after the date:
 #: "Applications received by December 15 will receive full consideration" (CH-371).
-_CONSIDERED = re.compile(
-    r"\b(?:full|best|first) consideration\b"
-    r"|\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b",
+_CONSIDERED = re.compile(r"\b(?:full|best|first) consideration\b", re.I)
+_REVIEW_BEGINS = re.compile(
+    r"\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b", re.I
+)
+#: "Late applications will not be accepted": then the date was the end, whatever else it says.
+_NO_LATER = re.compile(
+    r"\blate applications\b[^.\n]{0,30}\bnot\b|\bapplications? (?:received|submitted|sent) after\b"
+    r"[^.\n]{0,40}\bnot be\b",
     re.I,
 )
 #: After an early word, these say that the date is the end all the same.
@@ -78,9 +83,15 @@ class _Mention:
     after: str = ""
 
     @property
+    def considered(self) -> bool:
+        """Say whether the date is only when a lab or a university starts to look."""
+        about = f"{self.label} {self.after}"
+        return bool(_CONSIDERED.search(about) or _REVIEW_BEGINS.search(self.label))
+
+    @property
     def early(self) -> bool:
         """Say whether the job stays open after this date, such as a priority deadline."""
-        if _CONSIDERED.search(f"{self.label} {self.after}"):
+        if self.considered:
             return _THE_END.search(self.label) is None
         found = _EARLY.search(self.label)
         if found is None or _OTHER.search(self.label):
@@ -155,6 +166,8 @@ def open_round(text: str | None, deadline: date | None, today: date) -> date | N
     mentions = _mentions(text or "")
     here = [mention for mention in mentions if mention.falls_on(deadline)]
     early = [mention.early for mention in here]
+    if any(mention.considered for mention in here) and _NO_LATER.search(text or ""):
+        return deadline
     if not here or not all(e or _ROUND.search(m.label) for e, m in zip(early, here, strict=True)):
         return deadline
     # Without a year, only a date further on in the posting can be a later one. Any other is a round

@@ -650,6 +650,10 @@ def _location_ok(
             )
         else:
             found = any(is_in(place, wanted, own_names) for place in read_places)
+        if mine.city is None and mine.region and not found:  # "Boston" alone (CH-371)
+            bare = [p for p in read_places if p.city and not p.country and not state_code(p.region)]
+            state = state_code(mine.region)
+            found = state is not None and any(state_of_city(p.text) == state for p in bare)
         if found:
             return True, ""
     where = ", ".join(job_places)
@@ -1130,10 +1134,25 @@ _HYBRID_ROLE = re.compile(
     r"|^Workplace: hybrid\b",
     re.I | re.M,
 )
-#: Said of the job itself: "remote teams" and "remote sensing" are something else.
+#: Said of the job itself, not "remote teams", "remote sensing" or "remote job scams".
 _REMOTE_JOB = re.compile(
-    r"\b(?:fully|100%|entirely)[ -]remote\b(?! sens)|\bremote (?:position|role|job)\b", re.I
+    r"\b(?:fully|100%|entirely)[ -]remote\b(?! sens)"
+    r"|\bthis (?:is|will be) an? (?:[\w-]+ ){0,2}remote (?:position|role|job)\b",
+    re.I,
 )
+_DENIED = re.compile(r"\b(?:not|no|never|nor|cannot|without)\b|n['\u2019]t\b", re.I)
+
+
+def _affirmed(pattern: re.Pattern[str], posting: str) -> bool:
+    """Say whether a posting says what `pattern` finds, and not that it isn't so.
+
+    "This is not a fully remote role" stands on every posting of some companies (CH-371).
+    """
+    for found in pattern.finditer(posting):
+        before = re.split(r"[.!?;\n]", posting[max(found.start() - 40, 0) : found.start()])[-1]
+        if not _DENIED.search(before + found[0]):
+            return True
+    return False
 
 
 def _also_remote(
@@ -1146,7 +1165,7 @@ def _also_remote(
     """
     if mode != "hybrid" or not constraints.remote_ok:
         return None
-    if _OR_REMOTE.search(posting):
+    if _affirmed(_OR_REMOTE, posting):
         return "read as hybrid, but the posting also offers fully remote"
     apart = [place for place in parse_places([location or ""]) if place.city is None]
     if any(place.remote and "hybrid" not in place.text.lower() for place in apart):
@@ -1190,7 +1209,7 @@ def apply_filters(
         switched_off
         and mode == "onsite"
         and constraints.hybrid_ok
-        and _HYBRID_ROLE.search(job.raw_text or "")
+        and _affirmed(_HYBRID_ROLE, job.raw_text or "")
     ):
         uncertain.append("read as onsite, but the posting calls it hybrid")
         mode, switched_off = "hybrid", None
@@ -1305,7 +1324,7 @@ def prefilter(
     names = {n for w in constraints.locations for n in (_city(w), *_metro_names(_city(w)))}
     told = _REMOTE_TITLE.search(job.title) or _says(names, place_key(job.title))
     # Greenhouse has no field for it: the board names the head office, and the text says remote.
-    told = told or bool(constraints.remote_ok and _REMOTE_JOB.search(job.raw_text or ""))
+    told = told or (constraints.remote_ok and _affirmed(_REMOTE_JOB, job.raw_text or ""))
     if not listed or not sure or told or _REMOTE_HINTS.search(location):
         pre = pre.model_copy(update={"locations": []})
     result = apply_filters(job, None, pre, None, aliases, location)
