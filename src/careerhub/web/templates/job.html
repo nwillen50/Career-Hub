@@ -60,6 +60,7 @@
 
 <section aria-labelledby="tailor-h"><h2 id="tailor-h">Tailoring notes</h2>
   {% if job.tailoring %}
+    {% if job.tailoring_is_old %}<p class="muted">Written for an earlier version of your resume. They are renewed for your next jobs to apply to first.</p>{% endif %}
   {% for key, title in (("lead_with", "Lead with"), ("gaps", "Gaps to address"), ("resume_suggestions", "Resume edits to consider")) %}
     {% if job.tailoring.get(key) %}<h3>{{ title }}</h3><ul>{% for item in job.tailoring[key] %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
   {% endfor %}

@@ -38,7 +38,7 @@ from careerhub.profile.facts import accepted_facts, facts_text
 from careerhub.profile.files import ProfileFileError, load_preferences
 from careerhub.profile.models import Preferences, ProfileDoc
 from careerhub.profile.redact import Hide, personal_text
-from careerhub.profile.rubric import Rubric
+from careerhub.profile.rubric import Rubric, criterion_key
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "score_job"
@@ -130,25 +130,16 @@ def rubric_text(rubric: Rubric, name: str = "", aliases: Sequence[str] = ()) -> 
     )
 
 
-def _criterion_key(name: str) -> str:
-    """Return a criterion's name for comparing: "**Company_stage** (weight 1):" is "company stage".
-
-    The prompt lists each name with its weight, and models copy that or change the punctuation.
-    """
-    plain = re.sub(r"\(weight[^)]*\)", " ", name.casefold())
-    return re.sub(r"[\W_]+", " ", plain).strip()
-
-
 def combine(rubric: Rubric, answer: ScoreAnswer) -> float:
     """Return the weighted fit score, 0 to 100.
 
     Raises `ScoringError` unless every criterion is scored exactly once.
     """
     names = [c.name for c in rubric.criteria]
-    alike = len({_criterion_key(name) for name in names}) < len(names)  # "C" and "C++"
+    alike = len({criterion_key(name) for name in names}) < len(names)  # "C" and "C++"
 
     def key_of(name: str) -> str:
-        return name.strip().lower() if alike else _criterion_key(name)
+        return name.strip().lower() if alike else criterion_key(name)
 
     scores: dict[str, int] = {}
     for item in answer.criteria:
@@ -362,7 +353,13 @@ def score_job(
             check=lambda parsed: combine(safe, parsed),
         )
     assessment.fit_score = combine(safe, answer)
-    assessment.criteria_scores = [item.model_dump() for item in answer.criteria]
+    names = {criterion_key(c.name): c.name for c in rubric.criteria}  # the rubric's own spelling
+    alike = len(names) < len(rubric.criteria)
+    assessment.criteria_scores = [
+        item.model_dump()
+        | {"name": item.name if alike else names.get(criterion_key(item.name), item.name)}
+        for item in answer.criteria
+    ]
     assessment.explanation = answer.explanation
     assessment.model_used = f"{response.provider}:{response.model}"
     assessment.prompt_version = PROMPT_VERSION

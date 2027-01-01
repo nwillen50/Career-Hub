@@ -28,7 +28,7 @@ from careerhub.modules.proposals import (
     same_pending,
 )
 from careerhub.profile.files import ProfileFileError, parse_yaml, read_profile_text
-from careerhub.profile.rubric import Rubric, rubric_path
+from careerhub.profile.rubric import Rubric, criterion_key, rubric_path
 
 ALREADY = "Your rubric already says that, so there is nothing to change."
 
@@ -76,6 +76,19 @@ def apply_rubric_change(data: dict[str, Any], change: RubricChange) -> dict[str,
     return {**data, "version": version + 1, "criteria": criteria}
 
 
+def _as_in_the_rubric(data: dict[str, Any], change: RubricChange) -> RubricChange:
+    """Return `change` with the rubric's own name for the criterion it is about (CH-367).
+
+    The prompt shows "pay (weight 2)", and a model may copy that, as it may when scoring. Two names
+    that only differ in signs ("C" and "C++") are never guessed between.
+    """
+    names = [str(item.get("name", "")) for item in _criteria(data)]
+    if change.action == "add" or change.name.casefold() in map(str.casefold, names):
+        return change
+    meant = [name for name in names if criterion_key(name) == criterion_key(change.name)]
+    return change.model_copy(update={"name": meant[0]}) if len(meant) == 1 else change
+
+
 def _line(criterion: dict[str, Any]) -> str:
     weight = criterion.get("weight")
     shown = f"{weight:g}" if isinstance(weight, int | float) else str(weight)
@@ -117,6 +130,7 @@ def propose_rubric_change(
     now = now or utcnow()
     try:
         current = _current()
+        change = _as_in_the_rubric(current, change)
         new = apply_rubric_change(current, change)
         _check(current, new)
         diff = render_rubric_diff(current, new, change.name)

@@ -10,7 +10,6 @@ empty and error states.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -44,6 +43,7 @@ from careerhub.profile.readiness import current_readiness
 from careerhub.web.assets import copy_fonts, tokens_css
 from careerhub.web.grouping import group_by_place
 from careerhub.web.localtime import local_stamp
+from careerhub.web.plain import first_sentence, plain
 
 #: Today shows at most this many ranked jobs (PRD).
 MAX_JOBS = 5
@@ -157,8 +157,8 @@ def build_entries(
             location=job.location,
             url=job.url,
             score=(assessment.fit_score if assessment else None) or 0.0,
-            explanation=(assessment.explanation if assessment else None) or "",
-            criteria=list(assessment.criteria_scores or []) if assessment else [],
+            explanation=plain((assessment.explanation if assessment else None) or ""),
+            criteria=_criteria(assessment),
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
             tailoring=_notes(assessment) if assessment else None,
             scored=assessment is not None and assessment.fit_score is not None,
@@ -256,13 +256,25 @@ def _from_muse(session: Session, job: Job) -> bool:
     return source is not None and source.kind == MUSE_KIND
 
 
+def _criteria(assessment: Assessment | None) -> list[dict[str, object]]:
+    """Return the score of each criterion, with its name and reason as plain words."""
+    return [
+        {
+            **item,
+            "name": plain(str(item.get("name", ""))),
+            "reason": plain(str(item.get("reason") or "")),
+        }
+        for item in (assessment.criteria_scores if assessment else None) or []
+    ]
+
+
 def _notes(assessment: Assessment) -> dict[str, list[str]] | None:
     """Return the saved tailoring notes, if any, with every value as a list of strings."""
     saved = (assessment.tailoring or {}).get("notes")
     if not isinstance(saved, dict):
         return None
     notes = {
-        key: [str(item) for item in saved.get(key, [])]
+        key: [plain(str(item)) for item in saved.get(key, [])]
         for key in ("lead_with", "gaps", "resume_suggestions")
     }
     return notes if any(notes.values()) else None  # empty ones were saved before CH-338
@@ -282,6 +294,7 @@ def _safe_link(url: str) -> str | None:
 
 safe_link = _safe_link  # public names for the web app's views
 tailoring_notes = _notes
+criteria_shown = _criteria
 stated_fields = _stated
 posting_footnotes = _footnotes
 from_muse = _from_muse
@@ -289,13 +302,6 @@ salary_text = _salary
 visa_note = _visa_note
 deadline_of = _deadline
 
-
-def _first_sentence(text: str) -> str:
-    match = re.match(r"(.+?[.!?])(\s|$)", text.strip(), re.DOTALL)
-    return match.group(1) if match else text.strip()
-
-
-first_sentence = _first_sentence
 
 _STYLE = """
 * { box-sizing: border-box; }
@@ -455,7 +461,7 @@ def _render_entry(
         f'<article class="card"><div class="head"><div>'
         f"<h{level}>{index}. {heading} · {escape(entry.company)}</h{level}>"
         f'<p class="where">{where}</p></div>{_bubble(entry.score, high, mid)}</div>'
-        f"<p>{escape(_first_sentence(entry.explanation))}</p>{_render_visa(entry.visa_flag)}"
+        f"<p>{escape(first_sentence(entry.explanation))}</p>{_render_visa(entry.visa_flag)}"
         f"{_render_contacts(entry.contacts)}{_render_alumni_link(entry)}"
         f"<details><summary>Why it scored</summary><p>{escape(entry.explanation)}</p>{table}"
         f"</details>{_render_tailoring(entry.tailoring)}{_render_footnotes(entry.footnotes)}"

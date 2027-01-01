@@ -26,11 +26,11 @@ from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.modules.jobs.store import only_visible_copies, stopped_sources
+from careerhub.web.plain import first_sentence
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
     build_entries,
-    first_sentence,
     gather_shortlist,
     safe_link,
 )

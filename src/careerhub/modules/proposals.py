@@ -63,7 +63,7 @@ class ProposalError(Exception):
 class PreferenceChange(BaseModel):
     """One small change to the user's hard constraints."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     key: Literal[
         "excluded_title_words",
@@ -103,6 +103,7 @@ class PreferenceChange(BaseModel):
 class SourceChange(BaseModel):
     """One company job board the person asked to follow."""
 
+    #: An address of its own is refused: the address is built here, from the checked name.
     model_config = ConfigDict(extra="forbid")
 
     kind: Literal["greenhouse", "lever", "ashby"]
@@ -137,12 +138,18 @@ class SourceChange(BaseModel):
 class RubricChange(BaseModel):
     """One change to the scoring rubric: add, remove, reweigh or reword a criterion."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
 
     action: Literal["add", "remove", "reweigh", "reword"]
     name: str = Field(min_length=1, max_length=60)
     weight: float | None = Field(default=None, gt=0, le=100)
     description: str | None = Field(default=None, min_length=1, max_length=400)
+
+    @field_validator("weight", "description", mode="before")
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        """Read "" as not given: a model fills in every key of the form it was shown."""
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def _consistent(self) -> RubricChange:

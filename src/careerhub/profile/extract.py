@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -43,11 +43,19 @@ _Text = Field(default=None, max_length=300)
 class Experience(LenientAnswer):
     """A job, internship, or activity."""
 
-    role: str = Field(max_length=200)
+    role: str = Field(default="", max_length=200)
     organization: str | None = _Text
     start: str | None = Field(default=None, max_length=40)
     end: str | None = Field(default=None, max_length=40)
     points: list[str] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def _says_which(self) -> Experience:
+        """Keep "Red Cross, 2024" without a role: the prompt asks for null where none is stated."""
+        if not self.role and not self.organization:
+            raise ValueError("needs a role or an organization")
+        self.role = self.role or "Role not stated"
+        return self
 
 
 class EducationFact(LenientAnswer):
@@ -64,9 +72,16 @@ class Course(LenientAnswer):
     """A course with its grade and term."""
 
     code: str | None = Field(default=None, max_length=40)
-    title: str = Field(max_length=200)
+    title: str = Field(default="", max_length=200)
     grade: str | None = Field(default=None, max_length=10)
     term: str | None = Field(default=None, max_length=40)
+
+    @model_validator(mode="after")
+    def _says_which(self) -> Course:
+        """Keep "PHYS 201, A" without a title: some transcripts list only codes."""
+        if not self.title and not self.code:
+            raise ValueError("needs a title or a code")
+        return self
 
 
 class Project(LenientAnswer):

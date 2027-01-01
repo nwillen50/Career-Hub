@@ -46,7 +46,7 @@
 {% endif %}
 <section aria-labelledby="chat-h"><h2 id="chat-h">Conversation</h2>
   {% for message in messages %}
-  <p class="card{% if message.role == "assistant" %} answer{% endif %}"><strong>{{ "You" if message.role == "user" else "Career Hub" }}:</strong> {{ message.text }}</p>
+  <p class="card{% if message.role == "assistant" %} answer{% endif %}"><strong>{{ "You" if message.role == "user" else "Career Hub" }}:</strong> {% if message.role == "assistant" %}{{ message.text|plain }}{% else %}{{ message.text }}{% endif %}</p>
   {% else %}<p class="card muted">No questions yet.</p>{% endfor %}
 </section>
 <form method="post" action="/conversation" class="ask">

@@ -88,7 +88,10 @@ def _embedded(text: str) -> str | None:
 
 
 def _is_valid[T: BaseModel](
-    text: str, schema: type[T], check: Callable[[T], object] | None = None
+    text: str,
+    schema: type[T],
+    check: Callable[[T], object] | None = None,
+    keep: Callable[[T], bool] | None = None,
 ) -> bool:
     """Say whether `text` is a usable answer (used to keep bad answers out of the cache)."""
     try:
@@ -97,7 +100,7 @@ def _is_valid[T: BaseModel](
             check(parsed)
     except (ValidationError, ValueError):
         return False
-    return True
+    return keep is None or keep(parsed)
 
 
 def _describe(error: Exception) -> str:
@@ -135,13 +138,14 @@ def complete_validated[T: BaseModel](
     schema: type[T],
     routes: Sequence[str],
     retries: int = 1,
+    keep: Callable[[T], bool] | None = None,
 ) -> T:
     """Return a `schema` object from the first provider in `routes` that answers validly.
 
     Each provider gets one attempt plus `retries` retries before moving to the next. Raises
     `ValidationFailed` (listing only what was wrong, never the model's text) if all fail.
     """
-    return complete_validated_detailed(router, request, schema, routes, retries)[0]
+    return complete_validated_detailed(router, request, schema, routes, retries, keep=keep)[0]
 
 
 def complete_validated_detailed[T: BaseModel](
@@ -151,12 +155,14 @@ def complete_validated_detailed[T: BaseModel](
     routes: Sequence[str],
     retries: int = 1,
     check: Callable[[T], object] | None = None,
+    keep: Callable[[T], bool] | None = None,
 ) -> tuple[T, LLMResponse]:
     """Like `complete_validated`, but also return the response, to learn which model answered.
 
     `check` is an extra test on the parsed answer (it raises `ValueError` if the answer is
     unusable; its return value is ignored). A failed check counts like a schema failure: it is
-    retried, escalated, and the answer is never cached.
+    retried, escalated, and the answer is never cached. `keep` says whether a good answer may be
+    cached: one with a part that couldn't be read is used, but asking again must ask the model.
     """
     if not routes:
         raise ValueError("routes must name at least one provider")
@@ -168,7 +174,7 @@ def complete_validated_detailed[T: BaseModel](
         for _ in range(retries + 1):
             try:
                 response = router.complete(
-                    current, name, accept=lambda r: _is_valid(r.text, schema, check)
+                    current, name, accept=lambda r: _is_valid(r.text, schema, check, keep)
                 )
             except (ProviderError, BudgetExceeded) as error:
                 why = error.reason if isinstance(error, ProviderError) else type(error).__name__
@@ -200,6 +206,8 @@ def complete_validated_detailed[T: BaseModel](
     if errors and not problems:
         # Essential work waits for a short outage to pass; a person at the page is not kept waiting.
         if request.essential and benched and router.wait_for_bench(benched):
-            return complete_validated_detailed(router, request, schema, routes, retries, check)
+            return complete_validated_detailed(
+                router, request, schema, routes, retries, check, keep
+            )
         raise _to_raise(errors, heard)
     raise ValidationFailed("No valid answer. " + " | ".join(problems), heard)

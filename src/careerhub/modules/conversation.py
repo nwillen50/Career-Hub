@@ -164,7 +164,13 @@ def ask(
         essential=False,  # a chat answer may pause when the budget is used up
     )
     try:
-        parsed = complete_validated(router, request, ConversationProposal, list(routes))
+        parsed = complete_validated(
+            router,
+            request,
+            ConversationProposal,
+            list(routes),
+            keep=lambda answer: not answer.dropped,  # "Ask again" must ask the model (CH-367)
+        )
     except BudgetExceeded:
         return Answer(False, "The monthly model budget is used up, so questions are paused.")
     except PrivacyViolation:
@@ -199,6 +205,9 @@ def ask(
                 "the suggestion could not be read. Ask again, or change it yourself on the Profile "
                 "page."
             )
+        given = [c for c in (parsed.change, parsed.source, parsed.rubric) if c is not None]
+        if len(given) > 1 or (given and parsed.dropped):
+            reply += "\n\n(Not suggested: a second change. Ask for it on its own.)"
     except (ProposalError, ProfileFileError) as problem:
         reply = f"{reply}\n\n(Not suggested: {problem})"
     session.add_all(

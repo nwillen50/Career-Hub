@@ -22,6 +22,7 @@ ADR-0043).
 | `profile_form` | `/profile/you`: edit `profile.md` in a form; mistakes beside their field, a warning before jobs are scored again | CH-298 | Built |
 | `rules_form` | `/profile/rules`: edit the rules in `preferences.yaml`, with the code of `profile_form` | CH-298 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
+| `plain` | Text a model wrote without its Markdown marks, and its first sentence | CH-367 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
 | `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
 | `grouping` | Group by place (country, then city) on Today and the Tracker | CH-121, CH-170 | Built |

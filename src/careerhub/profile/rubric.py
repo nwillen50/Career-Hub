@@ -6,6 +6,7 @@ Stored as `profile/rubric.yaml` in the data folder. Changes arrive as proposals 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -32,6 +33,15 @@ class Criterion(BaseModel):
     weight: float = Field(gt=0, le=100)
     #: Plain English: what a great, okay, and poor match look like (shown to the scoring model).
     description: str = Field(min_length=1)
+
+
+def criterion_key(name: str) -> str:
+    """Return a criterion's name for comparing: "**Company_stage** (weight 1):" is "company stage".
+
+    The prompts list each name with its weight, and models copy that or change the punctuation.
+    """
+    plain = re.sub(r"\(weight[^)]*\)", " ", name.casefold())
+    return re.sub(r"[\W_]+", " ", plain).strip()
 
 
 class Rubric(BaseModel):

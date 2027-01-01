@@ -127,6 +127,7 @@ from careerhub.web.people_view import (
     older_interactions,
     people_choices,
 )
+from careerhub.web.plain import plain
 from careerhub.web.plan_actions import add_plan_routes
 from careerhub.web.plan_view import gather_plan
 from careerhub.web.profile_form import ABOUT_YOU, FormPage, add_form_routes, open_form, read_typed
@@ -319,6 +320,7 @@ def create_app(
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
     templates.env.globals["score_tier"] = score_tier
     templates.env.globals["diff_mark"] = diff_mark
+    templates.env.filters["plain"] = plain
     sessions: dict[str, str] = {}  # session id -> CSRF token
     # Browsers share cookies between ports, so the port is in the name: the demo and the real app
     # must not end each other's session when both are open (CH-258).

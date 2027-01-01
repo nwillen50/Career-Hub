@@ -157,7 +157,7 @@ def facts_text(
     courses = []
     if facts.courses:
         listed = ", ".join(
-            f"{c.code + ' ' if c.code else ''}{c.title} ({c.grade or '-'})" for c in facts.courses
+            f"{' '.join(filter(None, (c.code, c.title)))} ({c.grade or '-'})" for c in facts.courses
         )
         courses.append(f"Courses: {listed}")
     everything = "\n".join([*short, *projects, *jobs, *courses])

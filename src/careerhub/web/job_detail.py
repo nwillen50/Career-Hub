@@ -22,13 +22,15 @@ from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
 from careerhub.modules.jobs.store import first_listed
+from careerhub.modules.jobs.tailoring import notes_are_old
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
 from careerhub.profile.eligibility import work_rights_of
 from careerhub.profile.files import load_preferences
+from careerhub.web.plain import first_sentence, plain
 from careerhub.web.shortlist import (
+    criteria_shown,
     deadline_of,
-    first_sentence,
     from_muse,
     posting_footnotes,
     safe_link,
@@ -63,6 +65,8 @@ class JobDetail:
     filter_reasons: list[str]
     filter_uncertain: list[str]
     tailoring: dict[str, list[str]] | None
+    #: True when the notes were written for another resume file than the one there now (CH-367).
+    tailoring_is_old: bool
     contacts: list[WarmPath]
     alumni_link: str | None
     alumni_school: str | None
@@ -114,16 +118,17 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         status=_status_of(session, job),
         first_seen=user_day(job.first_seen_at),
         score=fit,
-        reason=first_sentence(assessment.explanation)
+        reason=first_sentence(plain(assessment.explanation))
         if assessment and assessment.explanation
         else None,
-        explanation=assessment.explanation if assessment else None,
-        criteria=list(assessment.criteria_scores or []) if assessment else [],
+        explanation=plain(assessment.explanation or "") or None if assessment else None,
+        criteria=criteria_shown(assessment),
         summary=_text(fields.get("summary")),
         role_focus=_text(fields.get("role_focus")),
         filter_reasons=[str(r) for r in results.get("reasons", [])],
         filter_uncertain=[str(r) for r in results.get("uncertain", [])],
         tailoring=tailoring_notes(assessment) if assessment else None,
+        tailoring_is_old=assessment is not None and notes_are_old(assessment),
         contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
         alumni_link=alumni_search_link(slug, job.company.name),
         alumni_school=schools[0] if schools else None,
