@@ -182,7 +182,9 @@ def read_changes(
             errors["about"] = f"That is over {MAX_ABOUT:,} characters. Please shorten it."
     if any(key.startswith(SCHOOL) for key in changed):
         fields = parse_yaml(split_profile(original)[0], "profile.md") if original else {}
-        changes["education"] = _schools(fields.get("education", []), shown, typed, changed, errors)
+        changes["education"] = _schools(
+            fields.get("education") or [], shown, typed, changed, errors
+        )
     for key in changed - errors.keys():
         if key not in (*LISTS, "about") and len(typed[key]) > MAX_LINE:
             errors[key] = f"That is over {MAX_LINE} characters. Please shorten it."

@@ -106,3 +106,11 @@ def test_two_resume_folders_are_not_guessed_between(tmp_path: Path) -> None:
         (tmp_path / "resume" / name / "main.tex").write_text("text", encoding="utf-8")
     resume, why = find_resume(tmp_path / "resume")
     assert resume is None and why and "No resume file" in why
+
+
+def test_an_old_copy_is_not_taken_for_a_resume_that_cannot_be_read(tmp_path: Path) -> None:
+    (tmp_path / "resume" / "Old versions").mkdir(parents=True)
+    (tmp_path / "resume" / "Resume 2027.pages").write_bytes(b"new")
+    (tmp_path / "resume" / "Old versions" / "resume-2023.txt").write_text("old", encoding="utf-8")
+    resume, why = find_resume(tmp_path / "resume")
+    assert resume is None and why and "Pages files can't be read" in why
