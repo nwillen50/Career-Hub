@@ -80,7 +80,7 @@ class JobDetail:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
-def _status_of(session: Session, job: Job) -> str | None:
+def status_of(session: Session, job: Job) -> str | None:
     """Say where the job stands for the user. "new" and "stale" are words for the program only."""
     application = session.scalars(select(Application).where(Application.job_id == job.id)).first()
     parts = []
@@ -115,7 +115,7 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         location=job.location,
         salary=salary_text(job),
         link=safe_link((open_posting(session, job) or job).url),
-        status=_status_of(session, job),
+        status=status_of(session, job),
         first_seen=user_day(job.first_seen_at),
         score=fit,
         reason=first_sentence(plain(assessment.explanation))

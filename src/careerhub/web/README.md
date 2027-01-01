@@ -22,6 +22,7 @@ ADR-0043).
 | `profile_form` | `/profile/you`: edit `profile.md` in a form; mistakes beside their field, a warning before jobs are scored again | CH-298 | Built |
 | `rules_form` | `/profile/rules`: edit the rules in `preferences.yaml`, with the code of `profile_form` | CH-298 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
+| `answers` | Gives the page that answers a form an address, so Back and reload can show it | CH-370 | Built |
 | `plain` | Text a model wrote without its Markdown marks, and its first sentence | CH-367 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
 | `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
@@ -101,3 +102,6 @@ buttons. "Anywhere" is refused as a place, because an empty box means that.
 A box that was refused says why right under it, is marked for a screen reader, and gets the focus, which also scrolls it into
 view in a wide table (CH-362). Chromium puts ticked boxes and lists back on Back, even ones you never touched, over what another page saved
 since; the Tracker, Contacts and the rules form turn that off with `autocomplete="off"`. Typed text in the Profile forms still comes back.
+
+A page that answers a sent form can't be shown again by a browser: Back gave an error page and the typed text was lost. So every such page
+gets an address of its own (`?shown=...`, `answers`), kept in memory for that session only (CH-370). In tests, `client.post` follows it.

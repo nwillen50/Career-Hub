@@ -137,7 +137,7 @@ def gather_setup(
         SetupStep(
             4, "Profile files, and resume facts reviewed",
             has_files and waiting == 0,
-            problem or (f"{waiting} facts are waiting for your review." if waiting else
+            problem or (f"{waiting} document(s) have facts waiting for your review." if waiting else
                         "Both files are present and valid."),
             "Run `hub profile show`: it names the file and the line to fix." if broken else
             "On the Profile tab, press Edit beside About you and beside your rules, press Use the "

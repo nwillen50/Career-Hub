@@ -24,6 +24,7 @@ from careerhub.profile.models import Preferences, ProfileDoc
 from careerhub.profile.profile import DocumentInfo
 from careerhub.profile.readiness import current_readiness
 from careerhub.profile.rubric import load_rubric
+from careerhub.web.rules_form import AUTHORIZATIONS
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ def _education(doc: ProfileDoc) -> list[str]:
 
 def _constraint_rows(preferences: Preferences) -> list[tuple[str, str]]:
     hard, timeline = preferences.hard_constraints, preferences.timeline
+    authorized = dict(AUTHORIZATIONS)[preferences.work_authorization or ""]
     modes = {"remote": hard.remote_ok, "hybrid": hard.hybrid_ok, "on-site": hard.onsite_ok}
     return [
         ("Locations", _list(hard.locations)),
@@ -85,6 +87,7 @@ def _constraint_rows(preferences: Preferences) -> list[tuple[str, str]]:
         ("Minimum salary", f"${hard.min_salary_usd:,}" if hard.min_salary_usd else "none set"),
         ("Excluded companies", _list(hard.excluded_companies)),
         ("Excluded title words", _list(hard.excluded_title_words)),
+        ("Working in the United States", authorized),
         ("Earliest start", str(timeline.earliest_start or "none set")),
         ("Latest start", str(timeline.latest_start or "none set")),
     ]

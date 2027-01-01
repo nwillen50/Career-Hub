@@ -251,6 +251,12 @@ def _find(session: Session, job_id: int) -> Application | None:
     return session.scalars(select(Application).where(Application.job_id == job_id)).first()
 
 
+def tracker_status(session: Session, job_id: int) -> str | None:
+    """Return the status a job has in the Tracker, or None when it isn't there."""
+    application = _find(session, job_id)
+    return application.status if application is not None else None
+
+
 #: How long ago an application was added or changed decides "over a week" and Ghosted, so an undo
 #: puts these back too.
 _KEPT_TIMES = ("created_at", "updated_at")

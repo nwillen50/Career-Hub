@@ -455,6 +455,18 @@ def _pending(session: Session, proposal_id: int) -> Proposal:
     return proposal
 
 
+def scores_again(proposal: Proposal) -> bool:
+    """Say whether accepting a preference change makes the next run score jobs again.
+
+    Places and work modes are part of what jobs are scored on; excluded words and companies aren't.
+    A rubric change says so in its own before/after.
+    """
+    if proposal.kind in (SOURCE_KIND, RUBRIC_KIND):
+        return False
+    key = str(json.loads(proposal.body or "{}").get("key", ""))
+    return key == "locations" or key.endswith("_ok")
+
+
 def diff_mark(proposal: Proposal) -> str:
     """Return a short mark of the before/after a page shows, to send back with Accept."""
     return hashlib.sha256((proposal.diff or "").encode()).hexdigest()[:16]

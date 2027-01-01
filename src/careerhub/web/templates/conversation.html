@@ -12,8 +12,9 @@
   <article class="card">
     <h3>{{ item.title }}</h3>
     <pre class="posting">{{ item.diff }}</pre>
-    <form method="post" action="/proposals/{{ item.id }}/accept" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="seen" value="{{ diff_mark(item) }}"><button type="submit" aria-label="Accept: {{ item.title }}">Accept</button></form>
-    <form method="post" action="/proposals/{{ item.id }}/reject" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" aria-label="Reject: {{ item.title }}">Reject</button></form>
+    {% if scores_again(item) %}<p class="muted">This makes the next nightly run score jobs again, which can cost money if your scoring model isn't free.</p>{% endif %}
+    <form method="post" action="/proposals/{{ item.id }}/accept" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}">{% if job_id %}<input type="hidden" name="job" value="{{ job_id }}">{% endif %}<input type="hidden" name="seen" value="{{ diff_mark(item) }}"><button type="submit" aria-label="Accept: {{ item.title }}">Accept</button></form>
+    <form method="post" action="/proposals/{{ item.id }}/reject" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}">{% if job_id %}<input type="hidden" name="job" value="{{ job_id }}">{% endif %}<button type="submit" aria-label="Reject: {{ item.title }}">Reject</button></form>
   </article>
   {% endfor %}
 </section>
@@ -39,7 +40,7 @@
   {% for item in declined %}
   <article class="card">
     <h3>{{ item.title }}</h3>
-    <form method="post" action="/proposals/{{ item.id }}/reopen" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" aria-label="Reopen: {{ item.title }}">Reopen</button></form>
+    <form method="post" action="/proposals/{{ item.id }}/reopen" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}">{% if job_id %}<input type="hidden" name="job" value="{{ job_id }}">{% endif %}<button type="submit" aria-label="Reopen: {{ item.title }}">Reopen</button></form>
   </article>
   {% endfor %}
 </section>

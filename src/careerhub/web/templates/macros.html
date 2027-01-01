@@ -59,3 +59,8 @@
 </div>
 <script src="/static/shortcuts.js" defer></script>
 {% endmacro %}
+{# The lines of a job's own page that a reaction changes; HTMX puts them in place (CH-370). #}
+{% macro standing(stands) %}{% if stands %}
+<span id="job-standing" hx-swap-oob="true">{% if stands.status %}· {{ stands.status }}{% endif %}</span>
+<p id="job-reaction" hx-swap-oob="true">{% if stands.reaction %}Your reaction: <strong>{{ stands.reaction|replace("_", " ") }}</strong>{% endif %}</p>
+{% endif %}{% endmacro %}

@@ -35,11 +35,13 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, Path, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException
 
 from careerhub.catchup import missed_night
 from careerhub.core.migrate import migrate
@@ -54,9 +56,11 @@ from careerhub.llm.setup import NoRoute, build_router, routes_for
 from careerhub.modules.conversation import ask, build_context, recent_messages
 from careerhub.modules.jobs import interests
 from careerhub.modules.jobs.applications import (
+    STATUS_LABELS,
     TrackerError,
     set_follow_up,
     set_next_step,
+    tracker_status,
 )
 from careerhub.modules.jobs.applications import track as change_status
 from careerhub.modules.jobs.careers_page import new_client, track_company
@@ -67,6 +71,7 @@ from careerhub.modules.jobs.labeling import counts as label_counts
 from careerhub.modules.jobs.reactions import (
     UNDO_SECONDS,
     ReactionError,
+    current_reaction,
     handled_job_ids,
     react,
     reacted_job_ids,
@@ -88,6 +93,7 @@ from careerhub.modules.proposals import (
     declined_proposals,
     diff_mark,
     pending_proposals,
+    scores_again,
 )
 from careerhub.modules.proposals import accept as accept_proposal
 from careerhub.modules.proposals import reject as reject_proposal
@@ -108,6 +114,7 @@ from careerhub.profile.models import HardConstraints
 from careerhub.profile.rubric import load_rubric, write_starter_rubric
 from careerhub.web import rules_form
 from careerhub.web.add_job import AddJobForm, add_job_routes
+from careerhub.web.answers import PARAMETER, KeptAnswers
 from careerhub.web.browse_view import (
     AGES,
     MODES,
@@ -118,7 +125,7 @@ from careerhub.web.browse_view import (
     whole_number,
 )
 from careerhub.web.grouping import group_by_place
-from careerhub.web.job_detail import gather_job
+from careerhub.web.job_detail import gather_job, status_of
 from careerhub.web.localtime import local_stamp
 from careerhub.web.people_view import (
     count_contacts,
@@ -320,6 +327,7 @@ def create_app(
     templates.env.globals["banner"] = banner  # shown on every page (the demo's "Demo data")
     templates.env.globals["score_tier"] = score_tier
     templates.env.globals["diff_mark"] = diff_mark
+    templates.env.globals["scores_again"] = scores_again
     templates.env.filters["plain"] = plain
     sessions: dict[str, str] = {}  # session id -> CSRF token
     # Browsers share cookies between ports, so the port is in the name: the demo and the real app
@@ -335,6 +343,8 @@ def create_app(
         return templates.TemplateResponse(
             request, "page.html", {**base, **context}, status_code=status
         )
+
+    answers = KeptAnswers()
 
     @app.middleware("http")
     async def guard(
@@ -378,8 +388,22 @@ def create_app(
                     message=NOT_SAVED,
                     plain=True,
                 )
+            elif request.method == "GET" and (
+                kept := answers.find(sid, path, request.query_params.get(PARAMETER))
+            ):
+                response = HTMLResponse(kept)
             else:
                 response = await call_next(request)
+                if (
+                    request.method == "POST"
+                    and response.status_code == 200
+                    and request.headers.get("hx-request") != "true"
+                    and response.headers.get("content-type", "").startswith("text/html")
+                    and sid in sessions  # not the page that says it has ended
+                ):
+                    # Back and reload can't show the answer to a form, so it gets an address.
+                    shown = b"".join([part async for part in response.body_iterator])  # type: ignore[attr-defined]
+                    response = RedirectResponse(answers.keep(sid, path, shown), status_code=303)
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"
         # Not "no-referrer": with that, browsers send `Origin: null` with a plain form, and the
@@ -790,6 +814,17 @@ def create_app(
             return RedirectResponse("/today", status_code=303)
         return templates.TemplateResponse(request, name, {"csrf": csrf, **context})
 
+    def job_standing(request: Request, session: Session, job_id: int) -> dict[str, str] | None:
+        """Return the two lines of a job's own page that a reaction changes, if that page asks."""
+        shown = urlsplit(request.headers.get("hx-current-url", "")).path
+        job = session.get(Job, job_id) if shown == f"/jobs/{job_id}" else None
+        if job is None:
+            return None
+        return {
+            "status": status_of(session, job) or "",
+            "reaction": current_reaction(session, job_id) or "",
+        }
+
     @app.post("/jobs/{job_id}/react")
     async def react_to_job(request: Request, job_id: JobId, reason: str | None = None) -> Response:
         if open_session is None:
@@ -802,9 +837,15 @@ def create_app(
             except ReactionError as error:
                 return reaction_page(request, "note.html", message=str(error))
             feedback_id = saved.id
+            tracked = tracker_status(session, job_id)
+            stands = job_standing(request, session, job_id)
+        expected = {"interested": ("interested", "reached_out"), "applied": ("applied",)}
+        differs = tracked is not None and tracked not in expected.get(reaction, ())
         return reaction_page(
             request,
             "reacted.html",
+            tracker_says=STATUS_LABELS.get(tracked or "", tracked) if differs else None,
+            stands=stands,
             job_id=job_id,
             feedback_id=feedback_id,
             label=REACTION_LABELS.get(reaction, reaction),
@@ -858,6 +899,7 @@ def create_app(
             tracked = job_id in handled_job_ids(session)
             job = session.get(Job, job_id)
             about = f"{job.title} at {job.company.name}" if job is not None else None
+            stands = job_standing(request, session, job_id)
         if not taken_back:
             message = "It is too late to undo that."
         elif reacted:
@@ -868,8 +910,9 @@ def create_app(
             message = "Reaction undone. The job can appear on Today again after a reload."
         again = job_id if taken_back and not reacted else None  # so it can be answered anew
         return reaction_page(
-            request, "note.html", message=message, again=again, about=about, reasons=REASON_LABELS
-        )
+            request, "note.html", message=message, again=again, about=about, reasons=REASON_LABELS,
+            stands=stands,
+        )  # fmt: skip
 
     def tracker_context(request: Request, **extra: Any) -> dict[str, Any]:
         return {
@@ -1329,6 +1372,7 @@ def create_app(
         if open_session is None or decision not in ("accept", "reject", "reopen"):
             return HTMLResponse("Not found.", status_code=404)
         form = parse_qs((await request.body()).decode("utf-8", "replace"))
+        about = row_id(form.get("job", [""])[0])
         with open_session() as session:
             try:
                 if decision == "accept":
@@ -1338,12 +1382,14 @@ def create_app(
                 else:
                     reopen_proposal(session, proposal_id)
             except ProposalError as problem:
-                return conversation_page(request, session, None, str(problem))
-        return RedirectResponse(f"/conversation?done={decision}#prop-h", status_code=303)
+                return conversation_page(request, session, about, str(problem))
+        job = f"&job={about}" if about is not None else ""  # the talk about one job goes on
+        return RedirectResponse(f"/conversation?done={decision}{job}#prop-h", status_code=303)
 
     @app.post("/session/end")
     def end_session(request: Request) -> Response:
         sessions.pop(request.cookies.get(session_cookie, ""), None)
+        answers.forget(request.cookies.get(session_cookie, ""))
         response = page(
             request,
             200,
@@ -1354,6 +1400,19 @@ def create_app(
         )
         response.delete_cookie(session_cookie)
         return response
+
+    @app.exception_handler(HTTPException)
+    @app.exception_handler(RequestValidationError)
+    def no_such_page(request: Request, error: Exception) -> Response:
+        """Show a page, not `{"detail": ...}`, for an address that is none or only takes a form."""
+        status = error.status_code if isinstance(error, HTTPException) else 422
+        return page(
+            request,
+            status,
+            title="No such page",
+            heading="No such page",
+            message="There is nothing at this address. Choose a tab above to go on.",
+        )
 
     @app.exception_handler(DataMissingError)
     def data_missing(request: Request, error: Exception) -> Response:
