@@ -588,6 +588,21 @@ def listed_places(session: Session, job: Job) -> str | None:
     )
 
 
+def _office_there(job: Job, constraints: HardConstraints) -> str | None:
+    """Say that Greenhouse lists an office of yours for a job whose place is given as another.
+
+    Companies fill in those offices loosely, so this never passes a job for sure. It is read from
+    the saved record, so no posting is read, and paid for, again (CH-368).
+    """
+    offices = (job.raw_payload or {}).get("offices")
+    for office in offices if isinstance(offices, list) else []:
+        if isinstance(office, dict):
+            place = office.get("location") or office.get("name")
+            if isinstance(place, str) and _location_ok(constraints, [place], None)[0]:
+                return f"its listing also names an office in {place}"
+    return None
+
+
 def _location_ok(
     constraints: HardConstraints,
     job_places: list[str],
@@ -1136,7 +1151,7 @@ def apply_filters(
     else:
         ok, why = _location_ok(constraints, places, fields, location, job.title or "")
         if ok is False:
-            also = _also_remote(constraints, mode, location)
+            also = _also_remote(constraints, mode, location) or _office_there(job, constraints)
             (uncertain if also else reasons).append(also or why)
         elif ok is None:
             uncertain.append(why)

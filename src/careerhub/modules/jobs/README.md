@@ -100,7 +100,8 @@ sector; a later sector counts only when the interest names it (the same words, o
 undoes that run without touching companies you followed by hand. `hub targets find-boards` then looks for
 each followed company's job board. A board counts as the company's own only when its postings
 name the company; their addresses don't count, because they hold the name that was guessed. A board you reject is let go, and the
-right one is looked for (CH-357).
+right one is looked for (CH-357). A name that loses a general word in the search ("Form Energy", looked for as "form") needs the whole
+name in the postings, or that word written as a name; otherwise the command says "Unsure" (CH-368).
 
 ## When a board lists no jobs
 

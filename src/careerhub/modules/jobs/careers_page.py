@@ -319,10 +319,19 @@ def track_company(
     if is_rejected(rejected_boards(session), target.name, target.board_kind, target.board):
         lines.append(f"You rejected its board {target.board!r}, so another one is looked for.")
         target.board_kind = target.board = None
-    if target.board:
-        return [*lines, f"Its board is already known ({target.board_kind}:{target.board})."]
+    known = f"Its board is already known ({target.board_kind}:{target.board})."
+    if target.board and not careers_url:
+        return [*lines, known]
     if careers_url:
         result = read_careers_page(careers_url, http)
+        if target.board:  # given on purpose: the company may have moved to another system (CH-368)
+            old = (target.board_kind, target.board.casefold())
+            if result.board is None or (result.board.kind, result.board.token.casefold()) == old:
+                return [*lines, known]
+            lines.append(
+                f"Its old board ({target.board_kind}:{target.board}) stays until you press "
+                "Stop using on System status."
+            )
         if result.board:
             hit = result.board
             target.board_kind, target.board = hit.kind, hit.token  # type: ignore[assignment]

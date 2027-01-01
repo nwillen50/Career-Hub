@@ -245,6 +245,11 @@ _JOB_ANCHOR = re.compile(
 )
 
 
+#: The same on LinkedIn, whose links are never the same twice.
+_LINKEDIN_TRACKING = re.compile(r"(?:refId|trackingId|trk\w*|eBP|lipi|originalSubdomain)", re.I)
+_LINKEDIN = re.compile(r"https?://(?:[\w-]+\.)?linkedin\.com/", re.I)
+
+
 def _without_tracking(url: str) -> str:
     """Return `url` without its tracking parts, to compare two links to one page.
 
@@ -253,9 +258,10 @@ def _without_tracking(url: str) -> str:
     """
     link, _, place = url.partition("#")
     address, _, query = link.partition("?")
-    kept = [
-        part for part in query.split("&") if part and not _TRACKING.fullmatch(part.split("=")[0])
-    ]
+    parts = [(part.split("=")[0], part) for part in query.split("&") if part]
+    kept = [part for name, part in parts if not _TRACKING.fullmatch(name)]
+    if _LINKEDIN.match(url):
+        kept = [part for name, part in parts if not _LINKEDIN_TRACKING.fullmatch(name)]
     numbered = _JOB_ANCHOR.search(place)
     page = f"#{place}" if place.startswith(("/", "!")) or numbered else ""
     return "?".join((address.rstrip("/"), "&".join(kept))) + page
@@ -354,7 +360,35 @@ def find_by_link(session: Session, url: str) -> Job | None:
         .order_by(Job.url != url, Job.id)
     )
     found = next((job for job in rows if _without_tracking(job.url or "") == wanted), None)
+    found = found or _by_board_id(session, url)
     return _shown_as(session, found) if found else None
+
+
+def _by_board_id(session: Session, url: str) -> Job | None:
+    """Return the listed job whose number a company's own page has in its link (CH-368).
+
+    "acme.com/careers?gh_jid=7512345" is Greenhouse's job 7512345, whatever else the link holds.
+    Those numbers are never given twice, so no request and no company name is needed.
+    """
+    try:
+        parsed = urlparse(url.strip())
+        query = parse_qs(parsed.query)
+    except ValueError:
+        return None
+    named = [("greenhouse", query.get("gh_jid")), ("ashby", query.get("ashby_jid"))]
+    if (parsed.hostname or "").lower().endswith("greenhouse.io"):
+        named.append(("greenhouse", query.get("token")))
+    for kind, values in named:
+        if values and _ID.match(values[0]):
+            found = session.scalars(
+                select(Job)
+                .join(Source, Source.id == Job.source_id)
+                .where(Source.kind == kind, Job.external_id == values[0], _listed())
+                .order_by(Job.id)
+            ).first()
+            if found is not None:
+                return found
+    return None
 
 
 def find_posting(session: Session, ref: PostingRef) -> Job | None:

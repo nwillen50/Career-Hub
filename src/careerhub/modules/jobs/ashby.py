@@ -19,7 +19,7 @@ from careerhub.core.models import Source
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
 from careerhub.modules.jobs.lever import NOT_FULL_TIME, pay_range
-from careerhub.modules.jobs.places import join_places
+from careerhub.modules.jobs.places import city_country, join_places, parse_place, place_key
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -59,6 +59,24 @@ def workplace(posting: dict[str, Any]) -> str:
     return "remote" if posting.get("isRemote") is True else ""
 
 
+def _city_of(office: dict[str, Any]) -> str | None:
+    """Return "New York, NY" for an office that only has a name of its own ("Flatiron Office").
+
+    Most names say the place, and then nothing is added: the text would change, and the posting
+    would be read, and paid for, again (CH-368).
+    """
+    address = office.get("address")
+    postal = address.get("postalAddress") if isinstance(address, dict) else None
+    if not isinstance(postal, dict):
+        return None
+    name, city = _text(office.get("location")).strip(), _text(postal.get("addressLocality")).strip()
+    place = parse_place(name)
+    says_where = place.country or place.region or place.remote or city_country(place.city)
+    if not city or not name or says_where or place_key(city) in place_key(name):
+        return None
+    return ", ".join(filter(None, (city, _text(postal.get("addressRegion")).strip())))
+
+
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Ashby posting into a `NormalizedJob`."""
     body = _text(posting.get("descriptionPlain")) or html_to_text(
@@ -72,9 +90,10 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
         lines.append(f"Employment type: {kind}")
     text = "\n".join(line for line in lines if line)
     others = posting.get("secondaryLocations")
-    offices = [posting.get("location")]
-    if isinstance(others, list):
-        offices += [office.get("location") for office in others if isinstance(office, dict)]
+    offices = [posting.get("location"), _city_of(posting)]
+    for office in others if isinstance(others, list) else []:
+        if isinstance(office, dict):
+            offices += [office.get("location"), _city_of(office)]
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),

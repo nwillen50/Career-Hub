@@ -143,6 +143,34 @@ def _mentions(body: object, name: str) -> bool:
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
 
 
+def _is_theirs(text: str, name: str) -> bool:
+    """Say whether a name or a text that mentions `name`'s own words is really about that company.
+
+    "Form Energy" is looked for as "form" too, and "application form" holds that word (CH-368).
+    Only a name that loses a word is in doubt: then the whole name must be there, or its one word
+    written as a name ("Form") and nowhere as an ordinary one.
+    """
+    words = re.findall(r"[a-z0-9]+", name.lower())
+    own = [word for word in words if word not in _GENERIC]
+    if len(own) == len(words) or len(own) != 1:
+        return True
+    if re.search(r"\W+".join(rf"\b{re.escape(word)}\b" for word in words), text, re.I):
+        return True
+    found = re.findall(rf"\b{re.escape(own[0])}\b", text, re.I)
+    return bool(found) and all(word[0].isupper() or word[0].isdigit() for word in found)
+
+
+def _names_another(theirs: str, name: str) -> bool:
+    """Say whether a board's company name has a word of its own beside ours.
+
+    "Sublime Cybersecurity" isn't "Sublime Systems". "Anduril Industries" is "Anduril": only a name
+    that lost a word, as "Systems" here, is in doubt.
+    """
+    words, other = (re.findall(r"[a-z0-9]+", text.lower()) for text in (name, theirs))
+    dropped = [word for word in words if word in _GENERIC and word not in other]
+    return bool(dropped) and any(w not in words and w not in _GENERIC for w in other)
+
+
 def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | None:
     """Ask one system whether it has a board called `token`. None means no board (or no jobs).
 
@@ -162,6 +190,13 @@ def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | 
         return None
 
 
+def _says_name(jobs: object, name: str) -> bool:
+    """Say whether the texts of a board's jobs name the company."""
+    if not _mentions(jobs, name):
+        return False
+    return _is_theirs(re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(jobs))), name)
+
+
 def _read_answer(kind: str, token: str, name: str, body: object) -> BoardHit | None:
     """Say whether a board's answer shows jobs, and whether it names the company."""
     jobs = body.get("jobs") if isinstance(body, dict) else body
@@ -169,10 +204,12 @@ def _read_answer(kind: str, token: str, name: str, body: object) -> BoardHit | N
         return None
     if kind == "greenhouse" and isinstance(jobs, list):
         names = {str(j.get("company_name", "")).lower() for j in jobs if isinstance(j, dict)}
-        if any(names) and not any(_mentions(n, name) for n in names):
+        if any(names) and not any(
+            _mentions(n, name) and not _names_another(n, name) for n in names
+        ):
             return BoardHit(kind, token, False)  # a board with another company's name on it
-        return BoardHit(kind, token, any(names) or _mentions(jobs, name))
-    return BoardHit(kind, token, _mentions(jobs, name))
+        return BoardHit(kind, token, any(names) or _says_name(jobs, name))
+    return BoardHit(kind, token, _says_name(jobs, name))
 
 
 def how_to_add(name: str, hit: BoardHit) -> str:
