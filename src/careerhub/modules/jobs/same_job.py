@@ -52,6 +52,24 @@ def with_other_postings(
         """Say whether `later` came after `earlier` had closed."""
         return bool(earlier.status == "closed" and later.first_seen_at > earlier.last_seen_at)
 
+    linked_rows = defaultdict(list)
+    for row in rows:
+        linked_rows[original(row.id)].append(row)
+
+    def belongs_to_another(row: Any, known: Any) -> bool:
+        """Say whether `row` is linked to a second opening at the source of `known` (CH-360).
+
+        A board has two openings, and a search site one posting, linked to the first. That posting
+        is not a copy of the second, though all three have one title and place.
+        """
+        return any(
+            other.source_id == known.source_id
+            and other.id != known.id
+            and not reposted(other, known)
+            and not reposted(known, other)
+            for other in linked_rows[original(row.id)]
+        )
+
     def same(row: Any, known: Any) -> bool:
         """Say whether `row` is the job of `known`, a posting already in the group."""
         if reposted(known, row) and not reposts:
@@ -59,7 +77,9 @@ def with_other_postings(
         if original(row.id) == original(known.id):
             return True
         if row.source_id != known.source_id:
-            return bool(row.dedupe_key == known.dedupe_key)
+            return bool(row.dedupe_key == known.dedupe_key) and not (
+                belongs_to_another(row, known) or belongs_to_another(known, row)
+            )
         return reposted(known, row) and role(row) == role(known)
 
     # A posting can be the same as `known` only in one of these lists, so compare within them.

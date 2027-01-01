@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.models import Job, utcnow
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated
+from careerhub.modules.jobs.age import EARLIEST
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "extract_job"
@@ -147,36 +148,74 @@ class JobFields(BaseModel):
 
 #: A deadline this long before Career Hub first saw the posting can't be that posting's.
 _LONG_PAST = timedelta(days=180)
+#: The posting date may be its last edit, and boards are often edited after a deadline (CH-303).
+_JUST_PASSED = timedelta(days=90)
+#: A year further back is not a model's guess but a stand-in for "none" ("1970-01-01").
+_GUESS_YEARS = 10
+#: How many characters of a posting's end are always sent: the pay and work mode that a source gives
+#: outside the text are added there.
+_KEPT_END = 300
+
+
+def _day_with_year(day: date) -> str:
+    """Return a pattern for this day with its year ("Feb. 1, 2027", "1/2/2027", "1-Feb-2027")."""
+    month, number = rf"{day:%b}\w*\.?", rf"0?{day.day}(?:st|nd|rd|th)?"
+    hour = r"(?:,? (?:at |by )?[\d:]+ ?(?:[ap]\.?m\.?)?(?: [a-z]{2,4})?)?"  # "at 5 pm ET"
+    short = rf"(?:{day.year}|{day:%y})"
+    forms = (
+        rf"{month}\s*{number}{hour}(?:,\s*|\s+)\(?{day.year}",
+        rf"{number}[\s-]+(?:of\s+)?{month},?[\s-]+{day.year}",
+        rf"{day.year}[-/.]0?{day.month}[-/.]0?{day.day}",
+        rf"0?{day.month}[-/.]0?{day.day}[-/.]{short}",
+        rf"0?{day.day}[-/.]0?{day.month}[-/.]{short}",  # the day first, as in Europe
+    )
+    return rf"\b(?:{'|'.join(forms)})(?:\b|(?=T\d))"
 
 
 def _states_day(text: str, day: date) -> bool:
-    """Say whether `text` has this day with its year ("Feb. 1, 2027", "1 February 2027")."""
-    month, number = rf"{day:%b}\w*\.?", rf"0?{day.day}(?:st|nd|rd|th)?"
-    forms = (
-        rf"{month}\s+{number},?\s+{day.year}",
-        rf"{number}\s+(?:of\s+)?{month},?\s+{day.year}",
-        rf"{day.isoformat()}",
-        rf"0?{day.month}/0?{day.day}/(?:{day.year}|{day:%y})",
-    )
-    return re.search(rf"\b(?:{'|'.join(forms)})\b", text, re.I) is not None
+    """Say whether `text` has this day with its year, other than as the date of a figure.
+
+    "As of December 31, 2025, we manage $50 billion" is no deadline (CH-312). `text` has single
+    spaces only: long runs of them would make the search very slow.
+    """
+    stated = _day_with_year(day)
+    figures = rf"\b(?:as of|(?:year|quarter|period) end(?:ed|ing)|since) (?:the )?{stated}"
+    return re.search(stated, re.sub(figures, " ", text, flags=re.I), re.I) is not None
 
 
-def _deadline_year(job: Job, deadline: date | None) -> date | None:
+def _deadline_year(
+    job: Job, deadline: date | None, read_on: date | None = None, before: date | None = None
+) -> date | None:
     """Return the deadline in the right year when the posting gives none (CH-296).
 
     "Apply by February 1" leaves the year to the model, which doesn't know today's date. Read as
     last year's, it would send a good job to the end of every list. The first such day after the
-    posting date is meant. A year that the posting does state is believed.
+    posting date is meant, or one that had only just passed by then. A year that the posting does
+    state is believed, and so is a later one: a job shown too long costs less than one lost.
     """
-    if deadline is None or _states_day(job.raw_text or "", deadline):
+    text = " ".join((job.raw_text or "").split())
+    if deadline is None or _states_day(text, deadline):
         return deadline
-    earliest = job.posted_on or (job.first_seen_at.date() - _LONG_PAST)
-    try:
-        while deadline < earliest:
-            deadline = deadline.replace(year=deadline.year + 1)
-    except ValueError:  # February 29
+    if job.posted_on and job.posted_on >= EARLIEST:
+        # An edit moves the posting date on many boards, long after the deadline. A deadline read
+        # back then isn't moved by it, and nor is one the posting still gives (`before`).
+        same = before and (before.month, before.day) == (deadline.month, deadline.day)
+        if before and same and before >= job.posted_on - _LONG_PAST:
+            return before
+        posted = min(job.posted_on, read_on or job.posted_on)
+        # One posted long ago and still open means its next such day (CH-327).
+        earliest = max(posted - _JUST_PASSED, job.first_seen_at.date() - _LONG_PAST)
+    else:
+        earliest = job.first_seen_at.date() - _LONG_PAST
+    if deadline.year < earliest.year - _GUESS_YEARS:
         return None
-    return deadline
+    year, day = deadline.year, (deadline.month, deadline.day)
+    while (year, *day) < (earliest.year, earliest.month, earliest.day):
+        year += 1
+    try:
+        return deadline.replace(year=year)
+    except ValueError:  # February 29, in a year without one
+        return None
 
 
 def posting_hash(job: Job) -> str:
@@ -185,9 +224,32 @@ def posting_hash(job: Job) -> str:
     return hashlib.sha256(material.encode()).hexdigest()
 
 
+def fitted(text: str, limit: int = MAX_POSTING_CHARS) -> str:
+    """Cut a long posting's middle: boards state pay, work mode and contract at the end (CH-296)."""
+    if len(text) <= limit:
+        return text
+    gap = "\n...\n"
+    return f"{text[: limit - _KEPT_END - len(gap)]}{gap}{text[-_KEPT_END:]}"
+
+
+class _Reading(JobFields):
+    """An answer that says something about at least one field (CH-353).
+
+    "{}" and '{"job": {...}}' are valid as `JobFields`, with every fact unknown. Saved like that, a
+    senior job passed the filters, and was never read again.
+    """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _says_something(cls, answer: Any) -> Any:
+        if isinstance(answer, dict) and not cls.model_fields.keys() & answer.keys():
+            raise ValueError("the answer has none of the fields asked for, at its top level")
+        return answer
+
+
 def build_request(job: Job, company_name: str) -> LLMRequest:
     """Build the model request for one posting (tier PUBLIC; essential for the shortlist)."""
-    text = (job.raw_text or "")[:MAX_POSTING_CHARS]
+    text = fitted(job.raw_text or "")
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
         company=company_name,
@@ -206,7 +268,30 @@ def extract_fields(
     `company` defaults to the job's company; evals pass it for jobs that aren't saved.
     """
     name = company if company is not None else job.company.name
-    return complete_validated(router, build_request(job, name), JobFields, routes=routes)
+    read = complete_validated(router, build_request(job, name), _Reading, routes=routes)
+    return JobFields.model_validate(read.model_dump())
+
+
+def _repair_deadline(session: Session, job: Job) -> None:
+    """Correct the year of a deadline read before CH-296, once and without a model call.
+
+    Once only: later on, the posting date may be an edit made long after the deadline.
+    """
+    saved = job.structured_fields
+    if saved.get("deadline_checked"):
+        return
+    try:
+        deadline = date.fromisoformat(str(saved["fields"].get("deadline")))
+    except ValueError:  # there is none
+        deadline = None
+    try:
+        read_on = date.fromisoformat(str(saved.get("extracted_at"))[:10])
+    except ValueError:
+        read_on = None
+    right = _deadline_year(job, deadline, read_on)
+    fields = {**saved["fields"], "deadline": right.isoformat() if right else None}
+    job.structured_fields = {**saved, "fields": fields, "deadline_checked": True}
+    session.commit()
 
 
 def extract_and_save(
@@ -220,13 +305,21 @@ def extract_and_save(
         and saved.get("text_sha256") == digest
         and "fields" in saved
     ):
+        _repair_deadline(session, job)
         return None
     fields = extract_fields(router, job, routes)
-    fields = fields.model_copy(update={"deadline": _deadline_year(job, fields.deadline)})
+    try:  # what the posting said the last time, if its year was looked at then
+        known = saved["fields"]["deadline"] if saved.get("deadline_checked") else None
+        before = date.fromisoformat(str(known))
+    except (KeyError, ValueError):
+        before = None
+    deadline = _deadline_year(job, fields.deadline, before=before)
+    fields = fields.model_copy(update={"deadline": deadline})
     job.structured_fields = {
         "fields": fields.model_dump(mode="json"),
         "prompt_version": PROMPT_VERSION,
         "text_sha256": digest,
+        "deadline_checked": True,
         "extracted_at": utcnow().isoformat(),
     }
     session.commit()

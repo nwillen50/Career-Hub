@@ -21,6 +21,7 @@ from careerhub.llm.router import blames_request
 from careerhub.llm.validated import ValidationFailed, complete_validated
 from careerhub.profile.extract import Kind, ProfileFacts, build_request
 from careerhub.profile.models import ProfileDoc
+from careerhub.profile.redact import Hide
 
 FIELDS = ("gpa", "skills", "schools", "organizations", "course_codes")
 
@@ -89,12 +90,16 @@ def _found(expected: Sequence[str], got: Sequence[str | None]) -> tuple[int, lis
 
 
 def run_profile_eval(
-    router: Router, cases: Sequence[Case], routes: Sequence[str], doc: ProfileDoc | None = None
+    router: Router,
+    cases: Sequence[Case],
+    routes: Sequence[str],
+    doc: ProfileDoc | None = None,
+    hide: Hide | None = None,
 ) -> ProfileEvalReport:
     """Run extraction over `cases` and score each field.
 
     `doc` is the user's profile: its name is removed from every document before a model sees it, as
-    in the real run. Leave it out only for made-up documents.
+    in the real run. `hide` removes the user's contacts. Leave both out only for made-up documents.
     """
     doc = doc or ProfileDoc(name="")
     hits = dict.fromkeys(FIELDS, 0)
@@ -104,7 +109,7 @@ def run_profile_eval(
         try:
             facts = complete_validated(
                 router,
-                build_request(case.kind, case.text, doc),
+                build_request(case.kind, case.text, doc, hide),
                 ProfileFacts,
                 routes,
             )

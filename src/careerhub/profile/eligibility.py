@@ -30,14 +30,15 @@ _TOKENS = {
     "associate": {"associate", "associates", "aa", "aas"},
 }
 #: Master's degrees whose letters also mean something else, so capitals and neighbours decide:
-#: not "Pre-Med", "Med Tech" or "March 2027", and not the department in "B.S. MSE".
+#: not "Pre-Med", "Med Tech" or "March 2027", and not the department in "B.S. MSE". "BSE MSE" counts
+#: as two degrees: read too low, it would hide master's jobs (CH-303).
 _MIXED = re.compile(
     r"(?<![-\w])M(?:\.\s?(?i:arch|ed)|Arch|ARCH|Ed|ED)\b(?!\.?\s*\d)"
     r"|(?<![(\w])(?i:m\.\s?s\.\s?e|mse)\b"
 )
 _DEPARTMENT = re.compile(
-    r"(?i)\b(?:bachelor(?:'?s)?(?:\s+degree)?(?:\s+of\s+\w+)?|b\.?\s?(?:s\.?\s?[ce]?|a|eng))\.?"
-    r"\s+(?:in\s+)?mse\b"
+    r"(?i)\b(?:bachelor(?:'?s)?(?:\s+degree)?(?:\s+of\s+\w+)?|b\.?\s?(?:s\.?\s?c?|a|eng)"
+    r"|b\.?\s?s\.?\s?e(?=\.?\s+in\b))\.?\s+(?:in\s+)?mse\b"
 )
 #: The same in capitals: "PRE MED", "MED TECH", "MED SCHOOL".
 _MEDICAL = re.compile(r"\bPRE\s+MED\b|\bMED(?=\s+(?:TECH|SCHOOL|LAB|SCI))")
@@ -138,9 +139,22 @@ def rank(level: str | None) -> int:
     return DEGREE_ORDER.index(level) if level in DEGREE_ORDER else -1
 
 
-def _same_school(one: str, other: str) -> bool:
-    """Say whether two school names are the same but for capitals and spaces."""
-    return " ".join(one.casefold().split()) == " ".join(other.casefold().split())
+#: Words that people leave out of a school's name.
+_LEFT_OUT = frozenset(("the", "university", "univ", "college", "of", "at"))
+
+
+def same_school(one: str, other: str) -> bool:
+    """Say whether two school names are the same but for capitals and spaces, or one is short.
+
+    "Tufts" is Tufts University (CH-355). "Boston College" isn't Boston University: only a name
+    without any such word is taken for a short one.
+    """
+    a, b = one.casefold().split(), other.casefold().split()
+    if a == b:
+        return True
+    short, long = sorted((a, b), key=len)
+    is_short = bool(short) and not _LEFT_OUT & set(short)
+    return is_short and short == [word for word in long if word not in _LEFT_OUT]
 
 
 def _same_degree(
@@ -151,7 +165,7 @@ def _same_degree(
     Without both dates, only when the entry is `alone` at its school in `profile.md`.
     """
     name, graduation = entry
-    if not _same_school(name, school):
+    if not same_school(name, school):
         return False
     if graduation is None or when is None:
         return alone
@@ -184,7 +198,9 @@ def eligibility_from(
             and (graduation is None or entry.graduation > graduation)
         ):
             graduation = entry.graduation
+    typed = graduation is not None
     # Accepted resume facts: profile.md wins, so they only raise the level or fill a missing date.
+    # Among themselves the latest date counts, in whatever order the resume lists them (CH-355).
     for fact in extra_education or []:
         level, when = education_level(fact), parse_graduation(fact.graduation)
         # The resume may word a degree clearly that profile.md doesn't, unless it is one that
@@ -192,7 +208,7 @@ def eligibility_from(
         here = [
             e
             for e in doc.education
-            if _same_school(e.school, fact.school) and not _NO_DEGREE.search(e.degree)
+            if same_school(e.school, fact.school) and not _NO_DEGREE.search(e.degree)
         ]
         if level is not None and level not in {degree_level(e.degree) for e in here}:
             same = [e for e in unread if _same_degree(e, fact.school, when, alone=len(here) == 1)]
@@ -202,8 +218,8 @@ def eligibility_from(
             if not _NO_DEGREE.search(f"{fact.degree or ''} {fact.school}"):
                 unread.append((fact.school, when))
         elif rank(level) > rank(best):
-            best, graduation = level, when
-        elif level == best and graduation is None:
+            best, graduation, typed = level, when, False
+        elif level == best and when and not typed and (graduation is None or when > graduation):
             graduation = when
     if unread and best != "phd":
         best = None
@@ -211,7 +227,14 @@ def eligibility_from(
         known = [d for d in (*dates, graduation) if d is not None]
         graduation = None if None in dates else max(known)
     authorization = preferences.work_authorization if preferences else None
-    rights = set(preferences.work_rights) if preferences else set()
-    if authorization in ("us_citizen", "work_authorized"):
+    return Eligibility(best, graduation, authorization, work_rights_of(preferences))
+
+
+def work_rights_of(preferences: Preferences | None) -> tuple[str, ...] | None:
+    """Return the countries where the user can already work, or None when that isn't known."""
+    if preferences is None:
+        return None
+    rights = set(preferences.work_rights)
+    if preferences.work_authorization in ("us_citizen", "work_authorized"):
         rights.add("US")
-    return Eligibility(best, graduation, authorization, tuple(sorted(rights)) or None)
+    return tuple(sorted(rights)) or None

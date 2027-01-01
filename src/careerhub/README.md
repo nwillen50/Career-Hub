@@ -27,8 +27,9 @@ be written). See [ADR-0020](../../docs/decisions/0020-nightly-run.md).
 
 ## Scheduling (needs a Mac to finish)
 
-`hub schedule install` writes `~/Library/LaunchAgents/com.careerhub.nightly.plist` for the
-`nightly_run_time` setting and prints the `launchctl` command; it does not start the job. See
+`hub schedule install` writes one file for each job in `~/Library/LaunchAgents` (`com.careerhub.nightly`,
+`.notify` and `.catchup` by default, `.refresh` and `.menubar` when switched on) and prints the `launchctl`
+commands; it starts none of them. See
 [ADR-0021](../../docs/decisions/0021-launchd-schedule.md).
 
 A light midday job is available too: `hub refresh` fetches sources, reads new postings with free or
