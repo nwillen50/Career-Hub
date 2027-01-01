@@ -115,3 +115,13 @@ def test_the_boxes_use_the_edge_that_can_be_seen() -> None:
     css = (resources.files("careerhub.web") / "static" / "app.css").read_text(encoding="utf-8")
     rules = re.findall(r"(?m)^(?:input, select|textarea) \{[^}]*\}", css)
     assert len(rules) == 2 and all("1px solid var(--input-border)" in rule for rule in rules)
+
+
+def test_a_refused_reason_is_not_moved_to_another_posting(session: Session) -> None:
+    first, second = add_job(session, 1, 90), add_job(session, 2, 80)
+    client = web(session)
+    shown = re.search(r'name="job" value="(\d+)"', client.get("/browse/label").text)
+    assert shown and int(shown[1]) in (first.id, second.id)
+    post(client, "/browse/label", f"job={shown[1]}&label=okay&reason=")  # in another tab
+    page = post(client, "/browse/label", f"job={shown[1]}&reason=Only+that+one").text
+    assert "Choose great, okay, or no." in page and "Only that one" not in page

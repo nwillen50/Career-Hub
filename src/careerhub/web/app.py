@@ -553,8 +553,9 @@ def create_app(
         session: Session,
         skip: int,
         note: str | None = None,
-        reason: str = "",
+        typed: tuple[int, str] | None = None,
     ) -> Response:
+        """Show the next posting to label. `typed` is a refused one's id and its reason."""
         try:
             job, found = next_to_label(session, skip), label_counts()
         except LabelError as error:
@@ -566,7 +567,9 @@ def create_app(
                 "title": ("Problem: " if note else "") + "Label postings",
                 "csrf": sessions.get(request.cookies.get(session_cookie, ""), ""),
                 "heading": "Label postings", "job": job, "skip": skip, "counts": found,
-                "note": note, "reason": reason,
+                "note": note,
+                # Not under another posting, if that one was labeled in another tab.
+                "reason": typed[1] if typed and job and job.id == typed[0] else "",
             },
         )  # fmt: skip
 
@@ -597,7 +600,7 @@ def create_app(
             try:
                 save_label(job, form.get("label", [""])[0], reason)
             except LabelError as error:
-                return label_page(request, session, skip, str(error), reason)
+                return label_page(request, session, skip, str(error), (job.id, reason))
         # The posting just labeled leaves the list, so the same number is the next one.
         return RedirectResponse(f"/browse/label{f'?skip={skip}' if skip else ''}", status_code=303)
 
