@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Person
 from careerhub.core.names import company_key
+from careerhub.core.search import fold
 
 _LINKEDIN = re.compile(
     r"(?:[a-z]{1,3}\.)?linkedin\.com(?=/)"
@@ -66,6 +67,12 @@ def profile_key(url: str | None) -> str:
     if match := re.match(r"linkedin\.com/in/[^/?#]+", text):
         return match[0]
     return text.rstrip("/")
+
+
+def same_profile(a: str | None, b: str | None) -> bool:
+    """Say whether two links are one person's LinkedIn profile."""
+    key = profile_key(a)
+    return key.startswith("linkedin.com/in/") and key == profile_key(b)
 
 
 def different_profiles(a: str | None, b: str | None) -> bool:
@@ -125,9 +132,8 @@ class PeopleIndex:
 
     def add(self, person: Person) -> None:
         """Remember `person` (again after a change: every spelling seen keeps finding them)."""
-        found = [(self._names, name_key(person.full_name))]
-        found.append((self._names, name_key(first_name_first(person.full_name))))
-        found += [(self._names, name_key(name)) for name in names_before(person.notes)]
+        names = [person.full_name, first_name_first(person.full_name), *names_before(person.notes)]
+        found = [(self._names, fold(name_key(name))) for name in names]
         if person.profile_url:
             self._exact.setdefault(person.profile_url, person)
             found.append((self._links, profile_key(person.profile_url)))
@@ -148,5 +154,8 @@ class PeopleIndex:
         return list(self._emails.get(email.strip().lower(), [])) if email.strip() else []
 
     def named(self, name: str) -> list[Person]:
-        """Return the people with this name, ignoring case and spacing."""
-        return list(self._names.get(name_key(name), []))
+        """Return the people with this name, ignoring case, spacing and accents.
+
+        A school's list often has "Jose Garcia" for LinkedIn's "José García" (CH-369).
+        """
+        return list(self._names.get(fold(name_key(name)), []))

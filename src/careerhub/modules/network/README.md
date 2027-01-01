@@ -59,7 +59,7 @@ that company. Career Hub only builds the link; it never visits it. See
 
 ### Email and phone (CH-196)
 
-The Contacts tab has Email and Phone columns, edited in place (blank clears one). Both are Sensitive: stored in the encrypted database, shown only on the local page, never sent to a model, never logged. The email gets a "Write" link (`mailto:`) that opens your own mail app; Career Hub sends nothing. Alumni imports already fill the email; a phone column in an import is not read yet.
+The Contacts tab has Email and Phone columns, edited in place (blank clears one). Both are Sensitive: stored in the encrypted database, shown only on the local page, never sent to a model, never logged. The email gets a "Write" link (`mailto:`) that opens your own mail app; Career Hub sends nothing. An alumni import fills the email of the people it adds. For someone you already have it isn't filled in, so one you cleared stays cleared; a phone column in an import is not read yet.
 
 ### Similar school names (CH-179)
 

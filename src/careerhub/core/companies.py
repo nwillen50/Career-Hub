@@ -277,6 +277,25 @@ def _same_keys(ids: Mapping[str, str], keep: Company, drop: Company) -> bool:
     )
 
 
+def _merged_since(
+    session: Session, ids: Mapping[str, str]
+) -> tuple[Company | None, Company | None]:
+    """Return the two companies that the suggestion's names stand for now, the one to keep first.
+
+    (None, None) when there aren't two, or when the user split just these two apart.
+    """
+    found = [company_by_key(session, unquote(ids.get(k) or "")) for k in ("keep_key", "drop_key")]
+    if found[0] is None or found[1] is None or found[0] is found[1]:
+        return None, None
+    keep, drop = sorted((found[0], found[1]), key=lambda c: len(c.name_key))
+    refused = select(Proposal.id).where(
+        Proposal.kind == MERGE_KIND,
+        Proposal.status == "rejected",
+        Proposal.title == f"Merge {drop.name} into {keep.name}?",
+    )
+    return (None, None) if session.scalar(refused.limit(1)) is not None else (keep, drop)
+
+
 def _near_miss(a: str, b: str) -> bool:
     """Say whether one key is the other plus one or two whole words ("acme", "acme robotics")."""
     short, long_ = sorted((a.split(), b.split()), key=len)
@@ -344,8 +363,9 @@ def decide_merge(
 ) -> str:
     """Accept (merge) or reject suggestion `proposal_id`; return a sentence saying what happened.
 
-    The shorter name is kept. If either company has since been merged or removed, the suggestion
-    is closed without changing anything.
+    The shorter name is kept. If one of them has since been merged into a third company, the yes is
+    meant for that one: "AWS" went into "Amazon", and "Amazon Web Services (AWS)" follows (CH-369).
+    If either is gone for good, the suggestion is closed without changing anything.
     """
     proposal = session.get(Proposal, proposal_id)
     if proposal is None or proposal.kind != MERGE_KIND or proposal.status != "pending":
@@ -359,6 +379,8 @@ def decide_merge(
         drop = session.get(Company, int(ids.get("drop", 0)))
         # SQLite reuses ids, so a suggestion also checks the keys it was made for (CH-154)
         if keep is None or drop is None or not _same_keys(ids, keep, drop):
+            keep, drop = _merged_since(session, ids)
+        if keep is None or drop is None:
             message = "One of those companies is already gone; nothing merged."
         else:
             merge_companies(session, keep, drop, aliases)

@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from careerhub.core.companies import find_companies
 from careerhub.core.localtime import user_day
 from careerhub.core.models import Company, Interaction, Person, utcnow
+from careerhub.core.names import company_key
 from careerhub.core.people import name_key
 from careerhub.modules.network.schools import (
     my_school_aliases,
@@ -42,6 +43,12 @@ from careerhub.profile.files import ProfileFileError, load_profile_doc
 
 RECENT = timedelta(days=365)
 _ALUMNI = "alumni:"
+#: What people write when they don't name an employer: two of them don't work together (CH-369).
+_NO_EMPLOYER = frozenset(
+    company_key(name)
+    for name in ("Stealth", "Stealth Startup", "Stealth Mode Startup", "Stealth Mode",
+                 "Confidential", "Self-employed", "Self Employed", "Freelance", "Freelancer")
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -171,6 +178,9 @@ def warm_paths(
     `schools` are the user's schools; by default they are read from `profile.md` and accepted facts.
     """
     now = now or utcnow()
+    company = session.get(Company, company_id)
+    if company is not None and company.name_key in _NO_EMPLOYER:
+        return []
     mine = my_schools(session) if schools is None else list(schools)
     aliases = my_school_aliases() if mine else {}
     contacts = last_contacts(session, company_id)

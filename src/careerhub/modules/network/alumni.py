@@ -29,11 +29,14 @@ from careerhub.core.people import (
     PeopleIndex,
     different_profiles,
     employer_before,
+    first_name_first,
     name_key,
     names_before,
     note_move,
     profile_key,
+    same_profile,
 )
+from careerhub.core.search import fold
 from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
 from careerhub.modules.network.schools import school_key, two_digit_years
 from careerhub.profile.files import ProfileFileError
@@ -138,6 +141,7 @@ def import_alumni(
                 p
                 for p in known
                 if any(_same_person(n, name) for n in (p.full_name, *names_before(p.notes)))
+                or _one_profile(p, name, url)
             ),
             None,
         )
@@ -262,6 +266,21 @@ def _same_person(a: str, b: str) -> bool:
     return bool(shorter) and shorter <= longer
 
 
+def _one_profile(person: Person, name: str, url: str) -> bool:
+    """Say whether a row is `person` by their own LinkedIn profile, though the first names differ.
+
+    "Mike Chen" there is "Michael Chen" in a school's list. The last name must be the same: a link
+    can be copied into the wrong row (CH-369).
+    """
+    if not same_profile(url, person.profile_url):
+        return False
+    first, second = (
+        fold(name_key(first_name_first(text))).split(",")[0].split()
+        for text in (person.full_name, name)
+    )
+    return bool(first and second) and first[-1] == second[-1]
+
+
 def _has_moved(person: Person, company: Company, email: str, url: str) -> bool:
     """Say whether an updated list has someone it gave us at a new employer (CH-321).
 
@@ -329,7 +348,7 @@ def _find(
     email when an earlier row of the file already stands for the one saved (CH-321).
     """
     for found in [*people.with_link(url), *people.with_email(email)]:
-        if _same_person(found.full_name, name):
+        if _same_person(found.full_name, name) or _one_profile(found, name, url):
             return found
     namesakes = [
         p

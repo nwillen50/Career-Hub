@@ -68,7 +68,7 @@ def unclosed_quote(text: str, delimiter: str) -> int | None:
     """
     lines = list(io.StringIO(text, newline=""))
     end = "the end of the file"
-    reader = csv.reader([*lines, "\n", end], delimiter=delimiter)
+    reader = csv.reader([*lines, "\n", end], delimiter=delimiter, skipinitialspace=True)
     began, start, last = 1, 1, [""]
     try:
         for row in reader:

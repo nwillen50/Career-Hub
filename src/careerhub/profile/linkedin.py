@@ -155,7 +155,9 @@ def _read_rows(path: Path) -> list[dict[str, str]]:
         # A StringIO rather than a list of lines: only the CSV reader knows which line breaks end
         # a row and which are inside a quoted job title.
         table = csv.DictReader(
-            io.StringIO(text[header.start("row") :], newline=""), delimiter=header["delimiter"]
+            io.StringIO(text[header.start("row") :], newline=""),
+            delimiter=header["delimiter"],
+            skipinitialspace=True,  # as in `unclosed_quote`, or the two would disagree
         )
         return [{key: (value or "") for key, value in row.items() if key} for row in table]
     except csv.Error:

@@ -97,7 +97,7 @@ class Table:
 
 def _best_header(sample: str, delimiter: str) -> int:
     """Count the known column names in the best of the first rows, if cells end at `delimiter`."""
-    rows = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter)
+    rows = csv.reader(io.StringIO(sample, newline=""), delimiter=delimiter, skipinitialspace=True)
     try:
         return max((_score(row) for row in islice(rows, HEADER_SEARCH_ROWS)), default=0)
     except csv.Error:  # a cell too long for the reader, with a mark that isn't the right one
@@ -124,7 +124,8 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
             f'{path.name} opens a quote (") in the row at line {line} and never closes it, so the '
             "rows after it can't be read. Correct that row and import the file again."
         )
-    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+    # In a typed list a space follows each comma, and a quote after it opens a cell too (CH-369).
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, skipinitialspace=True)
     rows: list[list[str]] = []
     for row in reader:
         rows.append(row)
