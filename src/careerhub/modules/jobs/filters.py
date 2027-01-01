@@ -508,7 +508,8 @@ def _could_include(place: Place, wanted: Place) -> bool:
     return place.country == home and (here is None or there is None or here == there)
 
 
-_BUILT_IN_NAMES = frozenset(name for group in BUILT_IN_PLACES for name in group)
+#: Every built-in name of a place: "sf", "greater boston".
+KNOWN_NAMES = frozenset(name for group in BUILT_IN_PLACES for name in group)
 #: "Seattle area", "Greater Chicago", "Denver metro area".
 _AROUND_A_CITY = re.compile(
     r"(?:the\s+)?(?:greater\s+)?(\S.*?)(?:\s+(?:metro(?:politan)?(?:\s+area)?|area))?", re.I
@@ -522,7 +523,7 @@ def _as_a_place(wanted: str) -> str:
     (CH-349).
     """
     city, comma, rest = wanted.strip().partition(",")
-    if place_key(city) in _BUILT_IN_NAMES:  # "Bay Area" is a name itself
+    if place_key(city) in KNOWN_NAMES:  # "Bay Area" is a name itself
         return wanted
     around = _AROUND_A_CITY.fullmatch(city)
     if around is None or around[1] == city or around[1].lower().endswith("bay"):
@@ -536,7 +537,7 @@ def _read_wanted(wanted: str) -> Place:
     "LA" and "DC" are the cities, as people write them.
     """
     code = wanted.strip()
-    if code in US_STATES and place_key(code) not in _BUILT_IN_NAMES:
+    if code in US_STATES and place_key(code) not in KNOWN_NAMES:
         return Place(wanted, region=code, country="US")
     return parse_place(wanted)
 

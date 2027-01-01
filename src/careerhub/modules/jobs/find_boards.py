@@ -194,7 +194,9 @@ def _says_name(jobs: object, name: str) -> bool:
     """Say whether the texts of a board's jobs name the company."""
     if not _mentions(jobs, name):
         return False
-    return _is_theirs(re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(jobs))), name)
+    # "accommodations@notion.so" and "www.ramp.com" are no ordinary words in small letters.
+    address = r"https?://[^\s\"'<>]+|\S+@\S+|\b(?:[\w-]+\.)+[a-z]{2,}\b\S*"
+    return _is_theirs(re.sub(address, " ", " \n".join(_texts(jobs))), name)
 
 
 def _read_answer(kind: str, token: str, name: str, body: object) -> BoardHit | None:
