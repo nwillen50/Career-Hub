@@ -186,3 +186,52 @@ def test_a_class_that_names_the_winter_before_is_for_december_too() -> None:
     read = {"graduation_earliest": date(2027, 1, 1), "graduation_latest": date(2027, 6, 30)}
     text = "For the class of 2027: graduating in December 2026 or Spring 2027."
     assert check(text, DECEMBER, **read).passed
+
+
+@pytest.mark.parametrize(
+    "wish",
+    [
+        "Master's degree in statistics (or related field) preferred.",
+        "Master's degree in statistics with research experience preferred.",
+        "Master's in statistics or an MBA preferred.",
+    ],
+)
+def test_a_preferred_degree_that_was_shown_before(wish: str) -> None:
+    assert check(f"Bachelor's degree required. {wish}", MAY, degree_required="master").passed
+
+
+@pytest.mark.parametrize(
+    ("text", "latest"),
+    [
+        ("You must graduate before your start date.", date(2026, 9, 1)),
+        (
+            "Your degree must be conferred before your start date in September.",
+            date(2026, 9, 30),
+        ),
+        ("You must have completed your degree no later than September.", date(2026, 9, 30)),
+    ],
+)
+def test_fall_in_the_title_is_when_the_job_starts(text: str, latest: date) -> None:
+    title = "Software Engineer, New Grad (Fall 2026)"
+    assert not check(text, DECEMBER, title, graduation_latest=latest).passed
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "Applications close at 11:59 p.m. ET on November 20, 2026.",
+        "Final deadline for the 2027 Graduate Program: November 20, 2026.",
+        "This position will remain open until November 20, 2026.",
+        "\nFinal deadline\nNovember 20, 2026 at 5 PM",
+    ],
+)
+def test_the_last_day_has_passed(end: str) -> None:
+    text = f"Priority deadline: October 15, 2026. {end}"
+    found = open_round(text, date(2026, 10, 15), date(2027, 1, 4))
+    assert found is not None and found < date(2027, 1, 4)
+
+
+def test_a_fall_term_that_reaches_december_says_so() -> None:
+    read = {"graduation_earliest": date(2026, 9, 1), "graduation_latest": date(2026, 11, 30)}
+    result = check("Open to Fall 2026 graduates.", DECEMBER, **read)
+    assert result.passed and any("check that December counts" in note for note in result.uncertain)

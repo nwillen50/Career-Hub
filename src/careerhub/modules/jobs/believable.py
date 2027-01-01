@@ -120,10 +120,20 @@ def graduates_in_spring(text: str, day: date) -> bool:
 def graduates_in_fall(text: str, day: date) -> bool:
     """Say whether an end of September to November stands for the fall term, which ends in December.
 
-    As for spring: not when the posting states the month itself (CH-366).
+    Only for "Fall 2026 graduates" or "graduating in Fall 2026": in a title such as "New Grad (Fall
+    2026)" it is when the job starts. Not when the posting states the month itself (CH-366).
     """
+    term = rf"(?:fall|autumn)\s*{TERM}{day.year}"
+    asked = re.compile(
+        rf"\b{term}\s+(?:graduates|grads)\b|\bgraduat(?:e|es|ing|ion)\s+(?:in|by)\s+(?:the\s+)?{term}\b",
+        re.I,
+    )
     names, numbers = r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?", "(?:0?9|1[01])"
-    return day.month in (9, 10, 11) and _is_a_term(text, day, r"(?:fall|autumn)\s*", names, numbers)
+    return (
+        day.month in (9, 10, 11)
+        and asked.search(text) is not None
+        and _is_a_term(text, day, r"(?:fall|autumn)\s*", names, numbers)
+    )
 
 
 def _is_a_term(text: str, day: date, term: str, names: str, numbers: str) -> bool:

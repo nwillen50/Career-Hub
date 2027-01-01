@@ -787,12 +787,19 @@ _NOT_ABOUT_YOU = re.compile(
 
 
 #: What follows a degree that is only wished for: "Master's degree in CS strongly preferred".
+#: Only for a posting that names a lower degree too, so what stands between may be anything.
+_WISHED_BESIDE = re.compile(
+    r"(?:\s+degree)?(?:\s+in\s+[^.;,\n]{0,40}?)?\s+(?:is\s+)?(?:strongly\s+|highly\s+)?"
+    r"(?:preferred|a plus|desired)\b",
+    re.I,
+)
 _OR_HIGHER = rf"(?:\s*(?:/|\bor\b|\band/or\b)\s*(?:an?\s+)?{_HIGHER}(?:\s+degree)?)*"
 _WISHED = re.compile(
     # "MS or PhD preferred", "advanced degree (MS or PhD) preferred". But not past another degree or
     # wish: "Master's in statistics (PhD preferred)" (CH-366).
     rf"(?:\s+degree)?{_OR_HIGHER}(?:\s*\(\s*{_HIGHER}{_OR_HIGHER}\s*\))?\)?"
     r"(?:\s+in\s+(?:(?!\bwith\b|\bph\.?\s?d|\bdoctor|\bmba\b)[^.;,(\n]){0,40}?)?"
+    r"(?:\s*\((?:or\s+)?(?:a\s+)?(?:related|similar|relevant)[^)\n]{0,30}\))?"
     r"\s+(?:(?:is|are|would\s+be)\s+)?(?:strongly\s+|highly\s+)?(?:preferred|a plus|desired)\b",
     re.I,
 )
@@ -885,7 +892,10 @@ def _only_wished_for(posting: str, needed: str) -> bool:
     named = [found.end() for found in re.finditer(_NAMED[needed], posting)]
     wished = [found.span() for found in _WISHED_EDUCATION.finditer(posting)]
     return bool(named) and all(
-        _WISHED.match(posting, end) or any(a < end <= b for a, b in wished) for end in named
+        _WISHED.match(posting, end)
+        or _WISHED_BESIDE.match(posting, end)
+        or any(a < end <= b for a, b in wished)
+        for end in named
     )
 
 
@@ -1019,6 +1029,13 @@ def _eligibility(
             uncertain.append("targets a graduation window; your graduation date isn't known")
         elif not believable_window(low, high):
             uncertain.append("targets a graduation window, but its dates don't make sense")
+        elif (
+            high is not None
+            and high.month == 12
+            and _in_window(me.graduation, low, high)
+            and not _in_window(me.graduation, low, fields.graduation_latest)
+        ):  # only the end of the fall term lets it pass
+            uncertain.append(f"for fall {me.graduation.year} graduates; check that December counts")
         elif not _in_window(me.graduation, low, high):
             window = f"{low or 'any time'} to {high or 'any time'}"
             broken = high if high and _in_window(me.graduation, low, None) else low

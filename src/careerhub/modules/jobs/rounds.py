@@ -21,7 +21,14 @@ _DATE = re.compile(
     r"|(?<![\d/.-])(?P<y4>20\d\d)-(?P<m4>\d{1,2})-(?P<d4>\d{1,2})(?!\d)",
     re.I,
 )
-_SENTENCE = re.compile(r"[.!?;]\s")
+#: "11:59 p.m. ET" ends no sentence.
+_SENTENCE = re.compile(r"(?<![ap]\.m)[.!?;]\s", re.I)
+#: A time after a date says nothing about the date: "January 20, 2027 at 5 PM ET".
+_ONLY_A_TIME = re.compile(
+    r"[\W_]*(?:(?:at|by|before)\s+)?(?:[\d:]+\s*(?:[ap]\.?m\.?)?|midnight|noon)?"
+    r"[\W_]*(?:[a-z]{2,4})?[\W_]*",
+    re.I,
+)
 #: A date after which the job is still open.
 _EARLY = re.compile(
     r"\bpriority (?:deadline|dates?|consideration|review|round|applications?)\b"
@@ -40,11 +47,14 @@ _ROUND = re.compile(
 )
 #: A day to apply by. A date about anything else never takes the place of a deadline.
 _APPLYING = re.compile(
-    r"\bappl(?:y|ications?)\b|\bdeadline\b|\bclos(?:e|es|ing)\b|\bsubmi(?:t|ssions?)\b", re.I
+    r"\bappl(?:y|ications?)\b|\bdeadline\b|\bclos(?:e|es|ing)\b|\bopen until\b|\bexpires?\b"
+    r"|\baccepted (?:until|through)\b|\bsubmi(?:t|ssions?)\b",
+    re.I,
 )
 _OTHER = re.compile(
-    r"\b(?:graduat\w*|degree|starts?|starting|begins?|runs?|interview\w*|offers?"
-    r"|decisions? by|updated|posted|opens?|events?|sessions?|webinar|rsvp|register|notif\w+)\b",
+    r"\b(?:graduat(?:e[sd]?|ing|ion)\b(?! (?:program|scheme|role))|degree|starts?|starting|begins?"
+    r"|runs?|interview\w*|offers?|decisions? by|updated|posted|opens?\b(?! until)|events?|sessions?"
+    r"|webinar|rsvp|register|notif\w+)\b",
     re.I,
 )
 
@@ -107,7 +117,7 @@ def _mentions(text: str) -> list[_Mention]:
             if date_first:
                 until = dates[n + 1].start() if n + 1 < len(dates) else len(line)
                 label = _SENTENCE.split(line[end:until])[0]
-                label = label if re.search(r"\w", label) else above
+                label = above if _ONLY_A_TIME.fullmatch(label) else label
             found.append(_mention(match, label))
         above = line or above
     return found
