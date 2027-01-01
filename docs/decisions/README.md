@@ -11,11 +11,11 @@ that supersedes the old one.
 | [0003](0003-router-contract.md) | Router contract: ordered privacy tiers, one choke point, no fallback on refusal | Accepted |
 | [0004](0004-core-tables-match-prd.md) | Core tables follow the PRD's data model; JSON for list fields; proposals end `rejected` | Accepted |
 | [0005](0005-response-cache.md) | Response cache keyed by provider, model, and prompt hash; checked after privacy | Accepted |
-| [0006](0006-cost-log-and-budget.md) | Cost log per call, monthly budget setting, essential calls exempt | Accepted |
+| [0006](0006-cost-log-and-budget.md) | Cost log per call, monthly budget setting; essential calls stop at twice the budget (ADR-0020) | Accepted |
 | [0007](0007-real-providers.md) | Real providers as thin httpx adapters; local must be localhost | Accepted |
 | [0008](0008-profile-files.md) | Profile files: Markdown front matter and YAML, strict models, errors without values | Accepted |
 | [0009](0009-profile-assembly.md) | Profile assembly: missing inputs reported, invalid ones fatal; `hub profile show` | Accepted |
-| [0010](0010-broad-job-source.md) | Broad job source: Adzuna, pending Nicholas checking its terms | Proposed |
+| [0010](0010-broad-job-source.md) | Broad job source: The Muse, in place of Adzuna | Superseded (CH-95) |
 | [0011](0011-job-table-and-dedupe.md) | Job table, identity by source and external id, cross-source dedupe key | Accepted |
 | [0012](0012-source-approval.md) | Sources start proposed; only a user action approves; fetching requires approval | Accepted |
 | [0013](0013-greenhouse-adapter.md) | Greenhouse adapter: public feed; a failed fetch changes nothing | Accepted |
@@ -58,6 +58,7 @@ that supersedes the old one.
 | [0050](0050-keeping-a-weekly-plan.md) | The weekly plan is saved only when the user keeps it; progress comes from their marks and the Tracker | Accepted |
 | [0051](0051-exploration-picks.md) | The daily exploration pick is chosen by simple rules from well-scored jobs, with no model call | Accepted |
 | [0052](0052-inferred-interests.md) | Interests inferred from reactions count only once the user confirms them; `profile.md` is never edited | Accepted |
+| [0053](0053-editing-the-profile-in-a-form.md) | The Profile page's forms write the same plain files, and never over a newer version | Accepted |
 
 ## Template
 
