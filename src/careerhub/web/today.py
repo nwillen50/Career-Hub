@@ -7,6 +7,7 @@ data, and nothing is sent.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -16,11 +17,15 @@ from sqlalchemy.orm import Session
 
 from careerhub.core.models import Application, Assessment, Interaction, Job, Person, utcnow
 from careerhub.core.settings import load_settings
-from careerhub.modules.jobs.applications import CLOSED_STATUSES, TO_APPLY_STATUSES
+from careerhub.modules.jobs.applications import (
+    CLOSED_STATUSES,
+    TO_APPLY_STATUSES,
+    open_posting,
+)
 from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
 from careerhub.modules.jobs.scoring import ranked_jobs
-from careerhub.modules.jobs.store import only_visible_copies
+from careerhub.modules.jobs.store import only_visible_copies, stopped_sources
 from careerhub.web.shortlist import (
     ShortlistData,
     ShortlistEntry,
@@ -85,6 +90,8 @@ class TodayData:
     shortlist: ShortlistData
     follow_ups: list[FollowUp] = field(default_factory=list)
     more_overdue: int = 0
+    #: How many of those are applications (listed in the Tracker); the rest are in Interactions.
+    more_applications: int = 0
     #: True when each of those is past its day, not only due today.
     all_overdue: bool = False
     deadlines: list[Deadline] = field(default_factory=list)
@@ -94,6 +101,8 @@ class TodayData:
     local_now: datetime | None = None
     #: True when jobs are ranked but the user has dealt with every one of them.
     all_handled: bool = False
+    #: True when none is shown, and some are hidden because their source was stopped (CH-354).
+    some_stopped: bool = False
 
     @property
     def jobs(self) -> list[ShortlistEntry]:
@@ -113,23 +122,42 @@ def gather_today(session: Session, now: datetime | None = None) -> TodayData:
     zone = ZoneInfo(settings.timezone)
     local = now.astimezone(zone)  # "today" is the user's day, not the UTC day
     settled = settled_job_ids(session)
-    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled_job_ids(session, settled))
-    follow_ups, more, all_overdue = _follow_ups(session, now, zone)
+    handled = handled_job_ids(session, settled)
+    shortlist = gather_shortlist(session, MAX_TOP_JOBS, now, hide=handled)
+    follow_ups, more = _follow_ups(session, now, zone)
     entries_left = bool(shortlist.entries)
     shown = [entry.job_id or 0 for entry in shortlist.entries]
-    picks = current_picks(session, local.date(), settings.exploration_picks, shown)
+    picks = current_picks(session, local.date(), settings.exploration_picks, shown, handled)
     entries = build_entries(session, [(job, _assessment(session, job)) for job, _ in picks], now)
     return TodayData(
         now,
         shortlist,
         follow_ups,
-        more,
-        all_overdue=all_overdue,
+        len(more),
+        more_applications=sum(item.kind == "application" for item in more),
+        all_overdue=all(item.overdue_days for item in more),
         deadlines=_deadlines(session, local.date(), settled),
         local_now=local,
         all_handled=not entries_left and bool(ranked_jobs(session, 1)),
+        some_stopped=not entries_left and _hidden_with_their_source(session, handled),
         explore=list(zip(entries, (reason for _, reason in picks), strict=True)),
     )
+
+
+def _hidden_with_their_source(session: Session, handled: Collection[int]) -> bool:
+    """Say whether a source the user stopped using has ranked jobs nobody has dealt with."""
+    waiting = (
+        select(Job.id)
+        .join(Assessment, Assessment.job_id == Job.id)
+        .where(
+            Assessment.filter_passed.is_(True),
+            Assessment.fit_score.is_not(None),
+            Job.status != "closed",
+            Job.source_id.in_(stopped_sources()),
+            Job.id.not_in(handled),
+        )
+    )
+    return session.scalar(waiting.limit(1)) is not None
 
 
 def _assessment(session: Session, job: Job) -> Assessment | None:
@@ -139,9 +167,13 @@ def _assessment(session: Session, job: Job) -> Assessment | None:
 
 def _follow_ups(
     session: Session, now: datetime, zone: ZoneInfo
-) -> tuple[list[FollowUp], int, bool]:
-    """Return the first few follow-ups due by today, how many more, and if those are all overdue."""
+) -> tuple[list[FollowUp], list[FollowUp]]:
+    """Return the first few follow-ups due by today, and the others."""
     local = now.astimezone(zone)
+
+    def overdue(due: datetime) -> int:
+        return max(0, (local.date() - due.astimezone(zone).date()).days)
+
     end_of_today = local.replace(hour=23, minute=59, second=59, microsecond=0).astimezone(UTC)
     rows = session.execute(
         select(Interaction, Person)
@@ -159,9 +191,7 @@ def _follow_ups(
         if due is None:  # the query keeps only follow-ups that are set
             continue
         company = person.company.name if person.company else None
-        items.append(
-            FollowUp(person.full_name, company, interaction.summary, due, max(0, (now - due).days))
-        )
+        items.append(FollowUp(person.full_name, company, interaction.summary, due, overdue(due)))
     # follow-up dates set on tracked applications count too (one place for "what is due")
     applications = session.execute(
         select(Application, Job)
@@ -181,14 +211,12 @@ def _follow_ups(
                     job.company.name,
                     application.next_step,
                     due,
-                    max(0, (now - due).days),
+                    overdue(due),
                     kind="application",
                 )
             )
     items.sort(key=lambda item: item.due)
-    shown = items[:MAX_FOLLOW_UPS]
-    more = items[MAX_FOLLOW_UPS:]
-    return shown, len(more), all(item.overdue_days for item in more)
+    return items[:MAX_FOLLOW_UPS], items[MAX_FOLLOW_UPS:]
 
 
 def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadline]:
@@ -218,11 +246,16 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
     tracked = session.scalars(
         select(Job)
         .join(Application, Application.job_id == Job.id)
-        .where(Application.status.in_(TO_APPLY_STATUSES), Job.status != "closed", this_week)
+        .where(Application.status.in_(TO_APPLY_STATUSES), this_week)
         .order_by(Job.id)
     )
     seen: set[str] = {job.dedupe_key for job in ranked}
-    more = [job for job in tracked if job.dedupe_key not in seen]
+    # As the Tracker does: open while any posting of the job is (CH-360).
+    more = [
+        job
+        for job in tracked
+        if job.dedupe_key not in seen and open_posting(session, job) is not None
+    ]
     for job in (*ranked, *more):
         if job.id in settled:
             continue
@@ -232,5 +265,6 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
         except ValueError:
             continue
         if today <= when <= last:
-            found.append(Deadline(job.title, job.company.name, when, safe_link(job.url)))
+            link = safe_link((open_posting(session, job) or job).url)
+            found.append(Deadline(job.title, job.company.name, when, link))
     return sorted(found, key=lambda d: (d.when, d.title))
