@@ -20,6 +20,17 @@ class _Strict(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_is_not_set(cls, data: object) -> object:
+        """Read "locations:" with nothing after it as not set, as the example file says (CH-364).
+
+        YAML gives null for it, and one emptied line would otherwise stop the whole night.
+        """
+        if not isinstance(data, dict):
+            return data
+        return {key: v for key, v in data.items() if v is not None or key not in cls.model_fields}
+
 
 class Education(_Strict):
     """One school the user attended or attends."""

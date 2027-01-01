@@ -92,6 +92,17 @@ can't read (write "BBA" or "Bachelor of ...", not only the subject) may be your 
 filtered for its degree. A US citizen or someone authorized to work there can always work in the US,
 whatever `work_rights` says.
 
+## The other preferences
+
+| In `preferences.yaml` | What it does | Without it |
+| --- | --- | --- |
+| `hard_constraints.location_aliases: {"New York, NY": ["the city"]}` | Other names postings use for one of your places, added to the built-in ones | Only the built-in ones |
+| `hard_constraints.hide_no_visa_abroad: true` | Hides a job in a country where you can't already work, only when its posting says it won't sponsor a visa | Shown, with a flag |
+| `timeline.latest_start: 2027-09-01` | With `earliest_start`, when you want to start; scoring reads both | Not considered |
+| `school_aliases: {"Tufts University": ["Jumbo U"]}` | Other names for a school, so its alumni count as yours | Only the school table |
+
+A line left empty (`locations:`) counts as not set.
+
 ## Reading documents (`documents.py`)
 
 `read_document(path)` returns a document's text, format, page count, and problems. It reads `.tex`,

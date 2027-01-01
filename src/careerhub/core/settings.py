@@ -263,14 +263,26 @@ def settings_path() -> Path:
     return data_dir() / SETTINGS_FILENAME
 
 
+def _once_each(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Build one JSON object, refusing a name that is there twice: only the last would count."""
+    found: dict[str, object] = {}
+    for name, value in pairs:
+        if name in found:
+            raise SettingsError(f"has {name!r} more than once. Keep one of them.")
+        found[name] = value
+    return found
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings from `path` (default: the data folder), or defaults if there is no file."""
     path = path or settings_path()
     if not path.exists():
         return Settings()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_once_each)
         return Settings.model_validate(raw)
+    except SettingsError as error:
+        raise SettingsError(f"{path.name} {error}") from None
     except UnicodeDecodeError:
         raise SettingsError(f"{path.name} is not valid UTF-8 text.") from None
     except json.JSONDecodeError as error:

@@ -417,6 +417,8 @@ def _understand_and_rank(
         report.notes.append(
             "scoring starts when your profile is ready (hub profile ready); missing: "
             + "; ".join(readiness.missing)
+            if readiness.missing
+            else "scoring is off, and nothing is missing: run hub profile ready to switch it on"
         )
     # Reading and scoring can use different models, and only a model that costs money is paused.
     paused: set[str] = set()

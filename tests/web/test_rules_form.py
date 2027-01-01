@@ -185,3 +185,20 @@ def test_odd_text_stays_text_and_a_rule_can_be_emptied(value: str) -> None:
     assert not errors and "# my rules" in text and "location_aliases" in text
     again, _ = read_changes(text, {"excluded_companies": value, "locations": ""})
     assert again == {}
+
+
+def test_a_line_left_empty_in_the_file_can_be_filled_in(session: Session) -> None:
+    """ "locations:" with nothing after it counts as not set (CH-364)."""
+    path = rules_path(session)
+    path.write_text("hard_constraints:\n  locations:  # anywhere\n  remote_ok: true\n")
+    client = web(session)
+    version = re.search(r'name="version" value="([^"]*)"', client.get("/profile/rules").text)
+    assert version
+    fields = {
+        "version": version[1], "locations": "Boston, MA", "modes": "1", "remote_ok": "yes",
+        "hybrid_ok": "yes", "onsite_ok": "yes", "weekly_time_budget_hours": "5", "confirmed": "1",
+    }  # fmt: skip
+    post(client, "/profile/rules", urlencode(fields))
+    saved = load_preferences(path)
+    assert saved is not None and saved.hard_constraints.locations == ["Boston, MA"]
+    assert "# anywhere" in path.read_text(encoding="utf-8")

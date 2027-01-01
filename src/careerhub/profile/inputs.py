@@ -3,6 +3,7 @@
 - `inputs/resume/`: one resume in any supported format (see `documents.py`). For LaTeX, the main
   `.tex` plus the files and folders it uses; with several `.tex` files side by side, name the main
   one `main.tex`.
+  The whole folder may also be dropped in as it is (`inputs/resume/My Resume/main.tex`).
 - `inputs/transcript/`: one transcript in any supported format.
 
 Reading the text goes through `read_document`; nothing here prints or logs document text.
@@ -66,6 +67,10 @@ def find_resume(folder: Path | None = None) -> tuple[ResumeFiles | None, str | N
     """
     folder = folder or inputs_dir() / "resume"
     files = _candidates(folder)
+    inside = [p for p in folder.iterdir() if p.is_dir()] if folder.is_dir() and not files else []
+    inside = [p for p in inside if not p.name.startswith((".", "__")) and _candidates(p)]
+    if len(inside) == 1:  # the resume's own folder, dropped in whole (CH-364)
+        folder, files = inside[0], _candidates(inside[0])
     if not files:
         return None, _none_found(folder, "resume")
     preferred = [p for p in files if p.stem.lower() in ("main", "resume")]
