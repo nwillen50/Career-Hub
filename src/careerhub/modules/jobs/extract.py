@@ -12,8 +12,8 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,7 @@ from careerhub.core.settings import load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated
 from careerhub.modules.jobs.age import EARLIEST
+from careerhub.modules.jobs.rounds import open_round
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "extract_job"
@@ -185,44 +186,29 @@ def _states_day(text: str, day: date) -> bool:
     return re.search(stated, re.sub(figures, " ", text, flags=re.I), re.I) is not None
 
 
-#: What names a date after which the job is still open, and how later rounds are announced.
-_FIRST_ROUND = (
-    r"\b(?:priority (?:deadline|date|consideration|applications?|review)"
-    r"|round (?:1|one|i)|first[- ]round"
-    r"|early (?:decision|action|deadline|round|applications?|consideration|review))\b"
-)
-_LATER_ROUND = re.compile(
-    r"\b(?:round (?:[2-9]|two|three|ii|iii)|(?:second|third|final|last)[- ]round"
-    r"|(?:final|regular) (?:deadline|date|decision))\b[^.;\d]{0,20}"
-    r"\b([A-Z][a-z]{2})[a-z]*\.? (\d{1,2})(?:st|nd|rd|th)?,? (20\d\d)\b",
-    re.I,
-)
+def _current_deadline(
+    job: Job, deadline: date | None, saved: Mapping[str, Any]
+) -> tuple[date | None, str | None]:
+    """Return the deadline that counts today, and the first round's that it took the place of.
 
-
-def _open_round(job: Job, deadline: date | None) -> date | None:
-    """Return the deadline that still counts, when the one read was only a first round's (CH-366).
-
-    "Round 1: October 15; Round 2: January 20", "Priority deadline October 15, then rolling": once
-    that day has passed the job is still open. It gets the next round the posting gives, or none.
+    The first one is kept, so that a later reading of the same words gives it the same year.
     """
-    if deadline is None or deadline >= utcnow().date():
-        return deadline
-    text = " ".join((job.raw_text or "").split())
-    day = rf"{deadline:%b}\w*\.? 0?{deadline.day}(?:st|nd|rd|th)?\b"
-    between = r"(?:(?!\bround\b|20\d\d)[^.;]){0,40}?"
-    first = rf"{_FIRST_ROUND}{between}(?:{day}|{_day_with_year(deadline)})"
-    if re.search(first, text, re.I) is None:
-        return deadline
+    first = saved.get("first_round")
+    if deadline is None or deadline >= utcnow().date():  # no settings are read for most jobs
+        return deadline, first
     today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date()
-    if deadline >= today:
-        return deadline
-    later = []
-    for month, number, year in _LATER_ROUND.findall(text):
-        try:
-            later.append(datetime.strptime(f"{month} {number} {year}", "%b %d %Y").date())
-        except ValueError:  # "May 32", or a word that is no month
-            continue
-    return min((day for day in later if day >= today), default=None)
+    current = open_round(job.raw_text, deadline, today)
+    return current, first if current == deadline else first or deadline.isoformat()
+
+
+def _first_round(saved: Mapping[str, Any], deadline: date | None) -> date | None:
+    """Return the saved first round's date, if `deadline` is that day read again."""
+    try:
+        first = date.fromisoformat(str(saved.get("first_round")))
+    except ValueError:  # there was none
+        return None
+    same = deadline and (deadline.month, deadline.day) == (first.month, first.day)
+    return first if same else None
 
 
 def _deadline_year(
@@ -326,19 +312,21 @@ def _repair_deadline(session: Session, job: Job) -> None:
     except ValueError:  # there is none
         deadline = None
     if saved.get("deadline_checked"):
-        current = _open_round(job, deadline)
+        current, first = _current_deadline(job, deadline, saved)
         if current != deadline:
             fields = {**saved["fields"], "deadline": current.isoformat() if current else None}
-            job.structured_fields = {**saved, "fields": fields}
+            job.structured_fields = {**saved, "fields": fields, "first_round": first}
             session.commit()
         return
     try:
         read_on = date.fromisoformat(str(saved.get("extracted_at"))[:10])
     except ValueError:
         read_on = None
-    right = _open_round(job, _deadline_year(job, deadline, read_on))
+    right, first = _current_deadline(job, _deadline_year(job, deadline, read_on), saved)
     fields = {**saved["fields"], "deadline": right.isoformat() if right else None}
-    job.structured_fields = {**saved, "fields": fields, "deadline_checked": True}
+    job.structured_fields = {
+        **saved, "fields": fields, "deadline_checked": True, "first_round": first,
+    }  # fmt: skip
     session.commit()
 
 
@@ -361,13 +349,16 @@ def extract_and_save(
         before = date.fromisoformat(str(known))
     except (KeyError, ValueError):
         before = None
-    deadline = _open_round(job, _deadline_year(job, fields.deadline, before=before))
+    before = _first_round(saved, fields.deadline) or before
+    read = _deadline_year(job, fields.deadline, before=before)
+    deadline, first = _current_deadline(job, read, saved)
     fields = fields.model_copy(update={"deadline": deadline})
     job.structured_fields = {
         "fields": fields.model_dump(mode="json"),
         "prompt_version": PROMPT_VERSION,
         "text_sha256": digest,
         "deadline_checked": True,
+        "first_round": first,
         "extracted_at": utcnow().isoformat(),
     }
     session.commit()

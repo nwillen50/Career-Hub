@@ -18,9 +18,10 @@ from careerhub.core.secrets import InMemoryKeyStore
 from careerhub.core.storage import session_factory
 from careerhub.llm import Router
 from careerhub.llm.fake import FakeProvider
-from careerhub.modules.jobs.extract import JobFields, _open_round, extract_and_save
+from careerhub.modules.jobs.extract import JobFields, extract_and_save
 from careerhub.modules.jobs.filters import FilterResult, apply_filters, prefilter
 from careerhub.modules.jobs.greenhouse import normalize
+from careerhub.modules.jobs.rounds import open_round
 from careerhub.modules.jobs.store import store_jobs
 from careerhub.modules.plan.weekly import build_tasks
 from careerhub.pipeline import run_nightly
@@ -251,20 +252,15 @@ def test_cambridge_in_another_state_is_not_beside_boston() -> None:
     assert not check("Build.", place="USA - Maryland - Cambridge").passed
 
 
-def rounds(text: str, now: datetime, monkeypatch: pytest.MonkeyPatch, day: date) -> date | None:
-    monkeypatch.setattr("careerhub.modules.jobs.extract.utcnow", lambda: now)
-    return _open_round(Job(title="Analyst", raw_text=text), day)
-
-
-def test_the_round_that_is_open_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_round_that_is_open_counts() -> None:
     text = "Round 1: October 15, 2026\nRound 2: January 20, 2027\nFinal round: March 1, 2027"
     first, second = date(2026, 10, 15), date(2027, 1, 20)
-    october, january = datetime(2026, 10, 15, 12, tzinfo=UTC), datetime(2027, 1, 4, tzinfo=UTC)
-    assert rounds(text, october, monkeypatch, first) == first  # due today
-    assert rounds(text, january, monkeypatch, first) == second
-    assert rounds(text, january, monkeypatch, second) == second
-    spring = datetime(2027, 4, 1, 12, tzinfo=UTC)
-    assert rounds(text, spring, monkeypatch, date(2027, 3, 1)) == date(2027, 3, 1)  # it is over
+    last = date(2027, 3, 1)
+    assert open_round(text, first, first) == first  # due today
+    assert open_round(text, first, date(2027, 1, 4)) == second
+    assert open_round(text, second, date(2027, 1, 20)) == second
+    assert open_round(text, second, date(2027, 1, 21)) == last
+    assert open_round(text, last, date(2027, 4, 1)) == last  # it is over
 
 
 @pytest.mark.parametrize(
@@ -275,8 +271,6 @@ def test_the_round_that_is_open_counts(monkeypatch: pytest.MonkeyPatch) -> None:
         "Priority deadline: September 1, 2026. Final deadline: October 15, 2026.",
     ],
 )
-def test_a_real_deadline_that_passed_stays_passed(
-    text: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_real_deadline_that_passed_stays_passed(text: str) -> None:
     day = date(2026, 10, 15)
-    assert rounds(text, datetime(2027, 1, 4, tzinfo=UTC), monkeypatch, day) == day
+    assert open_round(text, day, date(2027, 1, 4)) == day

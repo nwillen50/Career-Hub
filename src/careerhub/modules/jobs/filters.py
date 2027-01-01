@@ -23,10 +23,11 @@ from careerhub.core.companies import names_of
 from careerhub.core.models import Assessment, Job
 from careerhub.core.names import company_key
 from careerhub.modules.jobs.believable import (
-    TERM,
+    asks_for_class,
     believable_pay,
     believable_window,
     graduates_by_january,
+    graduates_in_fall,
     graduates_in_spring,
     states_year,
 )
@@ -648,12 +649,31 @@ def _location_ok(
     return False, f"located in {where}, outside your locations"
 
 
-#: The top of a pay range: "$72,000 - $85,000", "$72K to 85K".
-_RANGE_TOP = re.compile(
-    r"\$\s?\d[\d,.]{0,12}[kK]?\s{0,3}(?:-|\u2013|\u2014|to)\s{0,3}\$?\s?"
-    r"(\d{2,3})(?:,(\d{3})(?![,\d])|[kK]\b)"
+#: A dollar range: "$72,000 - $85,000", "$72K to 85K", "$72-85K".
+_RANGE = re.compile(
+    r"\$\s?(\d{2,3})(?:,(\d{3})(?![,\d])|[kK])?(?:\.00)?\s{0,3}(?:-|\u2013|\u2014|to)\s{0,3}"
+    r"\$?\s?(\d{2,3})(?:,(\d{3})(?![,\d])|[kK]\b)"
 )
-_MOST_PAY = 2_000_000
+#: Ranges that are no pay, pay that isn't sure, and pay for another job in the same posting.
+_OTHER_RANGE = re.compile(
+    r"\b(?:grants?|budgets?|insurance|coverage|loans?|portfolios?|customers?|clients?|revenue"
+    r"|deals?|accounts?|invest\w*|funds?|funding|donat\w*|gifts?|contracts?|quotas?|ote"
+    r"|on[- ]target|bonus\w*|commissions?|senior|sr|staff|principal|lead|manager|director)\b",
+    re.I,
+)
+
+
+def _ranges_of_pay(posting: str) -> list[int]:
+    """Return the top of each range in a posting that reads as yearly pay for the job."""
+    tops = []
+    for sentence in re.split(r"[\n;]|\.\s", posting):
+        if _OTHER_RANGE.search(sentence):
+            continue
+        for a, b, c, d in _RANGE.findall(sentence):
+            low, top = int(f"{a}{b or '000'}"), int(f"{c}{d or '000'}")
+            if believable_pay(low, top) and top <= 2 * low:
+                tops.append(top)
+    return tops
 
 
 def _pay_ok(minimum: int, fields: JobFields | None, posting: str = "") -> tuple[bool | None, str]:
@@ -671,8 +691,7 @@ def _pay_ok(minimum: int, fields: JobFields | None, posting: str = "") -> tuple[
         if low is None:
             return None, "no salary was listed"
         return (True, "") if low >= minimum else (None, f"pay starts at ${low:,}; no top is listed")
-    others = [int(f"{a}{b or '000'}") for a, b in _RANGE_TOP.findall(posting)]
-    if top < minimum and any(minimum <= pay <= _MOST_PAY for pay in others):
+    if top < minimum and any(pay >= minimum for pay in _ranges_of_pay(posting)):
         return None, f"pay was read as up to ${top:,}, but the posting also lists a higher range"
     if top < minimum:
         return False, f"pay tops out at ${top:,}, below your ${minimum:,}"
@@ -756,8 +775,9 @@ _NOT_ABOUT_YOU = re.compile(
 
 #: What follows a degree that is only wished for: "Master's degree in CS strongly preferred".
 _WISHED = re.compile(
-    r"(?:\s+degree)?(?:\s+in\s+[^.;,\n]{0,40}?)?\s+(?:is\s+)?(?:strongly\s+|highly\s+)?"
-    r"(?:preferred|a plus|desired)\b",
+    # Not past another degree or wish: "Master's in statistics (PhD preferred)" (CH-366).
+    r"(?:\s+degree)?(?:\s+in\s+(?:(?!\bwith\b|\bph\.?\s?d|\bdoctor|\bmba\b)[^.;,(\n]){0,40}?)?"
+    r"\s+(?:is\s+)?(?:strongly\s+|highly\s+)?(?:preferred|a plus|desired)\b",
     re.I,
 )
 
@@ -772,16 +792,46 @@ _TUITION = re.compile(
 _WISHED_EDUCATION = re.compile(r"\b(?:preferred\s+education|education\s+preferred)\s*:[^\n]*", re.I)
 
 
-#: A part of a posting about what is only wished for: "Preferred qualifications:" and the lines
-#: under it, to the next heading or requirement.
-_WISHED_PART = re.compile(
-    r"^[^\n:]{0,20}\b(?:preferred|desired|bonus|nice[- ]to[- ]haves?)\b"
-    r"(?:[^\n:]{0,30}:[^\n]*"
-    r"|[^\n:]{0,10}\b(?:qualifications|skills|experience|requirements)[ \t]*$)"
-    r"(?:\n[ \t]*(?=\n))?"
-    r"(?:\n(?![^\n]*:[ \t]*$)(?![^\n]*\b(?:required|requires?|must|minimum|basic)\b)[^\n]+)*",
-    re.I | re.M,
+#: A heading over what is only wished for: "Preferred qualifications:", "Nice to have".
+_WISHES = re.compile(
+    r"^(?:[^\n:]{0,20}\b)?(?:preferred|desired|nice[- ]to[- ]haves?"
+    r"|bonus\s+(?:points|skills|qualifications))\b[^\n:]{0,30}(?P<colon>:)?(?P<rest>.*)$",
+    re.I,
 )
+_WISHES_END = re.compile(
+    r"^(?:preferred|desired|nice[- ]to[- ]haves?|.*\b(?:qualifications|skills|experience|education"
+    r"|requirements|points))$",
+    re.I,
+)
+_NEEDS = re.compile(r"\b(?:required?|requires|requirements|must|minimum|basic)\b", re.I)
+#: A line that starts another part: "Education: ...", "Qualifications", "About Acme".
+_NEW_PART = re.compile(
+    r"^(?:[^\n:]{1,40}:.*|(?:education|(?:your\s+)?(?:qualifications|skills|experience)"
+    r"|what\s+you\b.*"
+    r"|who\s+you\b.*|you\s+(?:have|are|will)\b.*|about\b.*|responsibilities|benefits|compensation|salary"
+    r"|the\s+role|our\s+\w+|how\s+to\s+apply|why\s+\w+.*|location|perks.*))$",
+    re.I,
+)
+
+
+def _without_wishes(posting: str) -> str:
+    """Return a posting without the parts about what is only preferred (CH-366).
+
+    A part goes on to the next heading. Its text has no blank lines, so the headings are all there
+    is. In doubt a line stays, and what it asks for counts.
+    """
+    kept, wished = [], False
+    for line in map(str.strip, posting.split("\n")):
+        found = _WISHES.match(line)
+        rest = (found["rest"] or "").strip() if found else ""
+        if found and not _NEEDS.search(line) and (found["colon"] or _WISHES_END.match(line)):
+            wished = not rest  # "Preferred: Python" is one line; "Preferred:" a whole part
+            continue
+        if wished and (_NEEDS.search(line) or _NEW_PART.match(line)):
+            wished = False
+        if not wished:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def _no_higher_needed(posting: str, needed: str, highest: str) -> bool:
@@ -792,7 +842,7 @@ def _no_higher_needed(posting: str, needed: str, highest: str) -> bool:
     posting = _TUITION.sub(" ", re.sub(r"(?<=[a-z]),\s*MA\b", " ", posting))
     if not re.search(_NAMED[needed], posting):
         return False
-    rest = _WISHED_PART.sub(" ", posting)
+    rest = _without_wishes(posting)
     above = [_NAMED[degree] for degree in _NAMED if rank(degree) > rank(highest)]
     return all(_WISHED.match(rest, found.end()) for d in above for found in re.finditer(d, rest))
 
@@ -894,10 +944,8 @@ def _to_the_end_of_term(posting: str, high: date | None) -> date | None:
 
     Degrees of a spring term are given in May or June (CH-349), and of a fall term in December.
     """
-    if high and high.month in (9, 10, 11):
-        fall = rf"\bfall\s+{TERM}{high.year}\b"
-        if re.search(rf"{fall}\s+grad|\bgraduat\w*[^.\n]{{0,30}}{fall}", posting, re.I):
-            return date(high.year, 12, 31)
+    if high and graduates_in_fall(posting, high):
+        return date(high.year, 12, 31)
     if high is None or not graduates_in_spring(posting, high):
         return high
     return date(high.year, 6, 30)
@@ -954,7 +1002,12 @@ def _eligibility(
             # "Class of 2027" and "New Grad 2027" also want who finishes in December 2026 (CH-349).
             # It may also say by when: "class of 2027 ... by August 2027" (CH-366).
             year = me.graduation.year + 1
-            just_before = low == date(year, 1, 1) and me.graduation.month >= 7
+            whole = high is not None and (high.year, high.month) == (year, 12)
+            just_before = (
+                low == date(year, 1, 1)
+                and me.graduation.month >= 7
+                and (whole or asks_for_class(posting, year))
+            )
             if broken == high and year_only and not graduates_by_january(posting, high):
                 uncertain.append("targets a graduation window; its last year is yours")
             elif just_before and not graduates_by_january(posting, low):

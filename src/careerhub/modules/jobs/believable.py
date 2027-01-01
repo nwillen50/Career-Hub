@@ -111,17 +111,58 @@ def graduates_in_spring(text: str, day: date) -> bool:
     Only if the posting says "Spring 2027" about graduating, and not the month itself: "graduate by
     March 2027. The role starts in Spring 2027" has a real limit.
     """
-    if day.month not in (3, 4):
-        return False
+    names, numbers = r"mar(?:ch)?|apr(?:il)?", "0?[34]"
+    return day.month in (3, 4) and _is_a_term(
+        text, day, r"spring\s*(?:/\s*summer\s*)?", names, numbers
+    )
+
+
+def graduates_in_fall(text: str, day: date) -> bool:
+    """Say whether an end of September to November stands for the fall term, which ends in December.
+
+    As for spring: not when the posting states the month itself (CH-366).
+    """
+    names, numbers = r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?", "(?:0?9|1[01])"
+    return day.month in (9, 10, 11) and _is_a_term(text, day, r"(?:fall|autumn)\s*", names, numbers)
+
+
+def _is_a_term(text: str, day: date, term: str, names: str, numbers: str) -> bool:
+    """Say whether a posting names a term of the year of `day` about graduating, and no month."""
     year = rf"(?:{day.year}|['\u2018\u2019]{day:%y})(?!\d)"
-    spring = re.compile(rf"\bspring\s*(?:/\s*summer\s*)?{TERM}{year}", re.I)
+    named = re.compile(rf"\b{term}{TERM}{year}", re.I)
     month = re.compile(
-        rf"\b(?:mar(?:ch)?|apr(?:il)?)\b\.?,?\s+(?:\d{{1,2}},?\s+)?(?:of\s+)?{year}"
-        rf"|(?<![\d/])0?[34]/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])",
+        rf"\b(?:{names})\b\.?,?\s+(?:\d{{1,2}},?\s+)?(?:of\s+)?{year}"
+        rf"|(?<![\d/]){numbers}/(?:\d{{1,2}}/)?(?:{day.year}|{day:%y})(?![\d/])",
         re.I,
     )
-    return _near_graduating(text, spring, strict=True) and not _near_graduating(
+    return _near_graduating(text, named, strict=True) and not _near_graduating(
         text, month, strict=True
+    )
+
+
+_SEASON_OR_MONTH = (
+    r"(?:spring|summer|fall|autumn|winter|semester|term|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?"
+    r"|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\.?,?\s+(?:of\s+)?"
+)
+
+
+def asks_for_class(text: str, year: int) -> bool:
+    """Say whether a posting wants the "class of 2027" or "2027 graduates" as a whole (CH-366).
+
+    "Spring 2027 graduates" and "graduate between January and June 2027" are only part of a year.
+    """
+    if re.search(rf"\b{_SEASON_OR_MONTH}{year}\s+(?:\w+\s+)?grad", text, re.I) or re.search(
+        rf"\bjan(?:uary|\.)?\s+(?:and|to|through|until|[-\u2013])\s+\w+\.?\s+{year}", text, re.I
+    ):
+        return False
+    short = rf"(?:{year}|['\u2018\u2019]{year % 100:02d})(?!\d)"
+    return bool(
+        re.search(
+            rf"\bclass(?:es)?\s+of\s+[^.;\n]{{0,12}}?{short}|\b{year}\s+(?:\w+\s+)?grad"
+            rf"|\bgrad(?:uate)?s?\s*[,(-]?\s*(?:class\s+)?(?:of\s+)?{short}",
+            text,
+            re.I,
+        )
     )
 
 

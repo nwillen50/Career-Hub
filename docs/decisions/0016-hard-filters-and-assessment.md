@@ -61,5 +61,11 @@ A model returns one value where a posting gives several. These are now shown wit
 - **"Class of 2027" with another end** ("by August 2027"), if you graduate from July 2026 on.
 - **The end of a term**: a fall term ends in December, and "spring semester 2027" counts like "Spring 2027".
 
-A first round or a priority deadline is the deadline until it passes. Then the next round the posting gives takes its
-place, or none, because the job is still open. This is looked at each night, without a model call.
+Each needs clear words in the posting. A dollar range counts as pay only when it is no wider than twice its low end and its
+sentence isn't about grants, budgets, insurance, customers, commission or a senior role. A heading such as "Preferred
+qualifications" ends at the next heading. "Class of 2027" doesn't cover "Spring 2027" or "between January and June 2027". In
+doubt the posting's requirement counts, as before.
+
+A first round or a priority deadline is the deadline until it passes. Then the next round the posting gives takes its place. If
+all have passed, the last one is the deadline. If the posting gives no other date, there is none, because the job is still
+open. This is looked at each night, without a model call (`rounds.py`).
