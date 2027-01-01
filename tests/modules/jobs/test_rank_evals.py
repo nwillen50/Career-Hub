@@ -4,7 +4,10 @@ import json
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 
+from careerhub.core.models import Base
 from careerhub.llm import LLMRequest, LLMResponse, Router
 from careerhub.llm.provider import Destination
 from careerhub.modules.jobs.evals import EvalError
@@ -55,8 +58,16 @@ GOOD_MODEL = {
 }
 
 
+def no_contacts() -> Session:
+    """The user's own database, with nobody in it."""
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    return Session(engine)
+
+
 def run(by_title: dict[str, int], constraints: HardConstraints | None = None):  # type: ignore[no-untyped-def]
     return run_ranking_eval(
+        no_contacts(),
         Router([Scripted(by_title)]),
         load_labeled(SAMPLE),
         DOC,
@@ -90,7 +101,14 @@ def test_too_many_nos_in_the_top_fail_the_eval() -> None:
     # Add a second "no" by relabeling via a copy of the cases.
     cases = [c.model_copy(update={"label": "no"}) for c in load_labeled(SAMPLE)]
     report = run_ranking_eval(
-        Router([Scripted(GOOD_MODEL)]), cases, DOC, RUBRIC, HardConstraints(), ["m"], ["m"]
+        no_contacts(),
+        Router([Scripted(GOOD_MODEL)]),
+        cases,
+        DOC,
+        RUBRIC,
+        HardConstraints(),
+        ["m"],
+        ["m"],
     )
     assert len(report.no_in_top) == 3 and not report.passed
 
@@ -108,7 +126,14 @@ def test_unscorable_postings_are_listed_not_hidden() -> None:
             return LLMResponse(text="nonsense", provider=self.name, model=self.model)
 
     report = run_ranking_eval(
-        Router([Broken({})]), load_labeled(SAMPLE), DOC, RUBRIC, HardConstraints(), ["m"], ["m"]
+        no_contacts(),
+        Router([Broken({})]),
+        load_labeled(SAMPLE),
+        DOC,
+        RUBRIC,
+        HardConstraints(),
+        ["m"],
+        ["m"],
     )
     assert len(report.unscored) == 3 and "could not be scored" in report.summary()
 

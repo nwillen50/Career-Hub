@@ -11,19 +11,20 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, String, case, func, or_, select
+from sqlalchemy import ColumnElement, Select, String, case, func, or_, select
 from sqlalchemy import cast as cast_type
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
-from careerhub.core.models import Assessment, Company, Job, Source, utcnow
+from careerhub.core.models import Application, Assessment, Company, Feedback, Job, Source, utcnow
 from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.reactions import handled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.web.shortlist import build_entries
 from careerhub.web.today import JobCard, job_cards
@@ -42,10 +43,28 @@ REACTED = {
 }
 
 
+def whole_number(value: str | None, below: int) -> int | None:
+    """Read a number from 0 up to `below` from the URL; anything else is None.
+
+    The length is checked first: Python refuses to read a number of thousands of digits (CH-365).
+    """
+    if not value or len(value) > 19 or not (value.isascii() and value.isdigit()):
+        return None
+    return number if (number := int(value)) < below else None
+
+
 def _score(value: str | None) -> int | None:
     """Read a score bound (0 to 100) from the URL; anything else means no bound."""
-    ok = value and value.isascii() and value.isdigit() and int(value) <= 100
-    return int(value) if value and ok else None
+    return whole_number(value, 101)
+
+
+#: A page link is good for one sitting. In a bookmark or a tab from yesterday, "hide" hides all.
+AS_OF_HOURS = 12
+
+
+def _moment(value: str | None) -> int | None:
+    """Read a time in microseconds from the URL; anything unexpected means none."""
+    return whole_number(value, 10**16)
 
 
 @dataclass(frozen=True)
@@ -66,11 +85,13 @@ class BrowseQuery:
     reacted: str = ""
     #: True to list the jobs the hard filters removed, each with its reason.
     filtered: bool = False
+    #: When page 1 was built (microseconds), for the page links of "hide": a job reacted to since
+    #: then still takes its place, or the next page would start too far down and skip jobs.
+    as_of: int | None = None
 
     @classmethod
     def clean(cls, raw: Mapping[str, str | None]) -> BrowseQuery:
         """Build a query from raw URL values; anything unexpected becomes the default."""
-        page, source = raw.get("page"), raw.get("source")
 
         def text(key: str) -> str:
             return " ".join((raw.get(key) or "").split())[:MAX_SEARCH]
@@ -78,9 +99,7 @@ class BrowseQuery:
         return cls(
             text("q"),
             raw.get("sort") if raw.get("sort") in SORTS else DEFAULT_SORT,  # type: ignore[arg-type]
-            int(page)
-            if page and page.isascii() and page.isdigit() and 0 < int(page) < 10_000
-            else 1,
+            whole_number(raw.get("page"), 10_000) or 1,
             raw.get("group") == "place",
             _score(raw.get("min_score")),
             _score(raw.get("max_score")),
@@ -88,11 +107,10 @@ class BrowseQuery:
             text("place"),
             raw.get("mode") if raw.get("mode") in MODES else "",  # type: ignore[arg-type]
             raw.get("age") if raw.get("age") in AGES else "",  # type: ignore[arg-type]
-            int(source)
-            if source and source.isascii() and source.isdigit() and int(source) < 2**62
-            else None,
+            whole_number(raw.get("source"), 2**62),
             raw.get("reacted") if raw.get("reacted") in REACTED else "",  # type: ignore[arg-type]
             raw.get("filtered") == "1",
+            _moment(raw.get("as_of")),
         )
 
     def params(self, **change: str | int | bool | None) -> str:
@@ -111,6 +129,7 @@ class BrowseQuery:
             "source": self.source,
             "reacted": self.reacted,
             "filtered": "1" if self.filtered else "",
+            "as_of": self.as_of,
             **change,
         }
         if values["page"] == 1:
@@ -171,6 +190,18 @@ def _posted(now: datetime) -> Any:
     return func.coalesce(cast_type(Job.posted_on, String), func.date(Job.first_seen_at, minutes))
 
 
+# A card shows the score rounded, and Python rounds 79.5 and 80.5 both to the even 80. SQLite rounds
+# 80.5 to 81, so the filters look for the scores that are shown as at least, or at most, `shown`.
+def _at_least(shown: int) -> ColumnElement[bool]:
+    edge, score = shown - 0.5, Assessment.fit_score
+    return score >= edge if shown % 2 == 0 else score > edge
+
+
+def _at_most(shown: int) -> ColumnElement[bool]:
+    edge, score = shown + 0.5, Assessment.fit_score
+    return score <= edge if shown % 2 == 0 else score < edge
+
+
 def _filtered(
     q: BrowseQuery, now: datetime, handled: Collection[int] = ()
 ) -> Select[tuple[Any, ...]]:
@@ -199,9 +230,9 @@ def _filtered(
             )
         )
     if q.min_score is not None:
-        query = query.where(Assessment.fit_score >= q.min_score)
+        query = query.where(_at_least(q.min_score))
     if q.max_score is not None:
-        query = query.where(Assessment.fit_score <= q.max_score)
+        query = query.where(_at_most(q.max_score))
     if q.company:
         query = query.where(contains(Company.name, q.company))
     if q.place:
@@ -215,10 +246,26 @@ def _filtered(
         today = now.astimezone(ZoneInfo(load_settings().timezone)).date()
         query = query.where(_posted(now) >= (today - timedelta(days=days)).isoformat())
     if q.source is not None:
-        query = query.where(Job.source_id == q.source)
+        copy = aliased(Job)  # The Muse may have had it first; its own board lists it too
+        also_there = select(copy.id).where(
+            copy.duplicate_of_id == Job.id, copy.source_id == q.source, copy.status != "closed"
+        )
+        query = query.where(or_(Job.source_id == q.source, also_there.exists()))
     if q.reacted:
         query = query.where(Job.id.not_in(handled) if q.reacted == "hide" else Job.id.in_(handled))
     return cast("Select[tuple[Any, ...]]", query)
+
+
+def _handled_since(session: Session, moment: datetime) -> set[int]:
+    """Return the jobs first reacted to or tracked at `moment` or later."""
+    recent: set[int] = set()
+    before: set[int] = set()
+    for model in (Feedback, Application):
+        for job_id, first in session.execute(
+            select(model.job_id, func.min(model.created_at)).group_by(model.job_id)
+        ):
+            (before if first < moment else recent).add(job_id)
+    return with_other_postings(session, recent - before)
 
 
 def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = None) -> BrowseView:
@@ -226,6 +273,13 @@ def gather_browse(session: Session, query: BrowseQuery, now: datetime | None = N
     now = now or utcnow()
     # As on Today: also the other postings of a job the user has dealt with.
     handled = handled_job_ids(session) if query.reacted else set()
+    if query.reacted == "hide":
+        this_moment = int(now.timestamp() * 1_000_000)
+        recent = query.as_of and this_moment - query.as_of < AS_OF_HOURS * 3_600_000_000
+        query = replace(query, as_of=query.as_of if recent else this_moment)
+        handled = handled - _handled_since(
+            session, datetime.fromtimestamp((query.as_of or 0) / 1_000_000, UTC)
+        )
     base = _filtered(query, now, handled)
     total = session.scalar(select(func.count()).select_from(base.subquery())) or 0
     pages = max(1, -(-total // PAGE_SIZE))

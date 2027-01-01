@@ -242,7 +242,7 @@ def test_a_job_without_wait_still_shows_todays_notification(
     run = only_run()
     run.__enter__()
     assert cli._notify(InMemoryKeyStore(), sleep=lambda s: run.__exit__(None, None, None)) == 0
-    assert banners == ["3 new top jobs and 2 follow-ups due. Open Today."]
+    assert banners == ["3 top jobs to look at and 2 follow-ups due. Open Today."]
 
 
 def test_the_web_app_opens_to_explain_a_broken_settings_file(

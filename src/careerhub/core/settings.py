@@ -36,6 +36,10 @@ def check_https(address: str, allow_this_machine: bool) -> None:
     parts = urlsplit(address.strip())
     if not parts.hostname:
         raise ValueError("the address needs a host, like https://api.example.com/v1")
+    try:
+        _ = parts.port
+    except ValueError:
+        raise ValueError("the port in the address is not a number, as in :8080") from None
     if parts.scheme == "https":
         return
     if allow_this_machine and parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS:
@@ -195,7 +199,7 @@ class Settings(BaseModel):
     #: Local time (24-hour ``HH:MM``) after which a skipped night is no longer caught up (CH-181).
     catchup_until: str = "08:00"
     #: Days of silence after which an Applied application becomes Ghosted on the nightly run.
-    ghost_after_days: int = Field(default=30, ge=1)
+    ghost_after_days: int = Field(default=30, ge=1, le=3650)
     #: Whether `hub schedule install` also writes the menu-bar helper's login agent (CH-191).
     menubar_on: bool = False
     #: Whether `hub schedule install` also writes the job for the one morning notification (CH-233).
@@ -210,15 +214,24 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def _check_providers_and_routes(self) -> Settings:
-        """Require unique provider names and routes that name only known providers."""
+        """Require unique provider names, and routes and overrides that name only known things."""
+        from careerhub.llm.catalog import (  # lazy: llm imports this module
+            PERSONAL_TASKS,
+            PUBLIC_TASKS,
+            preset_names,
+        )
+
+        tasks = (*PUBLIC_TASKS, *PERSONAL_TASKS)
+        if wrong := [name for name in self.preset_overrides if name not in preset_names()]:
+            raise ValueError(f"preset_overrides names no built-in model: {', '.join(wrong)}")
         names = [provider.name for provider in self.providers]
         if len(set(names)) != len(names):
             raise ValueError("provider names must be unique")
         for task, route in self.model_routes.items():
+            if task not in tasks:
+                raise ValueError(f"no task is called {task!r}; the tasks are {', '.join(tasks)}")
             if not route:
                 raise ValueError(f"route {task!r} names no providers")
-            from careerhub.llm.catalog import preset_names  # lazy: llm imports this module
-
             unknown = [name for name in route if name not in names and name not in preset_names()]
             if unknown:
                 raise ValueError(f"route {task!r} names unknown providers: {', '.join(unknown)}")
@@ -250,14 +263,26 @@ def settings_path() -> Path:
     return data_dir() / SETTINGS_FILENAME
 
 
+def _once_each(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Build one JSON object, refusing a name that is there twice: only the last would count."""
+    found: dict[str, object] = {}
+    for name, value in pairs:
+        if name in found:
+            raise SettingsError(f"has {name!r} more than once. Keep one of them.")
+        found[name] = value
+    return found
+
+
 def load_settings(path: Path | None = None) -> Settings:
     """Load settings from `path` (default: the data folder), or defaults if there is no file."""
     path = path or settings_path()
     if not path.exists():
         return Settings()
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_once_each)
         return Settings.model_validate(raw)
+    except SettingsError as error:
+        raise SettingsError(f"{path.name} {error}") from None
     except UnicodeDecodeError:
         raise SettingsError(f"{path.name} is not valid UTF-8 text.") from None
     except json.JSONDecodeError as error:
