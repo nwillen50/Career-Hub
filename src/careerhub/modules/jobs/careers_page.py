@@ -28,7 +28,12 @@ from careerhub.modules.jobs.find_boards import BoardHit, find_boards, how_to_add
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.never import is_never_requested, request_host
 from careerhub.modules.jobs.robots import Robots, parse_robots
-from careerhub.modules.jobs.sources import approval_note, propose_source, rejected_boards
+from careerhub.modules.jobs.sources import (
+    approval_note,
+    is_rejected,
+    propose_source,
+    rejected_boards,
+)
 from careerhub.modules.jobs.targets import Target
 
 #: The name a site's robots.txt can give rules for.
@@ -294,7 +299,7 @@ def track_company(
         target.enabled = True
         target.matched_on = None  # followed on purpose now, so "disable --matched-on" leaves it
         lines.append(f"{target.name} was already in your list; it is followed now.")
-    if (company_key(target.name), target.board_kind, target.board) in rejected_boards(session):
+    if is_rejected(rejected_boards(session), target.name, target.board_kind, target.board):
         lines.append(f"You rejected its board {target.board!r}, so another one is looked for.")
         target.board_kind = target.board = None
     if target.board:

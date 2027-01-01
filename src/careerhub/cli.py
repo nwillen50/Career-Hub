@@ -959,6 +959,15 @@ def _add_job(
             if text is None and not stdin.isatty():
                 text = stdin.read()
             result = add_job(session, url, company, title, text, client, aliases=_aliases())
+        if (  # piped text can say it is another opening too, as the file does (CH-361)
+            result.listed
+            and text is None
+            and not stdin.isatty()
+            and classify(url) is None
+            and find_by_link(session, url) is None
+            and (text := stdin.read()).strip()
+        ):
+            result = add_job(session, url, company, title, text, client, aliases=_aliases())
     except (ManualJobError, OSError) as error:
         print(f"Couldn't add the job. {error}")
         return 1

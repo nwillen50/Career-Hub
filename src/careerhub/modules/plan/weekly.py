@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session, aliased
 from careerhub.core.models import Application, Interaction, Job, Person, PlanBlock, utcnow
 from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, open_posting
 from careerhub.modules.jobs.reactions import settled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
 from careerhub.modules.network import warm_paths
 from careerhub.modules.plan.freebusy import Interval
@@ -262,8 +263,10 @@ def build_tasks(
         .join(finished, finished.dedupe_key == Job.dedupe_key)
         .where(finished.id.in_(applied), finished.source_id != Job.source_id)
     )
-    done |= {job_id for job_id in session.scalars(applied) if job_id is not None}
-    done |= set(session.scalars(copies))
+    marked = {job_id for job_id in session.scalars(applied) if job_id is not None}
+    # A search site's posting of the other opening has the same title too, and stays (CH-361).
+    same = with_other_postings(session, marked, reposts=True)
+    done |= marked | (set(session.scalars(copies)) & same)
     outreach: dict[int, PlanTask] = {}
     # Boards often keep listing a job after its deadline. It can't be planned any more, and must not
     # take the place of one that can (CH-279).

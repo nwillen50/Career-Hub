@@ -275,7 +275,8 @@ def _measure(
         better, worse = (a, b) if _RANK[a.label] > _RANK[b.label] else (b, a)
         total += 1
         sb, sw = scores[better.id], scores[worse.id]
-        right += (sb or 0.0) > (sw or 0.0) if sb is not None else 0
+        # Not 0 for a missing one: an internship's penalty can take its score below that (CH-361).
+        right += sb is not None and (sw is None or sb > sw)
     report.pair_accuracy = right / total if total else None
     for label in ("great", "okay", "no"):
         values = [s for c in cases if c.label == label and (s := scores[c.id]) is not None]

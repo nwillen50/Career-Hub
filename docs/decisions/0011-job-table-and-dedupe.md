@@ -111,3 +111,10 @@ search site's old posting closes (14 days). A search never lists everything, so 
 - A search site's posting linked to one opening at a board is not a copy of the second one there. Turning down one
   opening no longer hides the other.
 - A repost of a settled job is wanted again when the user puts that repost in the Tracker as one to apply to.
+
+## Amendment (CH-361, Jan 1): the orders CH-360 left out
+
+- When a search site had both openings first, the posting of the one that ended loses its card too. So does a second
+  search's copy of it, once the first search stops listing it.
+- "Done" on an Apply block settles that opening only, like a reaction does.
+- After a repost you wanted, the next repost is news too, until you turn one of them down or apply.

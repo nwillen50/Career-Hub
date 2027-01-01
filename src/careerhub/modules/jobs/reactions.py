@@ -141,7 +141,8 @@ def settled_job_ids(session: Session) -> set[int]:
     The Tracker's status wins over an "applied" reaction, because the user may have changed it there
     since (CH-235). A job that is only "interested" or "reached out" is not settled: the user may
     still want to apply. Other postings of a settled job are settled too, reposts included (CH-260),
-    unless the user put the repost itself in the Tracker as one to apply to (CH-360).
+    unless the user put the repost itself in the Tracker as one to apply to (CH-360). Then a later
+    repost of that one is open too, until the user settles one of those (CH-361).
     """
     newest = select(func.max(Feedback.id)).group_by(Feedback.job_id)
     # Turned down, and then set to a status that still needs applying: wanted again (CH-317).
@@ -163,7 +164,13 @@ def settled_job_ids(session: Session) -> set[int]:
     if not wanted:
         return everything
     itself = with_other_postings(session, settled)
-    return everything - (with_other_postings(session, wanted - itself) - itself)
+    wanted -= itself
+    revived = with_other_postings(session, wanted, reposts=True)
+    for job_id in settled & revived:
+        after = with_other_postings(session, {job_id}, reposts=True)
+        if not after & wanted:  # settled after the wanted one, so what follows it is settled too
+            revived -= after
+    return everything - (revived - itself)
 
 
 def current_reaction(session: Session, job_id: int) -> str | None:

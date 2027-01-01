@@ -601,30 +601,49 @@ def only_visible_copies[Q](query: Q) -> Q:
             ~paired,
         )
 
-    ended, still, second = aliased(Job), aliased(Job), aliased(Job)
-    on_the_board = (  # a posting linked to this one that its company's board still lists
-        select(still.id)
-        .where(still.duplicate_of_id == Job.id, still.source_id.not_in(searches), is_open(still))
-        .correlate(Job)
-        .exists()
-    )
-    only_second_left = (  # the board closed its posting of this one, and shows another opening
-        select(ended.id)
-        .join(second, second.source_id == ended.source_id)
-        .where(
-            ended.duplicate_of_id == Job.id,
-            ended.status == "closed",
-            ended.source_id.not_in(searches),
-            second.dedupe_key == Job.dedupe_key,
-            second.duplicate_of_id.is_(None),
-            is_open(second),
+    def outlived(first: Any) -> Any:
+        """Say whether a search site's posting stands for an opening its company's board closed.
+
+        `first` is the posting the board's own is linked to: this one, or the one it is a copy of.
+        """
+        ended, still, second = aliased(Job), aliased(Job), aliased(Job)
+        seconds_original = aliased(Job)
+        on_the_board = (  # a posting of this opening that its company's board still lists
+            select(still.id)
+            .where(
+                still.duplicate_of_id == first.id,
+                still.source_id.not_in(searches),
+                is_open(still),
+            )
+            .correlate(first)
+            .exists()
         )
-        .correlate(Job)
-        .exists()
-    )
-    outlived = and_(
-        Job.source_id.in_(searches), Job.id.not_in(tracked), only_second_left, ~on_the_board
-    )
+        only_second_left = (  # the board closed its posting of this one, and has another opening
+            select(ended.id)
+            .join(second, second.source_id == ended.source_id)
+            .outerjoin(seconds_original, seconds_original.id == second.duplicate_of_id)
+            .where(
+                ended.duplicate_of_id == first.id,
+                ended.status == "closed",
+                ended.source_id.not_in(searches),
+                second.dedupe_key == first.dedupe_key,
+                is_open(second),
+                # Only if that one has a card: its own, or another search posting's (CH-361).
+                or_(
+                    second.duplicate_of_id.is_(None),
+                    and_(seconds_original.id != first.id, is_open(seconds_original)),
+                ),
+            )
+            .correlate(first)
+            .exists()
+        )
+        return and_(
+            Job.source_id.in_(searches),
+            first.source_id.in_(searches),
+            Job.id.not_in(tracked),
+            only_second_left,
+            ~on_the_board,
+        )
 
     sibling = aliased(Job)
     older_open_copy = (
@@ -640,8 +659,10 @@ def only_visible_copies[Q](query: Q) -> Q:
     )
     visible = select_query.outerjoin(original, original.id == Job.duplicate_of_id).where(
         or_(
-            and_(Job.duplicate_of_id.is_(None), ~outlived),
-            and_(~is_open(original), ~older_open_copy, ~replaced(Job)),  # one stands in
+            and_(Job.duplicate_of_id.is_(None), ~outlived(Job)),
+            and_(  # one stands in
+                ~is_open(original), ~older_open_copy, ~replaced(Job), ~outlived(original)
+            ),
             # Both listed by the company's own board: the first one came back, so two openings.
             and_(
                 is_open(original),
