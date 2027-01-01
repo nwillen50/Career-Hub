@@ -12,14 +12,16 @@ never in the nightly run.
 from __future__ import annotations
 
 import re
+import shlex
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 import httpx
 from sqlalchemy.orm import Session
 
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.lever import EU_HOST
+from careerhub.modules.jobs.sources import is_rejected, propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
 
 TIMEOUT_SECONDS = 15.0
@@ -67,6 +69,20 @@ class BoardHit:
     kind: str
     token: str
     verified: bool
+    #: "eu" for a company on Lever's European site.
+    region: str = "us"
+
+    @property
+    def url(self) -> str:
+        """The board's public address."""
+        if self.region == "eu":
+            return f"https://{EU_HOST}/{self.token}"
+        return BOARD_URLS[self.kind].format(token=self.token)
+
+    @property
+    def config(self) -> dict[str, str]:
+        """What a source needs to read the board."""
+        return {"board": self.token} | ({"region": "eu"} if self.region == "eu" else {})
 
 
 @dataclass
@@ -101,6 +117,18 @@ def candidate_tokens(name: str) -> list[str]:
     return seen[:MAX_TOKENS]
 
 
+def _texts(body: object) -> Iterator[str]:
+    """Return every text in a board's answer, each on its own."""
+    if isinstance(body, str):
+        yield body
+    elif isinstance(body, dict):
+        for value in body.values():
+            yield from _texts(value)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _texts(value)
+
+
 def _mentions(body: object, name: str) -> bool:
     """Say whether the board's answer names the company (every distinctive word, whole words).
 
@@ -110,7 +138,8 @@ def _mentions(body: object, name: str) -> bool:
     words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in _GENERIC]
     if not words:
         return False
-    text = str(body).lower()
+    # Not in an address: that holds the name we guessed, whoever's board it is (CH-357).
+    text = re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(body))).lower()
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
 
 
@@ -142,6 +171,14 @@ def probe(kind: str, token: str, name: str, client: httpx.Client) -> BoardHit | 
     return BoardHit(kind, token, _mentions(jobs, name))
 
 
+def how_to_add(name: str, hit: BoardHit) -> str:
+    """Say how to use a board that Career Hub isn't sure about."""
+    return (
+        f"  Look at {hit.url}. If it is theirs: hub sources add {hit.kind} "
+        f"{shlex.quote(name)} {hit.url}"
+    )
+
+
 def find_boards(
     session: Session,
     targets: list[Target],
@@ -158,6 +195,10 @@ def find_boards(
     say = progress or (lambda _line: None)
     http = client or httpx.Client(timeout=TIMEOUT_SECONDS)
     report = FindReport()
+    rejected = rejected_boards(session)
+    for target in targets:
+        if target.enabled and is_rejected(rejected, target.name, target.board_kind, target.board):
+            target.board_kind = target.board = None  # the user said it is another company's
     todo = [t for t in targets if t.enabled and not t.board and not t.unsupported_ats]
     if todo:
         worst = len(todo) * MAX_TOKENS * len(BOARD_URLS) * REQUEST_DELAY_SECONDS
@@ -186,6 +227,8 @@ def find_boards(
         try:
             for token in candidate_tokens(target.name):
                 for kind in BOARD_URLS:
+                    if is_rejected(rejected, target.name, kind, token):
+                        continue
                     if not first:
                         sleep(REQUEST_DELAY_SECONDS)
                     first = False

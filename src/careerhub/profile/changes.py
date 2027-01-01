@@ -24,6 +24,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -34,6 +35,8 @@ from careerhub.core.paths import data_dir
 
 SNAPSHOT_FILENAME = "scored-snapshot.json"
 _NOT_WORD = re.compile(r"[^\w\s+#]")  # "+" and "#" stay: C, C++ and C# are different skills
+#: Up to this many changed words, a changed word that is only a typo fix doesn't count (CH-305).
+_FEW_WORDS = 100
 LIST_LABELS = {
     "education": "education",
     "skills": "skills",
@@ -79,14 +82,25 @@ def build_snapshot(
 
 
 def edit_distance(a: str, b: str) -> int:
-    """Return the number of single-letter edits that turn `a` into `b` (Levenshtein)."""
+    """Return the number of single-letter edits that turn `a` into `b` (Levenshtein).
+
+    Two neighbouring letters the wrong way round ("Leanring") are one edit.
+    """
+    earlier: list[int] = []
     previous = list(range(len(b) + 1))
     for i, ch_a in enumerate(a, start=1):
         row = [i]
         for j, ch_b in enumerate(b, start=1):
             row.append(min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (ch_a != ch_b)))
-        previous = row
+            if i > 1 and j > 1 and (ch_a, a[i - 2]) == (b[j - 2], ch_b):
+                row[j] = min(row[j], earlier[j - 2] + 1)
+        earlier, previous = previous, row
     return previous[-1]
+
+
+def _without_accents(text: str) -> str:
+    split = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in split if not unicodedata.combining(ch))
 
 
 def same_item(a: str, b: str, typo_distance: int) -> bool:
@@ -94,14 +108,21 @@ def same_item(a: str, b: str, typo_distance: int) -> bool:
 
     Short items must match exactly ("R" and "Go", "AWS" and "iOS" are different skills), the allowed
     edits grow with length (about one per four letters, at most `typo_distance`), and any change in
-    the numbers (a salary, a year, a date) makes it a different item.
+    the numbers (a salary, a year, a date) makes it a different item. The same goes
+    for each word of a longer item: "BS Physics" and "MS Physics" are different degrees (CH-329).
     """
+    a, b = _without_accents(a), _without_accents(b)  # "São Paulo" typed as "Sao Paulo"
     if a == b:
         return True
     if re.findall(r"\d+", a) != re.findall(r"\d+", b):
         return False
     allowed = min(typo_distance, (min(len(a), len(b)) - 1) // 4)
-    return allowed > 0 and edit_distance(a, b) <= allowed
+    if allowed <= 0 or edit_distance(a, b) > allowed:
+        return False
+    words = a.split(), b.split()
+    if len(words[0]) == 1 or len(words[0]) != len(words[1]):
+        return True
+    return all(same_item(one, two, typo_distance) for one, two in zip(*words, strict=True))
 
 
 def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) -> tuple[int, int]:
@@ -117,15 +138,42 @@ def _list_changes(old: Sequence[str], new: Sequence[str], typo_distance: int) ->
     return len(unmatched), removed
 
 
-def _word_change_percent(old: Sequence[str], new: Sequence[str]) -> float:
-    """Return how many words changed, as a percent of the old text (100 if it was empty)."""
+def _without_skills(snapshot: Mapping[str, list[str]]) -> list[str]:
+    """Return the words of the resume facts without their "More skills: ..." line.
+
+    That line has only the skills that `profile.md` doesn't, so copying one there takes it out.
+    Skills are compared on their own, as a list, and must not count twice (CH-347). In projects,
+    jobs and courses every word counts, also one that is a skill.
+    """
+    words = snapshot.get("facts_words", [])
+    heading = ["more", "skills"]
+    start = next((i for i in range(len(words)) if words[i : i + 2] == heading), None)
+    if start is None:
+        return list(words)
+    skills = sorted((item.split() for item in snapshot.get("skills", [])), key=len, reverse=True)
+    end = start + 2
+    while skill := next((s for s in skills if words[end : end + len(s)] == s), None):
+        end += len(skill)
+    return [*words[:start], *words[end:]]
+
+
+def _word_change_percent(
+    old: Sequence[str], new: Sequence[str], typo_distance: int, size: int
+) -> float:
+    """Return how many words changed, as a percent of `size`, the length of the whole old text.
+
+    It is 100 if there was no old text.
+    """
     if not old and not new:
         return 0.0
     if not old:
         return 100.0
     before, after = Counter(old), Counter(new)
-    changed = max(sum((after - before).values()), sum((before - after).values()))
-    return 100.0 * changed / len(old)
+    added, removed = list((after - before).elements()), list((before - after).elements())
+    changed = max(len(added), len(removed))
+    if changed <= _FEW_WORDS:  # comparing every pair of words takes too long for a rewritten text
+        changed = max(_list_changes(removed, added, typo_distance))
+    return 100.0 * changed / size
 
 
 def meaningful_changes(
@@ -141,8 +189,13 @@ def meaningful_changes(
         if added or removed:
             parts = [f"{n} {what}" for n, what in ((added, "added"), (removed, "removed")) if n]
             reasons.append(f"{label}: {' and '.join(parts)}")
-    for name, label in (("about_words", "About"), ("facts_words", "accepted resume facts")):
-        percent = _word_change_percent(old.get(name, []), new.get(name, []))
+    about = old.get("about_words", []), new.get("about_words", [])
+    facts = _without_skills(old), _without_skills(new)
+    for (before, after), name, label in (
+        (about, "about_words", "About"),
+        (facts, "facts_words", "accepted resume facts"),
+    ):
+        percent = _word_change_percent(before, after, typo_distance, len(old.get(name, [])))
         if percent >= free_percent and percent > 0:
             reasons.append(f"{label}: about {percent:.0f}% of the words changed")
     if "rubric" in old and "rubric" in new and old["rubric"] != new["rubric"]:

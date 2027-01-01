@@ -39,3 +39,6 @@ refuses Sensitive data to the cloud, serves cache hits, and stops non-essential 
 
 - Steps that call a model (`hub extract`, `hub score`) need only `build_router` and `routes_for`.
 - The initial choice of models and routes is left to the user and the evals.
+
+**Changed since (noted Dec 29, 2026, CH-335):** a cloud model with no `trains_on_data` value is assumed to train on your data (CH-117), so it never sees
+Personal data. Only a local model defaults to false.

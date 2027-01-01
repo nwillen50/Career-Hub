@@ -188,12 +188,13 @@ a menu-bar icon means nothing gets missed.
   key, input files, profile files and reviewed resume facts, scoring switched on, followed companies
   with an approved source, a first nightly run) shows done or not done and the exact command or file
   that fixes it. It changes nothing, can be skipped, and stops showing once the steps are done.
-- **Profile.** A read-only view of what Career Hub knows about the user: education, skills,
-  interests, locations and work modes, hard constraints, the rubric with its weights, the plan
-  settings, and the readiness checklist in plain words. Facts read from the resume and transcript
-  wait here with Accept and Reject. Each section says which file holds it. It is shown only on this
-  Mac and sent nowhere.
-- **Settings.** The MVP edits plain files. Post-MVP, the Profile and settings become a form.
+- **Profile.** What Career Hub knows about the user: education, skills, interests, locations and
+  work modes, hard constraints, the rubric with its weights, the plan settings, and the readiness
+  checklist in plain words. The profile and the preferences can be edited here in a form, which
+  writes the same plain files and keeps a copy of the old ones. The rubric is only shown. Facts read
+  from the resume and transcript wait here with Accept and Reject. Each section says which file
+  holds it. It is shown only on this Mac and sent nowhere.
+- **Settings.** The MVP edits `settings.json` as a plain file. Post-MVP, the settings become a form.
 - **Ask** (Post-MVP). A plain-English chat pane for requests like "prep me for Acme" or "mark Acme
   as applied." It finds prep material online, internalizes it, and uses it to help the user
   prepare.
