@@ -28,7 +28,7 @@ SETTINGS = {
         },
         {"name": "gpt", "kind": "openai", "model": "m2"},
     ],
-    "model_routes": {"extract": ["claude-cheap", "local-llama"], "private": ["local-llama"]},
+    "model_routes": {"extract": ["claude-cheap", "local-llama"], "score": ["local-llama"]},
 }
 
 

@@ -1,7 +1,8 @@
 """Finds the resume and transcript files the user dropped into `inputs/`.
 
 - `inputs/resume/`: one resume in any supported format (see `documents.py`). For LaTeX, the main
-  `.tex` plus any `.cls` or `.sty` it uses; with several `.tex` files, name the main one `main.tex`.
+  `.tex` plus the files and folders it uses; with several `.tex` files side by side, name the main
+  one `main.tex`.
 - `inputs/transcript/`: one transcript in any supported format.
 
 Reading the text goes through `read_document`; nothing here prints or logs document text.
@@ -41,7 +42,20 @@ def _candidates(folder: Path) -> list[Path]:
     """Return the readable documents in `folder`, sorted (support files like .cls are not)."""
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in SUPPORTED)
+    return sorted(
+        p
+        for p in folder.iterdir()
+        if p.is_file()
+        and p.suffix.lower() in SUPPORTED
+        and not p.name.startswith(("~$", "."))  # "~$sume.docx": Word has the resume open
+    )
+
+
+def _none_found(folder: Path, kind: str) -> str:
+    """Say that `folder` holds no `kind`, and what to do about a file that can't be used."""
+    if folder.is_dir() and any(p.suffix.lower() == ".pages" for p in folder.iterdir()):
+        return f"Pages files can't be read: export your {kind} as PDF from Pages and use that."
+    return f"No {kind} file in {folder.name}/ (inputs/{kind}). Supported: {', '.join(SUPPORTED)}."
 
 
 def find_resume(folder: Path | None = None) -> tuple[ResumeFiles | None, str | None]:
@@ -53,10 +67,7 @@ def find_resume(folder: Path | None = None) -> tuple[ResumeFiles | None, str | N
     folder = folder or inputs_dir() / "resume"
     files = _candidates(folder)
     if not files:
-        return (
-            None,
-            f"No resume file in {folder.name}/ (inputs/resume). Supported: {', '.join(SUPPORTED)}.",
-        )
+        return None, _none_found(folder, "resume")
     preferred = [p for p in files if p.stem.lower() in ("main", "resume")]
     if len(files) > 1 and len(preferred) != 1:
         return (
@@ -73,7 +84,7 @@ def find_transcript(folder: Path | None = None) -> tuple[Path | None, str | None
     folder = folder or inputs_dir() / "transcript"
     files = _candidates(folder)
     if not files:
-        return None, f"No transcript file in {folder.name}/ (inputs/transcript)."
+        return None, _none_found(folder, "transcript")
     if len(files) > 1:
         return None, f"Several files in {folder.name}/; keep just one."
     return files[0], None

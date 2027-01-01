@@ -98,7 +98,7 @@ def merge_companies(
         #: What `drop` had itself absorbed, so splitting `drop` back out restores that too.
         "carried": list(drop.merge_log or []),
     }
-    keep.merge_log = [*(keep.merge_log or []), *entry["carried"], entry]
+    log = [*(keep.merge_log or []), *entry["carried"]]
     for job in moved:
         job.company_id = keep.id
         job.dedupe_key = dedupe_key(keep.name, job.title, job.location, aliases)
@@ -113,7 +113,11 @@ def merge_companies(
     session.flush()
     session.delete(drop)
     session.flush()
-    link_duplicates(session, [job.dedupe_key for job in moved])
+    linked = link_duplicates(session, [job.dedupe_key for job in moved])
+    #: Each posting's link before and after, so that a split puts back exactly those (CH-329).
+    entry["links"] = {str(job_id): list(link) for job_id, link in linked.items()}
+    keep.merge_log = [*log, entry]
+    session.flush()
 
 
 def _source_name(session: Session, job: Job) -> str:
@@ -186,10 +190,20 @@ def split_company(
     # A job the user added by link doesn't name its source's company, but its address does.
     urls = {job.url for job in jobs}
     jobs += [job for job in own_jobs if job.url in urls and job not in jobs]
-    old_keys = [job.dedupe_key for job in jobs]
+    links = (entry.get("links") or {}) if entry else {}
+    before = {  # the postings that are still linked as the merge left them
+        job: links[str(job.id)][0]
+        for job in own_jobs
+        if str(job.id) in links and links[str(job.id)][1] == job.duplicate_of_id
+    }
+    together = {job.id for job in jobs}
+    linked_to = {job.id: job.duplicate_of_id for job in own_jobs}
+    cut_off: set[int] = set()  # postings whose original is now another company's
     for job in jobs:
         job.company_id = restored.id
-        job.duplicate_of_id = None
+        if job.duplicate_of_id and job.duplicate_of_id not in together:
+            job.duplicate_of_id = None  # any other copy moves with its original (CH-321)
+            cut_off.add(job.id)
         job.dedupe_key = dedupe_key(restored.name, job.title, job.location, aliases)
     people = list(session.scalars(select(Person).where(Person.company_id == company.id)))
     for person in people:
@@ -208,14 +222,33 @@ def split_company(
         if e["name_key"] not in out
     ] or None
     _never_merge(session, company, restored)
-    session.flush()
-    link_duplicates(session, [*old_keys, *(job.dedupe_key for job in jobs)])
     # Jobs left behind that were linked to a moved original are their own originals again.
-    moved_ids = {job.id for job in jobs}
     for job in own_jobs:
-        if job.duplicate_of_id in moved_ids:
+        if job.duplicate_of_id in together and job.id not in together:
             job.duplicate_of_id = None
-    link_duplicates(session, [job.dedupe_key for job in own_jobs])
+            cut_off.add(job.id)
+    by_id = {job.id: job for job in own_jobs}
+    # A later merge may have moved a posting on: follow its log back to where it was.
+    for job in own_jobs:
+        if job.id not in cut_off or job in before:
+            continue
+        link = linked_to[job.id]
+        for step in ((e.get("links") or {}).get(str(job.id)) for e in reversed(log)):
+            if step and step[1] == link:
+                link = step[0]
+                if link is None or (link in by_id and by_id[link].company_id == job.company_id):
+                    before[job] = link
+                    break
+    for job, link in before.items():
+        if link is None or (link in by_id and by_id[link].company_id == job.company_id):
+            job.duplicate_of_id = link
+            cut_off.discard(job.id)
+    for job in own_jobs:  # a link leads to the original, never to a copy
+        while (home := by_id.get(job.duplicate_of_id or 0)) and home.duplicate_of_id:
+            job.duplicate_of_id = home.duplicate_of_id
+    session.flush()
+    # Only those: what was separate before the merge stays so.
+    link_duplicates(session, [job.dedupe_key for job in own_jobs], only=cut_off)
     session.commit()
     note = "" if entry else " This merge was made before merges were logged, so its people stayed."
     return f"Split {restored.name} from {company.name}: {len(jobs)} job(s) moved back.{note}"

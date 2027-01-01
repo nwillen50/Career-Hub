@@ -68,3 +68,6 @@ The Contacts tab has Email and Phone columns, edited in place (blank clears one)
 ## Remembered column mappings (CH-116)
 
 `mappings.py` saves the `--map`, `--sheet`, and `--group` given to `hub alumni import` per file name in `alumni-mappings.json` (private, header and field names only). A later import of a file with the same name uses them; flags given again win and update them; `hub alumni mappings` lists them and `hub alumni forget <file>` removes one. A header that no longer exists is a clear error, not a guess.
+
+A quote that a CSV file opens and never closes would swallow every row after it, so such a file is refused, and the message names
+the row (CH-351). The LinkedIn import does the same.

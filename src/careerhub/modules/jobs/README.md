@@ -13,6 +13,7 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `tailoring` | `tailor_job`: what to lead with, gaps, resume edits (notes only) | CH-75 | Built |
 | `rank_pairs` | `run_pair_eval`: two postings that differ in one way (an unlisted skill, pay) and how their scores compare | CH-175 | Built |
 | `scoring` | `score_job`, `ranked_jobs`: rubric scores with explanations | CH-67 | Built |
+| `tries` | `limited_tries`: a job no model can score, or write notes for, is asked weekly, not nightly | CH-319 | Built |
 | `filters` | Hard filters (companies, title words, locations, salary) with reasons | CH-66 | Built |
 | `believable` | Leaves out pay and graduation dates a model misread, for filters, scores, and pages | CH-228 | Built |
 | `evals` | `run_extraction_eval`: per-field accuracy against hand-checked postings | CH-63 | Built |
@@ -21,11 +22,13 @@ Discover postings and keep one row per job (build step 4, epic CH-21).
 | `ashby` | Same for Ashby (`api.ashbyhq.com`), with stated pay added to the text; `hub ingest ashby` | CH-94 | Built |
 | `muse` | The Muse search (partial listing; shortlist says "via The Muse"); `themuse` sources | CH-95 | Built |
 | `manual` | `hub add-job <url>`: a link from an ATS, or any site with pasted text | CH-96 | Built |
+| `robots` | Reads robots.txt as RFC 9309 says: groups put together, the longest rule wins, `*` and `$` | CH-357 | Built |
 | `never` | The sites that are never requested (LinkedIn, Handshake), and how an address is read | CH-267 | Built |
 | `find_boards` | `hub targets find-boards`: guess each followed company's board, verify by name, propose a source (on demand only) | CH-112 | Built |
 | `ingest`, `adapters` | The shared fetch-and-store routine and the adapter registry | CH-93 | Built |
 | `targets` | The list of companies you follow (`hub targets`) | CH-97 | Built |
 | `places` | Location text into city, region, and country; no model call | CH-120 | Built |
+| `several` | `looks_like_several`: one line that names two places or companies, for the rules form and the conversation | CH-338 | Built |
 | `visa` | Work-visa flags for jobs abroad (advice only) | CH-122 | Built |
 | `age` | How old a posting is and how close its deadline is, for the small ranking nudges (ADR-0036, ADR-0049) | CH-81, CH-243 | Built |
 | `reactions` | Interested, not interested, applied; undo | CH-140 | Built |
@@ -50,8 +53,8 @@ See [ADR-0012](../../../../docs/decisions/0012-source-approval.md).
 ## Lever
 
 `hub sources add lever Acme https://jobs.lever.co/acme`, then `hub sources approve <id>`, then
-`hub ingest lever --company acme`. Companies on Lever's European site add `"region": "eu"` to the
-source's config. Same rules as Greenhouse: a failed fetch changes nothing, and an empty listing for
+`hub ingest lever --company acme`. An address on Lever's European site
+(`https://jobs.eu.lever.co/acme`) sets `"region": "eu"` in the source's config (CH-340). Same rules as Greenhouse: a failed fetch changes nothing, and an empty listing for
 a board that had jobs is treated as a glitch. The nightly run fetches every approved source whose
 kind is in `adapters.ADAPTERS`. The response shape was built from Lever's public documentation
 (not checked against a live board from the build environment; see the PR).
@@ -93,8 +96,10 @@ changes nothing and never touches a company you already have. `hub targets list`
 sector; a later sector counts only when the interest names it (the same words, or two or more words all in it), so
 "AI" does not switch on every biotech that also lists AI (CH-215). It prints `matched: <why>` per company,
 `--preview` lists them and changes nothing, and `hub targets disable --matched-on <date>` (printed after a run)
-undoes that run without touching companies you followed by hand. Finding each company's job board
-is the next ticket.
+undoes that run without touching companies you followed by hand. `hub targets find-boards` then looks for
+each followed company's job board. A board counts as the company's own only when its postings
+name the company; their addresses don't count, because they hold the name that was guessed. A board you reject is let go, and the
+right one is looked for (CH-357).
 
 ## When a board lists no jobs
 
@@ -118,10 +123,15 @@ See [ADR-0013](../../../../docs/decisions/0013-greenhouse-adapter.md).
 ## Extraction
 
 `extract_and_save(session, router, job, routes=["cheap", "strong"])` asks a model (prompt
-`prompts/extract_job_v1.md`) for level, locations, remote, visa sponsorship, deadline, and more,
+`prompts/extract_job_v3.md`) for level, locations, remote, visa sponsorship, deadline, and more,
 validates the answer, and saves it in `job.structured_fields` with the prompt version. A job already
 extracted with this version is skipped. See
 [ADR-0014](../../../../docs/decisions/0014-job-extraction.md).
+
+A posting is somebody else's text. `clean_posting` keeps a title on one line (at most 500 characters) and a location
+to 2,000, and `render` takes the signs off a "=== POSTING END ===" inside a value, so a posting can't leave the block
+the prompt marks as data. A posting date before 2000 counts as none, and yearly pay over $2 million, or with a top over
+ten times its minimum, as misread (CH-326).
 
 ## Extraction evals
 
@@ -187,13 +197,21 @@ alone (CH-224); if punctuation splits it in the title, the job is only flagged. 
 title with only one side is flagged. "&" and "and" are the same word. "C++" and "C#" are not the letter C, and
 accents are ignored. Entries in other scripts (such as Japanese) are not matched yet.
 When a place gives its city and its state or country, the city is compared and the rest must agree, so
-"Rochester, New York" isn't New York City (CH-295). Any other text is searched for the city's name.
+"Rochester, New York" isn't New York City (CH-295). Your city also counts after a street, an office name or
+another city ("HQ - New York, NY"), with its own state beside it, and a region that isn't a known state
+("Suffolk County") never rules a place out (CH-302). A list of cities with commas counts for each of them, and
+"SoHo, New York" or "Headquarters, United States" is read before anything is decided (CH-304). Any other text is searched for the city's name.
 Built-in metro names (NYC, Manhattan, SF, Bay Area, DC...) and your own `location_aliases` in
 `preferences.yaml` count too, as whole words only; yours count in any state.
 
 A place or title that is only written vaguely never hides a job (CH-290): a job the board lists as remote,
 in "United States" or at "Multiple locations" passes with a flag, an office only the board names counts,
 "Boston" covers Cambridge, Somerville and Brookline, MA, and "Technical Staff" isn't the level "staff".
+
+A wanted "MA" is every place listed with that state ("LA" and "DC" are the cities), and "Seattle area" or "Greater Chicago" the city (CH-349). An office that only
+another source's copy of the job lists counts too, and a job read as hybrid passes with a flag when the board also lists
+"Remote". A job no model has read yet is ruled out only by what `prefilter` is sure of; otherwise it waits. "Class of 2027"
+passes with a flag for someone who graduates in the second half of 2026, unless the posting itself says January 2027.
 
 ## Posting age (CH-81)
 
@@ -247,10 +265,35 @@ and the result for each company (CH-214). Ctrl-C keeps the boards found so far.
 
 ## Deadlines and closings (CH-296)
 
-- A deadline written without a year ("by February 1") is saved as the first such day after the posting date.
+- A deadline written without a year ("by February 1") is saved as the first such day after the posting date,
+  or as one that had just passed: a board's posting date can be an edit made after the deadline (CH-303). When an
+  edited posting still gives the same day, its year stays too, for 180 days. A day more than 180 days before the
+  job was first seen is not meant: one posted last fall and still open in December closes next January (CH-327). A start year the text doesn't give isn't used.
   A year the posting states is believed. Before this, a guess of last year sent the job to the end of every
-  list.
+  list. Deadlines saved with that guess are corrected once, on the next run, without a model.
+- A posting too long for a model keeps its last lines, where a source's pay, work mode and contract are; scoring
+  keeps them too (CH-345).
 - When the company's own board has closed a job and the search site's list no longer has it, its copy there
   closes the same night instead of after 14 days. While the search site still lists it, the copy stands in
-  (ADR-0025).
+  (ADR-0025), unless the board has another open posting of the same role with its own card (CH-345).
+  That holds too when the search site had the job first, unless you track it (CH-360).
 - The Tracker says when a posting you haven't applied to has closed.
+
+## More than one Muse search (CH-310)
+
+A source is known by its address. For a second search, end the address with a name for it, for example
+`hub sources add themuse "Muse data" "https://www.themuse.com/#data" --category "Data Science"`. Adding other
+options to an address that is already saved changes nothing, and the command says so.
+
+## Certain before hiding (CH-311)
+
+A model's reading can be slightly wrong, so a job is only noted, never hidden, when the posting itself casts
+doubt: a graduation window whose year isn't in the text, a bachelor's named as an alternative to a higher degree,
+"U.S. person" or "permanent resident" for someone authorized to work, and a title that offers an early level
+beside an excluded one ("Intern/New Grad", "Engineer I/II"). Criterion names in a score count without the weight
+or punctuation a model copied along. Lever's own pay fields are read, as Ashby's are.
+
+Since CH-312 also: levels joined by commas or dashes ("I, II, III", "Junior - Senior"), a place that names your
+city after a country, an office or another city ("United States - New York"), a graduation year only when the
+sentence is about graduating, and an office listed beside "Remote" when you turned remote off. The visa note
+uses the listed place when the text names only a city.
