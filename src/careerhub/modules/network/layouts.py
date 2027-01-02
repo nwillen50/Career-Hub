@@ -17,6 +17,7 @@ import zipfile
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
+from typing import Any
 
 from careerhub.core.people import first_name_first
 from careerhub.core.textfile import decode_text, unclosed_quote
@@ -134,28 +135,31 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
     return rows, False
 
 
-def _merged_down(path: Path, sheet: str | None) -> dict[tuple[int, int], str]:
-    """Return what the cells below the first of a merged block stand for, by row and column.
+class _Carried(str):
+    """What a cell under a merged one stands for. Only the first cell of the block holds it."""
+
+    __slots__ = ()
+
+
+_MERGED = re.compile(rb'<(?:\w+:)?mergeCell [^>]*?ref="([A-Z]{1,3})(\d{1,7}):[A-Z]{1,3}(\d{1,7})"')
+
+
+def _merged_blocks(path: Path, worksheet: Any) -> dict[tuple[int, int], int]:
+    """Return the last row of each block of merged cells, by the row and column it begins at.
 
     One company merged over several people was the company of the first one only (CH-386). The
-    reader for large files doesn't know merged cells, so a file that has any is opened twice.
+    reader for large files leaves merged cells out, so they are looked up in the sheet's own XML.
     """
-    import openpyxl
+    from openpyxl.utils import column_index_from_string
 
     with zipfile.ZipFile(path) as packed:
-        sheets = [n for n in packed.namelist() if n.startswith("xl/worksheets/")]
-        if not any(b"<mergeCell " in packed.read(name) for name in sheets):
-            return {}
-    workbook = openpyxl.load_workbook(path, data_only=True)
-    worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
-    found: dict[tuple[int, int], str] = {}
-    for block in worksheet.merged_cells.ranges:
-        value = worksheet.cell(block.min_row, block.min_col).value
-        last = min(block.max_row, block.min_row + MAX_ROWS)
-        if value is not None:
-            for row in range(block.min_row + 1, last + 1):
-                found[row, block.min_col] = str(value)
-    return found
+        name = str(getattr(worksheet, "_worksheet_path", "")).lstrip("/")
+        xml = packed.read(name) if name in packed.namelist() else b""
+    blocks = {}
+    for column, first, last in _MERGED.findall(xml):
+        if int(last) > int(first):
+            blocks[int(first), column_index_from_string(column.decode())] = int(last)
+    return blocks
 
 
 def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
@@ -170,7 +174,8 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         if sheet is not None and sheet not in workbook.sheetnames:
             raise ProfileFileError(f"{path.name} has no sheet named {sheet!r}.")
         worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
-        merged = _merged_down(path, sheet)
+        blocks = _merged_blocks(path, worksheet)
+        open_blocks: dict[int, tuple[int, str]] = {}  # by column: its last row, and its value
         rows: list[list[str]] = []
         if hasattr(worksheet, "reset_dimensions"):
             worksheet.reset_dimensions()  # some exporters write a wrong size, which hid every row
@@ -179,12 +184,9 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         ):
             if number > EXCEL_ROWS:  # a damaged row number: the gap before it never ends (CH-365)
                 return rows, True
-            row = [
-                merged.get((number, column), "") if cell is None else str(cell)
-                for column, cell in enumerate(values, start=1)
-            ]
-            if merged and not any(cell is not None for cell in values):
-                continue  # only the merged cell reaches this row: there is nobody in it
+            row = ["" if cell is None else str(cell) for cell in values]
+            if blocks and any(cell.strip() for cell in row):  # else there is nobody
+                _carry_down(row, number, blocks, open_blocks)
             while row and not row[-1].strip():
                 row.pop()  # a sheet can pad every row with empty cells out to its declared width
             if not row:
@@ -195,6 +197,24 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         return rows, False
     finally:
         workbook.close()
+
+
+def _carry_down(
+    row: list[str],
+    number: int,
+    blocks: dict[tuple[int, int], int],
+    open_blocks: dict[int, tuple[int, str]],
+) -> None:
+    """Fill the cells of `row` that belong to a merged block above, and note the blocks it begins."""
+    header = _score(row) >= 2  # "Name" merged over two rows of headings is nobody's name
+    for column, cell in enumerate(row, start=1):
+        last, value = open_blocks.get(column, (0, ""))
+        if cell.strip():
+            open_blocks.pop(column, None)
+            if (number, column) in blocks and not header:
+                open_blocks[column] = blocks[number, column], cell
+        elif number <= last:
+            row[column - 1] = _Carried(value)
 
 
 def _is_binary(path: Path) -> bool:
@@ -266,7 +286,16 @@ def read_table(
     ]
     table = Table(header, rows, header_row=index + 1, truncated=truncated)
     _map_columns(table, overrides or {})
+    # A name merged over two rows is one person with two emails or phones.
+    names = [table.mapping[f] for f in ("name", "first", "last") if f in table.mapping]
+    table.rows = [
+        row for row in rows if not any(isinstance(cell, _Carried) for cell in _at(row, names))
+    ]
     return table
+
+
+def _at(row: list[str], columns: list[int]) -> list[str]:
+    return [row[column] for column in columns if column < len(row)]
 
 
 def _map_columns(table: Table, overrides: dict[str, str]) -> None:

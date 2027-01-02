@@ -43,5 +43,5 @@ instead was tried: the job left Today until the new row was scored, and other co
 ## Amendment (CH-386, Jan 2): only the job's own part of a copied page
 
 A page from LinkedIn or Indeed ends with other jobs. Their pay and places were read as this job's. The text is cut at a line such as
-"More jobs", "Similar jobs (5)" or "People also viewed", if this job's title stands before it. If the job's own description comes after that
-line, nothing is cut.
+"More jobs", "Similar jobs (5)" or "People also viewed", once this job's title and its description stand before it. Without a sign of
+the description nothing is cut: too much text costs less than none.

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import time
+import zipfile
 from pathlib import Path
+from typing import Any
 
 import openpyxl
 import pytest
@@ -19,6 +22,7 @@ from careerhub.modules.jobs.extract import JobFields
 from careerhub.modules.jobs.filters import apply_filters
 from careerhub.modules.jobs.manual import add_job
 from careerhub.modules.network.alumni import import_alumni
+from careerhub.modules.network.layouts import read_table
 from careerhub.profile.documents import read_document
 from careerhub.profile.extract import build_request
 from careerhub.profile.files import ProfileFileError
@@ -161,3 +165,59 @@ def test_a_merged_title_adds_nobody(tmp_path: Path, session: Session) -> None:
     book.save(tmp_path / "a.xlsx")
     report = import_alumni(session, tmp_path / "a.xlsx", "Tufts")
     assert (report.created, report.skipped) == (1, 0)
+
+
+def book(path: Path, rows: list[list[Any]], merges: list[str]) -> Path:
+    workbook = openpyxl.Workbook()
+    for row in rows:
+        workbook.active.append(row)
+    for block in merges:
+        workbook.active.merge_cells(block)
+    workbook.save(path)
+    return path
+
+
+@pytest.mark.parametrize(
+    "heading",
+    ["Full job description", "Job Summary", "Overview", "The Role", "What you will do"],
+)
+def test_description_after_the_sidebar_is_kept(session: Session, heading: str) -> None:
+    page = (
+        "Data Analyst\nAcme\nBoston, MA\nSimilar jobs\nData Engineer\nZed\n"
+        f"{heading}\nYou will write SQL all day."
+    )
+    url = "https://jobs.example.com/1"
+    result = add_job(session, url, company="Acme", title="Data Analyst", text=page)
+    assert "SQL" in result.job.raw_text
+
+
+def test_two_row_header_adds_nobody_called_name(session: Session, tmp_path: Path) -> None:
+    rows = [["Name", "Company", "Contact info", None], [None, None, "Email", "Phone"]]
+    rows.append(["Ada Moss", "Acme", "a@x.org", "1"])
+    import_alumni(session, book(tmp_path / "a.xlsx", rows, ["A1:A2", "B1:B2", "C1:D1"]), "Club")
+    assert [p.full_name for p in session.scalars(select(Person))] == ["Ada Moss"]
+
+
+def test_person_merged_over_two_emails_is_one_person(session: Session, tmp_path: Path) -> None:
+    rows = [["Name", "Company", "Email"], ["Ada Moss", "Acme", "a@x.org"]]
+    rows.append([None, None, "ada@home.org"])
+    import_alumni(session, book(tmp_path / "a.xlsx", rows, ["A2:A3", "B2:B3"]), "Club")
+    assert [p.full_name for p in session.scalars(select(Person))] == ["Ada Moss"]
+
+
+def test_merge_over_a_whole_column_is_quick(tmp_path: Path) -> None:
+    made = book(tmp_path / "a.xlsx", [["Name", "Company"], ["Ada Moss", "Acme"]], [])
+    wide = tmp_path / "b.xlsx"
+    block = b'</sheetData><mergeCells><mergeCell ref="A5:A1048576"/></mergeCells>'
+    with zipfile.ZipFile(made) as old, zipfile.ZipFile(wide, "w") as new:
+        for name in old.namelist():
+            new.writestr(name, old.read(name).replace(b"</sheetData>", block))
+    start = time.monotonic()
+    read_table(wide)
+    assert time.monotonic() - start < 2
+
+
+def test_a_link_above_or_a_match_list_cuts_nothing(session: Session) -> None:
+    page = "Analyst\nOther jobs at Globex\nQualifications match\nSQL\nRelated jobs\nBroker\n"
+    page += "Join us\nWe build sensors for ships and for trains.\n"
+    assert "for ships" in str(paste(session, page).raw_text)
