@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "form_fields.html" import box, notices %}
+{% block content %}
+<p><a href="/profile">&larr; Profile</a></p>
+{{ notices(form, "/profile/you") }}
+<form method="post" action="/profile/you" class="card stacked">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="version" value="{{ form.version }}">
+  {% if form.rescore %}<input type="hidden" name="confirmed" value="1">{% endif %}
+  {{ box(form, "name", "Your name", "Never sent to a model. It is here so it can be removed from your resume first.") }}
+  {{ box(form, "aliases", "Nicknames and usernames", "Removed too. Only the name itself, one per line, such as Nick or jsample.", 2) }}
+  {% for row in range(form.schools) %}
+  <fieldset><legend>School {{ row + 1 }}</legend>
+    {{ box(form, "school_%d"|format(row), "School") }}
+    {{ box(form, "degree_%d"|format(row), "Degree", "For example BS Computer Science.") }}
+    {{ box(form, "graduation_%d"|format(row), "Graduation, or when you expect it", "For example May 2027.") }}
+  </fieldset>
+  {% endfor %}
+  <p class="muted">Empty the three boxes of a school to take it out. After you save, there is room for another.</p>
+  {{ box(form, "skills", "Skills", "One per line, or with commas between them.", 6) }}
+  {{ box(form, "interests", "Interests", "Fields and kinds of work you want. One per line, or with commas.", 4) }}
+  {{ box(form, "about", "About", "What you want to do, in your own words. Scoring reads this, without your name.", 8) }}
+  <p><button type="submit">Save</button> <a href="/profile">Cancel</a></p>
+  <p class="muted">Saved in <code>profile/profile.md</code> on this Mac. Adding or removing something makes the next nightly run score jobs again; fixing a typo doesn't.</p>
+</form>
+{% endblock %}

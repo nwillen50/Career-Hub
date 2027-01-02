@@ -197,7 +197,7 @@ def test_a_crash_on_one_job_does_not_stop_the_others(
 ) -> None:
     env.approve("greenhouse")
     second = {**GOOD["greenhouse"], "id": 2, "title": "Analyst"}
-    real, seen = pipeline.assess_filters, []
+    real, seen = pipeline.prefilter, []  # the first step for a job that nobody has read
 
     def crash(session: Any, job: Job, *rest: Any) -> Any:
         seen.append(job.title)
@@ -205,7 +205,7 @@ def test_a_crash_on_one_job_does_not_stop_the_others(
             raise RuntimeError("secret posting text")
         return real(session, job, *rest)
 
-    monkeypatch.setattr(pipeline, "assess_filters", crash)
+    monkeypatch.setattr(pipeline, "prefilter", crash)
     monkeypatch.setattr(pipeline._LOG.parent, "propagate", True)
     report = env.run(client("greenhouse", [GOOD["greenhouse"], second]))
     assert sorted(seen) == ["Analyst", "Engineer"]

@@ -12,18 +12,25 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 
-from sqlalchemy import func, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
+from careerhub.core.companies import names_of
 from careerhub.core.localtime import user_day
 from careerhub.core.models import (
     APPLICATION_STATUSES,
     Application,
+    Company,
+    Feedback,
     Interaction,
     Job,
     Person,
     utcnow,
 )
+from careerhub.core.people import employer_before
+from careerhub.core.search import fold
+from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.network import warm_paths
 
 #: Saved views, as (key, label). "all" shows every application.
@@ -114,13 +121,16 @@ def track(
     if application is None:
         application = Application(job_id=job_id, status=status)
         session.add(application)
-    was = application.status
+        was = None
+    else:
+        was = application.status
+    if not forward_only and was != status:
+        _note_revival(session, job_id, status)
     if not (forward_only and _RANK[application.status] >= _RANK[status]):
         application.status = status
     stamped = application.applied_at
-    if stamped and was == "interested" and application.status == "applied":
-        if now - application.updated_at > SLIP_TIME:
-            application.applied_at = None
+    if was == "interested" and application.status in ("applied", "reached_out"):
+        _forget_old_date(application, now)
     elif stamped and application.status == "interested" and now - stamped < CORRECTION_TIME:
         application.applied_at = None
     if application.status == "applied" and application.applied_at is None:
@@ -128,6 +138,57 @@ def track(
     if commit:
         session.commit()
     return application
+
+
+def _forget_old_date(application: Application, now: datetime) -> None:
+    """Drop the date of a mistaken "Applied" once the job has been Interested beyond a slip."""
+    if application.applied_at and now - application.updated_at > SLIP_TIME:
+        application.applied_at = None
+
+
+def _keep_the_clock(application: Application) -> None:
+    """Let a note leave alone how long the job has been Interested (`updated_at`), see `track`.
+
+    The old date is judged only when the user says "Applied" again. A note must not remove it: going
+    back to Interested may have been the slip (CH-333).
+    """
+    if application.status == "interested":
+        flag_modified(application, "updated_at")  # saved as it is, instead of set to now
+
+
+def _note_revival(session: Session, job_id: int, status: str) -> None:
+    """Remember that a job turned down on its card was set to `status` in the Tracker since.
+
+    Its status alone can't say so: it may go back to what it was when it was turned down (CH-318).
+    """
+    newest = session.scalars(
+        select(Feedback).where(Feedback.job_id == job_id).order_by(Feedback.id.desc()).limit(1)
+    ).first()
+    if newest is not None and newest.reaction == "not_interested" and newest.tracker_change:
+        change = {**newest.tracker_change, "revived": status in TO_APPLY_STATUSES}
+        newest.tracker_change = change
+
+
+def _in_touch(
+    session: Session, company: Company, since: datetime, until: datetime | None = None
+) -> bool:
+    """Say whether a contact with someone at `company` is logged from `since` on (to `until`).
+
+    Someone who has changed company counts at the old one too: that is where they were when you
+    wrote about your application (CH-352).
+    """
+    names = names_of(company)
+    logged = (
+        select(Person)
+        .join(Interaction, Interaction.person_id == Person.id)
+        .where(Interaction.occurred_at >= since)
+    )
+    if until is not None:
+        logged = logged.where(Interaction.occurred_at <= until)
+    return any(
+        person.company_id == company.id or names & employer_before(person)
+        for person in session.scalars(logged.distinct())
+    )
 
 
 def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> int:
@@ -142,21 +203,19 @@ def mark_ghosted(session: Session, days: int, now: datetime | None = None) -> in
     now = now or utcnow()
     cutoff = now - timedelta(days=days)
     marked = 0
-    for application, company_id in session.execute(
-        select(Application, Job.company_id)
+    for application, company in session.execute(
+        select(Application, Company)
         .join(Job, Job.id == Application.job_id)
+        .join(Company, Company.id == Job.company_id)
         .where(Application.status == "applied", Application.updated_at < cutoff)
     ).all():
         if application.applied_at is not None and application.applied_at >= cutoff:
             continue
-        if application.follow_up_due is not None and application.follow_up_due >= now:
-            continue  # the user scheduled a follow-up: not silent
-        last_contact = session.scalar(
-            select(func.max(Interaction.occurred_at))
-            .join(Person, Person.id == Interaction.person_id)
-            .where(Person.company_id == company_id, Interaction.occurred_at <= now)
-        )  # a contact dated in the future has not happened yet, so it protects nothing
-        if last_contact is not None and last_contact >= cutoff:
+        due = application.follow_up_due
+        if due is not None and user_day(due) >= user_day(now):
+            continue  # the user scheduled a follow-up, perhaps for today: not silent
+        # A contact dated in the future has not happened yet, so it protects nothing.
+        if _in_touch(session, company, cutoff, now):
             continue
         application.status = "ghosted"
         marked += 1
@@ -191,6 +250,12 @@ def sync_with_reaction(
 def _find(session: Session, job_id: int) -> Application | None:
     """Return the application for a job, if it is tracked."""
     return session.scalars(select(Application).where(Application.job_id == job_id)).first()
+
+
+def tracker_status(session: Session, job_id: int) -> str | None:
+    """Return the status a job has in the Tracker, or None when it isn't there."""
+    application = _find(session, job_id)
+    return application.status if application is not None else None
 
 
 #: How long ago an application was added or changed decides "over a week" and Ghosted, so an undo
@@ -259,6 +324,7 @@ def set_follow_up(session: Session, application_id: int, due: datetime | None) -
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    _keep_the_clock(application)
     application.follow_up_due = due
     session.commit()
     return application
@@ -269,6 +335,7 @@ def set_next_step(session: Session, application_id: int, text: str) -> Applicati
     application = session.get(Application, application_id)
     if application is None:
         raise TrackerError("That application no longer exists.")
+    _keep_the_clock(application)
     application.next_step = " ".join(text.split())[:500] or None
     session.commit()
     return application
@@ -283,18 +350,7 @@ def _no_reply(session: Session, application: Application, job: Job) -> bool:
     """Say whether nobody at the company has been logged as in touch since the user applied."""
     if application.applied_at is None:
         return False
-    return (
-        session.scalars(
-            select(Interaction.id)
-            .join(Person, Person.id == Interaction.person_id)
-            .where(
-                Person.company_id == job.company_id,
-                Interaction.occurred_at > application.applied_at,
-            )
-            .limit(1)
-        ).first()
-        is None
-    )
+    return not _in_touch(session, job.company, application.applied_at)
 
 
 def tracker_rows(
@@ -308,13 +364,13 @@ def tracker_rows(
     if view not in dict(VIEWS):
         raise TrackerError(f"Unknown view {view!r}.")
     now = now or utcnow()
-    wanted = text.strip().casefold()
+    wanted = fold(text).split()
     rows: list[TrackerRow] = []
     query = select(Application, Job).join(Job, Job.id == Application.job_id)
     for application, job in session.execute(query.order_by(Application.id)):
         if statuses and application.status not in statuses:
             continue
-        if wanted and wanted not in f"{job.company.name} {job.title}".casefold():
+        if any(word not in fold(f"{job.company.name} {job.title}") for word in wanted):
             continue
         if not _in_view(session, view, application, job, now):
             continue
@@ -330,10 +386,26 @@ def tracker_rows(
                 application.next_step,
                 _deadline(job),
                 job.location,
-                job.status == "closed" and application.status in TO_APPLY_STATUSES,
+                application.status in TO_APPLY_STATUSES and open_posting(session, job) is None,
             )
         )
     return rows
+
+
+def open_posting(session: Session, job: Job) -> Job | None:
+    """Return the posting that still stands for a tracked job: itself, or an open copy of it.
+
+    None when it is over: its posting closed, and so did every copy. A job added by link closes with
+    its company's board. When the board lists it again, only the board's own posting opens (CH-350).
+    """
+    if job.status != "closed":
+        return job
+    root = job.duplicate_of_id or job.id
+    copies = select(Job).where(
+        or_(Job.id == root, Job.duplicate_of_id == root), Job.status != "closed"
+    )
+    # Not a search site's old copy, which Today hides too.
+    return session.scalars(only_visible_copies(copies).order_by(Job.id).limit(1)).first()
 
 
 def _in_view(session: Session, view: str, a: Application, job: Job, now: datetime) -> bool:
@@ -342,7 +414,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "followups_due":
         return (
             a.follow_up_due is not None
-            and a.follow_up_due <= now
+            and user_day(a.follow_up_due) <= user_day(now)
             and a.status not in CLOSED_STATUSES
         )
     if view == "applied_no_reply":
@@ -355,7 +427,7 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
     if view == "interviewing":
         return a.status == "interviewing"
     if view == "deadlines_week":
-        if a.status in CLOSED_STATUSES or job.status == "closed":
+        if a.status in CLOSED_STATUSES or open_posting(session, job) is None:
             return False
         try:
             due = date.fromisoformat((_deadline(job) or "")[:10])  # "...T17:00" is that day
@@ -365,7 +437,8 @@ def _in_view(session: Session, view: str, a: Application, job: Job, now: datetim
         return today <= due <= today + timedelta(days=7)
     if view == "interested_stale":
         long_ago = now - timedelta(days=STALE_INTEREST_DAYS)
-        return a.status == "interested" and a.created_at <= long_ago and job.status != "closed"
+        waiting = a.status == "interested" and a.created_at <= long_ago
+        return waiting and open_posting(session, job) is not None
     if view == "warm_path":
         return bool(warm_paths(session, job.company_id, limit=1, now=now))
     return a.status == "interested"  # "interested"
