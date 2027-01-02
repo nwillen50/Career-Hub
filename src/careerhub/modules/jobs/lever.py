@@ -26,6 +26,8 @@ from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 KIND = "lever"
+#: Where companies on Lever's European site show their jobs.
+EU_HOST = "jobs.eu.lever.co"
 API_BASES = {"us": "https://api.lever.co/v0/postings", "eu": "https://api.eu.lever.co/v0/postings"}
 TIMEOUT_SECONDS = 30.0
 _REGION = re.compile(r"^(us|eu)$")
@@ -47,6 +49,38 @@ def description(posting: dict[str, Any]) -> str:
     return "\n".join(part.strip() for part in parts if part.strip())
 
 
+#: The kinds of employment to tell: a full-time job is what every other posting is.
+NOT_FULL_TIME = re.compile(
+    r"contract|freelance|temp|part.?time|intern(?!al)|co-?op|season|fixed|fellow|apprentic", re.I
+)
+
+
+def pay_range(currency: object, low: object, high: object, interval: str) -> str:
+    """Write a pay range in full, also with one end: "Compensation: from USD 90000 per year"."""
+    ends = [
+        f"{end:.10g}"
+        if isinstance(end, int | float) and not isinstance(end, bool) and 0 < end < 1e10
+        else ""
+        for end in (low, high)
+    ]
+    if not any(ends):
+        return ""
+    money = _text(currency) or "USD"
+    amount = f"{money} {ends[0]} to {ends[1]}" if all(ends) else ""
+    amount = amount or (f"from {money} {ends[0]}" if ends[0] else f"up to {money} {ends[1]}")
+    return f"Compensation: {amount} {interval}".strip()
+
+
+def pay_text(posting: dict[str, Any]) -> str:
+    """Describe the pay, which Lever gives outside the description (`salaryRange`)."""
+    lines = [_text(posting.get("salaryDescriptionPlain")).strip()]
+    pay = posting.get("salaryRange")
+    if isinstance(pay, dict):
+        interval = _text(pay.get("interval")).replace("-", " ")
+        lines.append(pay_range(pay.get("currency"), pay.get("min"), pay.get("max"), interval))
+    return "\n".join(line for line in lines if line)
+
+
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Lever posting into a `NormalizedJob` (Lever gives no company name; use ours)."""
     categories = posting.get("categories") or {}
@@ -55,9 +89,12 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
         every = categories.get("allLocations")
         offices = [categories.get("location"), *(every if isinstance(every, list) else [])]
     mode = _text(posting.get("workplaceType")).lower().replace("-", "")
-    text = description(posting)
+    text = "\n".join(part for part in (description(posting), pay_text(posting)) if part)
     if mode in ("remote", "hybrid", "onsite"):  # the text often doesn't say (CH-295)
         text = f"{text}\nWorkplace: {mode}".strip()
+    kind = _text(categories.get("commitment")) if isinstance(categories, dict) else ""
+    if NOT_FULL_TIME.search(kind):  # the text often doesn't say (CH-343)
+        text = f"{text}\nEmployment type: {kind}".strip()
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
@@ -90,7 +127,7 @@ def fetch_lever(source: Source, client: httpx.Client | None = None) -> list[Norm
         )
     try:
         return read_listing(reply.json(), lambda record: normalize(record, source.name))
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise FetchError("Lever's reply had an unexpected shape.") from None
 
 
