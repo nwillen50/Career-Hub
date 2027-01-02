@@ -19,7 +19,11 @@ ADR-0043).
 | `add_job` | `/add-job`: add a job by link, with the rules of `hub add-job` | CH-247 | Built |
 | `source_actions` | Approve, reject, or stop using a job source from System status | CH-240 | Built |
 | `profile_view` | Profile tab: what Career Hub knows about you, readiness, rubric, and facts waiting for Accept or Reject | CH-195 | Built |
+| `profile_form` | `/profile/you`: edit `profile.md` in a form; mistakes beside their field, a warning before jobs are scored again | CH-298 | Built |
+| `rules_form` | `/profile/rules`: edit the rules in `preferences.yaml`, with the code of `profile_form` | CH-298 | Built |
 | `setup_view` | Get started page: each setup step, checked live | CH-203 | Built |
+| `answers` | Gives the page that answers a form an address, so Back and reload can show it | CH-370 | Built |
+| `plain` | Text a model wrote without its Markdown marks, and its first sentence | CH-367 | Built |
 | `localtime` | Shows stored UTC times in your timezone | CH-193 | Built |
 | `assets` | The bundled stylesheet and fonts (nothing is loaded from the web) | CH-105 | Built |
 | `grouping` | Group by place (country, then city) on Today and the Tracker | CH-121, CH-170 | Built |
@@ -31,7 +35,7 @@ http(s) addresses. See [ADR-0019](../../../docs/decisions/0019-shortlist-page.md
 
 ## What a card shows
 
-Each job card shows a score bubble, a one-sentence reason (with the full explanation and criteria
+Each job card shows its score on the color of its tier, a one-sentence reason (with the full explanation and criteria
 table folded away), the people you know there, tailoring notes when there are any, and small muted
 lines at the bottom:
 
@@ -76,7 +80,28 @@ The Get started page (CH-203, `/get-started`, reachable from the Profile tab) li
 - A table row posts every field it shows. Each comes with a hidden `was_` copy, and `drop_unchanged`
   removes the ones the user didn't edit, so an old tab never undoes a newer change. Give any new
   editable row the same hidden fields.
+- Saving one row swaps only that row (`hx-select`), so typing in the others stays. Give a row's controls ids,
+  or the keyboard focus is lost after the swap (CH-309).
+- Browse's page links carry `as_of`: jobs reacted to since page 1 was built keep their place, so none is skipped.
 - An action pressed twice must do its work once: adding a job holds a lock, keeping a plan holds a
   lock, and the same contact logged within 10 seconds is one contact.
 - Work that waits for a model or a website runs in a thread (a plain `def` route, or
   `run_in_threadpool`), so the other pages keep answering.
+
+## Forms that edit a file (CH-298)
+
+`profile_form` fills its boxes from the file and posts the file's version back. A box left as shown is never
+written, so comments and layout stay. If the file is a different one by then, nothing is saved. The boxes and
+messages come from `templates/form_fields.html`; the writing is `profile/edit.py`. See
+[ADR-0053](../../../docs/decisions/0053-editing-the-profile-in-a-form.md).
+
+Seen by whole journeys in a browser (CH-354): when a stopped source hides ranked jobs and nothing else is left, Today says so. Without
+JavaScript, a refused change shows the Tracker again with the reason and what was typed. The note after Undo has the reaction
+buttons. "Anywhere" is refused as a place, because an empty box means that.
+
+A box that was refused says why right under it, is marked for a screen reader, and gets the focus, which also scrolls it into
+view in a wide table (CH-362). Chromium puts ticked boxes and lists back on Back, even ones you never touched, over what another page saved
+since; the Tracker, Contacts and the rules form turn that off with `autocomplete="off"`. Typed text in the Profile forms still comes back.
+
+A page that answers a sent form can't be shown again by a browser: Back gave an error page and the typed text was lost. So every such page
+gets an address of its own (`?shown=...`, `answers`), kept in memory for that session only (CH-370). In tests, `client.post` follows it.

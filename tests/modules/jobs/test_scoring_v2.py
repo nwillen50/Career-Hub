@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
+
+import pytest
 
 from careerhub.core.models import Company, Job
 from careerhub.modules.jobs import scoring, tailoring
@@ -67,7 +69,10 @@ def test_the_prompt_sends_every_fact_except_preferred_skills_and_states_unknowns
     assert "Rust" not in text and "CUDA" not in text and "preferred_skills" not in text
 
 
-def test_the_prompt_carries_the_preferences_education_and_adjacent_fields() -> None:
+def test_the_prompt_carries_the_preferences_education_and_adjacent_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(scoring, "utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC))
     text = prompt()
     assert "Locations: Boston, MA; work modes: remote ok, hybrid ok, onsite ok" in text
     assert "Minimum salary: $70,000" in text and "Wants to start between 2027-06-01" in text
