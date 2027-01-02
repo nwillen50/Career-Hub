@@ -151,7 +151,8 @@ def allowed_address(url: str) -> str | None:
         return "That address could not be found."
     for address in addresses:
         try:
-            if not ipaddress.ip_address(address.split("%")[0]).is_global:
+            found = ipaddress.ip_address(address.split("%")[0])
+            if not found.is_global or found.is_multicast:
                 return local
         except ValueError:
             return local

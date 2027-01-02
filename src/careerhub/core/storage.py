@@ -116,9 +116,9 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
             return _open()
 
     def _open() -> sqlcipher3.Connection:
-        if str(path) in _OPENED and not path.exists():  # moved away while the web app runs (CH-321)
+        if str(path) in _OPENED and _is_gone(path):  # moved away while the web app runs (CH-321)
             raise DataMissingError(
-                f"{path.name} is no longer in {path.parent}, so no empty one was made. Put it "
+                f"{path.name} in {path.parent} is gone or empty, so no empty one was made. Put it "
                 "back, or restore a backup (`hub backup list`), then start again."
             )
         conn = None
@@ -140,7 +140,8 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
                 "changed or replaced, restore it or restore the database from a backup."
             ) from None
         _make_private(path)
-        _OPENED.add(str(path))
+        if not _is_gone(path):  # a new one has no bytes before its first table
+            _OPENED.add(str(path))
         return conn
 
     def _prepare(conn: sqlcipher3.Connection) -> None:
@@ -166,6 +167,16 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
     with engine.connect():
         pass
     return engine
+
+
+def _is_gone(path: Path) -> bool:
+    """Say whether the database is missing, or there with nothing in it (CH-375).
+
+    A full disk or a broken sync can leave a file of 0 bytes. SQLite takes it for a new database, so
+    an empty one took the place of yours, and its backups pushed out the good ones.
+    """
+    log = Path(f"{path}-wal")  # holds what isn't in the file yet
+    return not any(file.exists() and file.stat().st_size for file in (path, log))
 
 
 def _make_private(path: Path) -> None:
@@ -219,9 +230,10 @@ def _open_or_create(store: KeyStore, path: Path, one_connection_per_use: bool) -
 
     folder = path.parent / "backups"
     backups = folder.is_dir() and bool(list_backups(folder))
-    if not path.exists() and backups:
+    if _is_gone(path) and backups:
+        what = "is empty (0 bytes)" if path.exists() else "is missing"
         raise DataMissingError(
-            f"{path.name} is missing from {path.parent}, but it has backups, so no empty one was "
+            f"{path.name} {what} in {path.parent}, but it has backups, so no empty one was "
             "made. Run `hub backup list` and `hub backup restore <file> --to <new folder>`. To "
             "start over instead, move the backups folder somewhere else first."
         )
