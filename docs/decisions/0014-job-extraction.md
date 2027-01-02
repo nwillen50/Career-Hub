@@ -54,3 +54,10 @@ escalation, no echo of bad answers, public tier, saving and skipping, defaults.
 
 - Field accuracy is unmeasured until CH-63 and Nicholas's hand-checked postings.
 - Which models do extraction ("cheap" and "strong" routes) is decided by the evals, per the PRD.
+
+## Amendment (CH-374, Jan 2): recruiters' contact details stay on the Mac
+
+The PRD counts recruiters' names in public postings as Personal, and extraction may use a model that trains on what it reads.
+So the request holds no email, phone or LinkedIn profile, and not a name that stands beside one ("Contact Dana Whitfield at
+[email]"). A name on its own can't be told from a product or a team by a rule, so it stays. The saved posting keeps everything,
+so you can still see whom to write to. Postings read before are not read again for this.

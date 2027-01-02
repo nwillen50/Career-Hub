@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <p><a href="/conversation">&larr; Back to the conversation</a></p>
-<p class="muted">Rubric change: <strong>{{ proposal.title }}</strong>. This runs the ranking check on your own labeled postings with the rubric as it was and as it is now, so you can see whether the change helped.</p>
+<p class="muted">Rubric change: <strong>{{ proposal.title }}</strong>. This runs the ranking check on your own labeled postings without the change and with it, so you can see whether it helped. Changes you accepted later are left out.</p>
 {% if problem %}<section class="card error" role="alert"><p>{{ problem }}</p></section>{% endif %}
 {% if report %}
 <section aria-labelledby="res-h"><h2 id="res-h">Before and after ({{ report.postings }} labeled postings)</h2>

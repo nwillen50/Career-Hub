@@ -76,7 +76,7 @@ def test_one_unreadable_entry_does_not_lose_the_others() -> None:
         {
             "experiences": [
                 {"role": "Lead", "points": None},
-                {"organization": "no role given"},
+                {"start": "2024"},  # neither a role nor an organization
                 {"role": "Intern", "start": 2025, "points": [f"p{n}" for n in range(7)]},
             ],
             "courses": [{"code": 101, "title": "Intro"}, {"title": None}],

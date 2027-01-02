@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import httpx
 
-NEVER_HOSTS = ("linkedin.com", "lnkd.in", "handshake.com", "joinhandshake.com")
+NEVER_HOSTS = ("lnkd.in", "handshake.com")
+#: Their sites in every country: "linkedin.cn", "app.joinhandshake.co.uk" (CH-357).
+NEVER_NAMES = frozenset(("linkedin", "joinhandshake"))
 
 
 def request_host(url: str) -> str | None:
@@ -28,4 +30,6 @@ def is_never_requested(url: str) -> bool:
     """
     text = url.strip()
     host = request_host(text if "//" in text else "//" + text)
-    return host is None or any(host == site or host.endswith("." + site) for site in NEVER_HOSTS)
+    if host is None or NEVER_NAMES & set(host.split(".")):
+        return True
+    return any(host == site or host.endswith("." + site) for site in NEVER_HOSTS)

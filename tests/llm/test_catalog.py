@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import timedelta
 
 import pytest
 
@@ -111,5 +111,6 @@ def test_keys_are_not_in_the_resulting_settings() -> None:
 
 
 def test_stale_prices_are_flagged_after_90_days() -> None:
-    assert stale_warning(date(2026, 11, 1)) is None
-    assert "2026-10-24" in (stale_warning(date(2027, 3, 1)) or "")
+    checked = load_catalog().prices_checked
+    assert stale_warning(checked + timedelta(days=30)) is None
+    assert checked.isoformat() in (stale_warning(checked + timedelta(days=100)) or "")

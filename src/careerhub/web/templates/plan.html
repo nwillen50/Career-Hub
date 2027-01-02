@@ -13,7 +13,7 @@
 </section>
 {% else %}
 <section aria-labelledby="budget-h"><h2 id="budget-h">Time this week</h2>
-  <p class="card"><strong>{{ plan.used }}</strong> of your weekly time budget.</p>
+  <p class="card"><strong>{{ plan.used }}</strong>.</p>
   <p class="muted">Free time comes from: {{ plan.sources|join("; ") }}.</p>
 </section>
 {% endif %}
@@ -22,9 +22,10 @@
   <h3>{{ day.heading }}</h3>
   <ul>
     {% for block in day.blocks %}
-    <li>{{ block.start }} to {{ block.end }} ({{ block.minutes }} minutes): {{ block.title }}{% if block.due %} <span class="muted">(due {{ block.due }})</span>{% endif %}
+    <li{% if block.block_id %} id="block-{{ block.block_id }}"{% endif %}>{{ block.start }} to {{ block.end }} ({{ block.minutes }} minutes): {{ block.title }}{% if block.due %} <span class="muted">(due {{ block.due }})</span>{% endif %}
       {% if block.state == "dropped" %}<span class="muted">No longer needed.</span>
       {% elif block.state == "tracker" %}<strong>Done</strong> <span class="muted">(from the Tracker)</span>
+      {% elif block.state == "logged" %}<strong>Done</strong> <span class="muted">(you logged a contact there)</span>
       {% elif block.block_id %}{% if block.state == "done" %}<strong>Done</strong>{% endif %}
       <form method="post" action="/plan/blocks/{{ block.block_id }}/{{ "undone" if block.state == "done" else "done" }}" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" aria-label="{{ "Not done" if block.state == "done" else "Done" }}: {{ block.title }}">{{ "Not done" if block.state == "done" else "Done" }}</button></form>{% endif %}</li>
     {% endfor %}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -69,16 +69,18 @@ def test_unknown_model_and_a_tier_on_the_wrong_model_are_errors(
 def test_list_shows_state_prices_and_the_checked_date(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    from careerhub.llm.catalog import load_catalog
     from careerhub.llm.commands import models_list
 
     store = InMemoryKeyStore()
     main(["models", "add", "gemini", "--tier", "free"], store)
     capsys.readouterr()
-    assert models_list(store, date(2026, 11, 1), lambda: False) == 0
+    checked = load_catalog().prices_checked
+    assert models_list(store, checked, lambda: False) == 0
     out = capsys.readouterr().out
     assert "ON  gemini-free" in out and "off claude-haiku" in out
-    assert "Prices checked on 2026-10-24." in out and "Warning" not in out
-    models_list(store, date(2027, 6, 1), lambda: False)
+    assert f"Prices checked on {checked}." in out and "Warning" not in out
+    models_list(store, checked + timedelta(days=100), lambda: False)
     assert "Warning" in capsys.readouterr().out
 
 
