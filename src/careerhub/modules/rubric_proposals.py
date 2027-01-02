@@ -16,6 +16,8 @@ from typing import Any
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from careerhub.core.files import free_backup_name, write_private
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal, utcnow
 from careerhub.core.yamlfile import edit_yaml_text
 from careerhub.modules.proposals import (
@@ -23,12 +25,10 @@ from careerhub.modules.proposals import (
     ProposalError,
     RubricChange,
     declined_recently,
-    free_backup_name,
     same_pending,
-    write_whole,
 )
-from careerhub.profile.files import ProfileFileError, parse_yaml
-from careerhub.profile.rubric import Rubric, rubric_path
+from careerhub.profile.files import ProfileFileError, parse_yaml, read_profile_text
+from careerhub.profile.rubric import Rubric, criterion_key, rubric_path
 
 ALREADY = "Your rubric already says that, so there is nothing to change."
 
@@ -37,7 +37,7 @@ def _current() -> dict[str, Any]:
     path = rubric_path()
     if not path.exists():
         raise ProposalError("There is no rubric yet, so there is nothing to change.")
-    return parse_yaml(path.read_text(encoding="utf-8"), path.name)
+    return parse_yaml(read_profile_text(path), path.name)
 
 
 def _criteria(data: dict[str, Any]) -> list[dict[str, Any]]:
@@ -74,6 +74,19 @@ def apply_rubric_change(data: dict[str, Any], change: RubricChange) -> dict[str,
     except ValidationError:
         raise ProposalError("rubric.yaml has a problem, so it was not changed.") from None
     return {**data, "version": version + 1, "criteria": criteria}
+
+
+def _as_in_the_rubric(data: dict[str, Any], change: RubricChange) -> RubricChange:
+    """Return `change` with the rubric's own name for the criterion it is about (CH-367).
+
+    The prompt shows "pay (weight 2)", and a model may copy that, as it may when scoring. Two names
+    that only differ in signs ("C" and "C++") are never guessed between.
+    """
+    names = [str(item.get("name", "")) for item in _criteria(data)]
+    if change.action == "add" or change.name.casefold() in map(str.casefold, names):
+        return change
+    meant = [name for name in names if criterion_key(name) == criterion_key(change.name)]
+    return change.model_copy(update={"name": meant[0]}) if len(meant) == 1 else change
 
 
 def _line(criterion: dict[str, Any]) -> str:
@@ -117,6 +130,7 @@ def propose_rubric_change(
     now = now or utcnow()
     try:
         current = _current()
+        change = _as_in_the_rubric(current, change)
         new = apply_rubric_change(current, change)
         _check(current, new)
         diff = render_rubric_diff(current, new, change.name)
@@ -182,14 +196,14 @@ def accept_rubric(session: Session, proposal: Proposal, when: datetime) -> Propo
     path = rubric_path()
     original_text = path.read_text(encoding="utf-8")
     try:
-        backup = free_backup_name(path, when)
+        backup = free_backup_name(path, local_time(when))
         with open(backup, "x", encoding="utf-8") as handle:
             os.chmod(backup, 0o600)
             handle.write(path.read_text(encoding="utf-8"))
         proposal.status = "accepted"
         proposal.decided_at = when
         session.flush()
-        write_whole(path, edit_yaml_text(original_text, new))
+        write_private(path, edit_yaml_text(original_text, new))
         session.commit()
     except OSError:
         session.rollback()

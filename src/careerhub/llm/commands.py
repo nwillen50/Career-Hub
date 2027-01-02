@@ -15,11 +15,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from careerhub.core.secrets import KeyStore
-from careerhub.core.settings import ProviderSetting, Settings, save_settings
+from careerhub.core.settings import ProviderSetting, Settings, load_settings, save_settings
 from careerhub.llm.catalog import (
     PERSONAL_TASKS,
     PUBLIC_TASKS,
     Preset,
+    apply_overrides,
+    is_running,
     load_catalog,
     ollama_is_running,
     shown_route,
@@ -64,7 +66,7 @@ def _choose(name: str, tier: str | None) -> _Choice:
     return _Choice(tuple(by_name[n] for n in names))
 
 
-def _price(preset: Preset) -> str:
+def _price(preset: Preset | ProviderSetting) -> str:
     if preset.input_per_mtok is None or preset.output_per_mtok is None:
         return "no price"
     return f"${preset.input_per_mtok:g} in / ${preset.output_per_mtok:g} out per million tokens"
@@ -73,17 +75,22 @@ def _price(preset: Preset) -> str:
 def models_list(
     store: KeyStore, today: date, local_running: Callable[[], bool] = ollama_is_running
 ) -> int:
-    """Print every preset, whether it is switched on, and its prices with the date checked."""
+    """Print every preset, whether it is switched on, and its prices with the date checked.
+
+    A model or price the user changed in `preset_overrides` is shown, not the catalog's (CH-353).
+    """
     catalog = load_catalog()
+    settings = load_settings()
     for preset in catalog.presets:
+        used = apply_overrides(preset, settings)
         on = (
-            local_running()
+            is_running(preset, settings, local_running)
             if preset.kind == "local"
             else bool(store.get(api_key_name(preset.name)))
         )
-        data = "trains on your data (public tasks only)" if preset.trains_on_data else "no training"
+        data = "trains on your data (public tasks only)" if used.trains_on_data else "no training"
         state = "ON " if on else "off"
-        print(f"{state} {preset.name:<14} {preset.model:<20} {_price(preset)}; {data}")
+        print(f"{state} {preset.name:<14} {used.model:<20} {_price(used)}; {data}")
     print(f"Prices checked on {catalog.prices_checked}.")
     warning = stale_warning(today)
     if warning:
@@ -106,8 +113,8 @@ def models_add(
         )
         return 0
     key = ask_secret(f"API key for {name} (input is hidden): ").strip()
-    if not key:
-        print("No key entered; nothing saved.")
+    if problem := _key_problem(key):
+        print(problem)
         return 1
     for preset in choice.presets:
         store.set(api_key_name(preset.name), key)
@@ -115,6 +122,18 @@ def models_add(
         f"Saved the key in the Keychain. Switched on: {', '.join(p.name for p in choice.presets)}."
     )
     return 0
+
+
+def _key_problem(key: str) -> str | None:
+    """Say why `key` can't be a key, or None. The key itself is never repeated."""
+    if not key:
+        return "No key entered; nothing saved."
+    if not key.isascii() or not key.isprintable() or " " in key:
+        return (
+            "That is not a whole key: it has a space or a character no key has. A page may show it "
+            'shortened ("sk-\u2026"); use its Copy button. Nothing saved.'
+        )
+    return None
 
 
 def models_remove(
@@ -177,8 +196,8 @@ def models_add_custom(
     previous = store.get(key_name)  # put it back if saving fails
     if provider.kind != "local":
         key = ask_secret(f"API key for {provider.name} (input is hidden): ").strip()
-        if not key:
-            print("No key entered; nothing saved.")
+        if problem := _key_problem(key):
+            print(problem)
             return 1
         store.set(key_name, key)
     try:
