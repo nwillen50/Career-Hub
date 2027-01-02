@@ -1128,7 +1128,8 @@ def _eligibility(
 #: The usual ITAR paragraph: "... or be eligible to obtain the required authorizations from the U.S.
 #: Department of State". Few get one, so the job is shown with a note, not as open (CH-371).
 _EXPORT_LICENSE = re.compile(
-    r"\bor (?:\(\w+\) )?(?:(?:be|is|are|otherwise) )*eligible to (?:obtain|receive)\b[^.\n]{0,60}"
+    r"\bor (?:\(\w+\) )?(?:(?:be|is|are|otherwise|must|who|you) )*eligible to "
+    r"(?:obtain|receive)\b[^.\n]{0,60}"
     r"(?<!access )\bauthorizations?\b",  # a "DOE Q access authorization" is a clearance
     re.I,
 )
@@ -1145,12 +1146,14 @@ _REMOTE_JOB = re.compile(
     re.I,
 )
 _DENIED = re.compile(r"\b(?:not|no|never|nor|cannot|without)\b|n['\u2019]t\b", re.I)
-#: The same behind the words: "Hybrid work is not available", but not "fully remote, no travel".
+#: The same right behind the words: "Hybrid work is not available", "hybrid after one year", but not
+#: "a hybrid role, and visa sponsorship is not available".
 _DENIED_AFTER = re.compile(
-    r"(?:\b(?:not|never|no longer|cannot be)|n['\u2019]t)\s+(?:\w+\s+){0,2}?(?:available|accept\w*"
-    r"|possible|offer\w*|allow\w*|permit\w*|options?|support\w*|consider\w*|approv\w*|grant\w*)\b"
-    r"|\bunavailable\b|\bafter (?:your |the )?(?:first |one |two |six |\d+ )(?:\w+ )?"
-    r"(?:days?|weeks?|months?|years?)\b",
+    r"(?:\s+(?:work\w*|options?|arrangements?|schedules?|roles?|positions?|jobs?))?\s+(?:"
+    r"(?:(?:is|are|can|will|do|does)\s*)?(?:not|never|no longer|cannot be|n['\u2019]t)\s+"
+    r"(?:\w+\s+){0,2}?(?:available|accept\w*|possible|offer\w*|allow\w*|permit\w*|options?|support\w*|consider\w*|approv\w*|grant\w*)\b"
+    r"|(?:is |are )?unavailable\b"
+    r"|(?:\w+ )?after (?:your |the )?(?:first |one |two |six |\d+ )(?:\w+ )?(?:months?|years?)\b)",
     re.I,
 )
 
@@ -1163,7 +1166,7 @@ def _affirmed(pattern: re.Pattern[str], posting: str) -> bool:
     for found in pattern.finditer(posting):
         before = re.split(r"[.!?;\n]", posting[max(found.start() - 40, 0) : found.start()])[-1]
         behind = re.split(r"[.!?;\n]", posting[found.end() : found.end() + 80])[0]
-        if not _DENIED.search(before + found[0]) and not _DENIED_AFTER.search(behind):
+        if not _DENIED.search(before + found[0]) and not _DENIED_AFTER.match(behind):
             return True
     return False
 
