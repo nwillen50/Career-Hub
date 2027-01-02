@@ -42,3 +42,9 @@ dates), whole-week planning around a calendar file, and the command.
 
 - Durations (90 and 30 minutes) and the 09:00-21:00 window are defaults to tune from real use.
 - Follow-ups and networking tasks beyond the shortlist wait for the Tracker's data.
+
+**Changed Dec 27, 2026 (CH-322).** A job that no free time can reach before its deadline is still listed as not
+planned, but no longer takes one of the week's `tasks_per_plan` places.
+
+**Changed since (noted Dec 29, 2026, CH-335):** jobs you marked Interested get the time budget first (CH-315). Within it, the soonest deadline comes
+first, as above.

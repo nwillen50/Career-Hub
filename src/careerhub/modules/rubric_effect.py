@@ -2,7 +2,7 @@
 
 After a rubric proposal is accepted, the user may press a button that runs the ranking eval
 (`rank_evals.run_ranking_eval`) on their own labeled postings twice, once with the rubric as it
-was (the `.before-<time>` copy kept when the change was accepted) and once with the rubric now,
+was (the `.before-<time>` copy kept when the change was accepted) and once with only this change,
 and shows the filter eval, the top-10 eval, and the ordering share side by side. It spends model
 calls, so it is only ever run from the button, after the page says roughly how many. It needs
 labeled postings (`evals/ranking.yaml` in the data folder, CH-7): without them it says so.
@@ -17,15 +17,18 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import local_time
 from careerhub.core.models import Proposal
 from careerhub.core.paths import data_dir
 from careerhub.llm import Router
 from careerhub.modules.jobs.evals import EvalError
 from careerhub.modules.jobs.rank_evals import LabeledPosting, RankingReport, load_labeled
 from careerhub.modules.jobs.rank_evals import run_ranking_eval as _run
-from careerhub.modules.proposals import RUBRIC_KIND
+from careerhub.modules.proposals import RUBRIC_KIND, ProposalError, RubricChange
+from careerhub.modules.rubric_proposals import apply_rubric_change
+from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.files import ProfileFileError, parse_yaml, validate_model
-from careerhub.profile.models import HardConstraints, ProfileDoc
+from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.rubric import Rubric, rubric_path
 
 #: The postings the user labeled great, okay, or no. About 30 make the numbers mean something.
@@ -65,14 +68,16 @@ def accepted_rubric_changes(session: Session, limit: int = 3) -> list[Proposal]:
 def rubric_before(proposal: Proposal) -> Rubric | None:
     """Return the rubric as it was before `proposal` was accepted, from the backup kept then.
 
-    The backup is named for the moment of acceptance (`proposals.free_backup_name`); None when it
+    The backup is named for the moment of acceptance (`free_backup_name`); None when it
     is gone or unreadable.
     """
     if proposal.decided_at is None:
         return None
-    stamp = f"{proposal.decided_at:%Y%m%d-%H%M%S-%f}"
     path = rubric_path()
-    for backup in sorted(path.parent.glob(f"{path.name}.before-{stamp}*")):
+    # In local time; copies from before CH-316 have UTC in their name.
+    moments = (local_time(proposal.decided_at), proposal.decided_at)
+    names = [f"{path.name}.before-{moment:%Y%m%d-%H%M%S-%f}*" for moment in moments]
+    for backup in (found for name in names for found in sorted(path.parent.glob(name))):
         try:
             return validate_model(
                 Rubric, parse_yaml(backup.read_text(encoding="utf-8"), backup.name), backup.name
@@ -80,6 +85,15 @@ def rubric_before(proposal: Proposal) -> Rubric | None:
         except (ProfileFileError, OSError, ValueError):
             return None
     return None
+
+
+def rubric_after(proposal: Proposal, before: Rubric) -> Rubric | None:
+    """Return `before` with this one change, without the changes that came after it (CH-359)."""
+    try:
+        change = RubricChange.model_validate_json(proposal.body or "{}")
+        return Rubric.model_validate(apply_rubric_change(before.model_dump(mode="json"), change))
+    except (ProposalError, ValueError):
+        return None
 
 
 @dataclass(frozen=True)
@@ -104,7 +118,7 @@ class EffectReport:
                 str(len(self.after.great_filtered_out)),
             ),
             (
-                "Postings labeled no among the top 10 (1 or fewer passes)",
+                f"Postings labeled no among the top {self.before.top} (1 or fewer passes)",
                 str(len(self.before.no_in_top)),
                 str(len(self.after.no_in_top)),
             ),
@@ -132,6 +146,7 @@ class EffectReport:
 
 
 def check_effect(
+    session: Session,
     router: Router,
     labels: Sequence[LabeledPosting],
     doc: ProfileDoc,
@@ -140,10 +155,25 @@ def check_effect(
     constraints: HardConstraints,
     extract_routes: Sequence[str],
     score_routes: Sequence[str],
+    preferences: Preferences | None = None,
+    facts: ProfileFacts | None = None,
 ) -> EffectReport:
     """Run the ranking eval with both rubrics on `labels` (spends model calls)."""
     if not labels:
         raise EvalError("There are no labeled postings to check against.")
-    before = _run(router, labels, doc, old, constraints, extract_routes, score_routes)
-    after = _run(router, labels, doc, new, constraints, extract_routes, score_routes)
+    before, after = (
+        _run(
+            session,
+            router,
+            labels,
+            doc,
+            rubric,
+            constraints,
+            extract_routes,
+            score_routes,
+            preferences,
+            facts,
+        )
+        for rubric in (old, new)
+    )
     return EffectReport(len(labels), before, after)

@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import ProfileExtraction
-from careerhub.profile.extract import ProfileFacts, file_sha256
+from careerhub.profile.eligibility import degree_level, education_level, same_school
+from careerhub.profile.extract import EducationFact, ProfileFacts, file_sha256
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import ProfileDoc
 
@@ -59,6 +60,11 @@ def _file_in_use(kind: str) -> str | None:
         return None
 
 
+def education_in(facts: ProfileFacts | None) -> list[EducationFact]:
+    """Return the accepted education entries that name a degree or its level."""
+    return [entry for entry in facts.education if entry.degree or entry.level] if facts else []
+
+
 def accepted_facts(session: Session) -> ProfileFacts | None:
     """Merge the accepted resume and transcript facts; None if nothing is accepted.
 
@@ -91,24 +97,50 @@ def accepted_facts(session: Session) -> ProfileFacts | None:
     return merged
 
 
+def new_education(facts: ProfileFacts, doc: ProfileDoc) -> list[EducationFact]:
+    """Return the degrees of a resume that `profile.md` doesn't have.
+
+    `profile.md` wins for the same degree at the same school, also if it writes the school shorter.
+    A master's there beside a bachelor's you typed is another degree (CH-355).
+    """
+
+    def is_typed(fact: EducationFact) -> bool:
+        level = education_level(fact)
+        there = {
+            degree_level(e.degree) for e in doc.education if same_school(e.school, fact.school)
+        }
+        # A level that can't be read may be this one, unless a clear one stands beside it: "BS" and
+        # "Certificate in Ethics".
+        return bool(there) and (level is None or level in there or there == {None})
+
+    return [fact for fact in facts.education if not is_typed(fact)]
+
+
+def _education_line(fact: EducationFact) -> str:
+    when = f", graduation {fact.graduation}" if fact.graduation else ""
+    return f"Education: {fact.degree or fact.level or 'degree not stated'}, {fact.school}{when}"
+
+
 def facts_text(
-    facts: ProfileFacts | None, doc: ProfileDoc, limit: int | None = MAX_FACTS_CHARS
+    facts: ProfileFacts | None,
+    doc: ProfileDoc,
+    limit: int | None = MAX_FACTS_CHARS,
+    every_school: bool = False,
 ) -> str:
     """Describe accepted facts for a prompt, leaving out what `profile.md` already says.
 
     Short facts (education, GPA, skills, awards) come first. When everything together is longer than
     `limit`, projects, courses, and each job's points are shortened, so a long transcript never
     pushes a skill or a project out (CH-285). `limit=None` (pages where you review facts) cuts
-    nothing.
+    nothing. With `every_school`, degrees that `profile.md` has are listed too: accepting one also
+    accepts its graduation date, which decides what jobs you see (CH-355).
     """
     if facts is None:
         return ""
-    typed_schools = {e.school.strip().lower() for e in doc.education}
     typed_skills = {s.strip().lower() for s in doc.skills}
     short: list[str] = []
-    for school in facts.education:
-        if school.school.strip().lower() not in typed_schools:
-            short.append(f"Education: {school.degree or 'degree not stated'}, {school.school}")
+    for school in facts.education if every_school else new_education(facts, doc):
+        short.append(_education_line(school))
     if facts.gpa is not None:
         short.append(f"GPA: {facts.gpa}")
     extra_skills = [s for s in facts.skills if s.strip().lower() not in typed_skills]
@@ -125,7 +157,7 @@ def facts_text(
     courses = []
     if facts.courses:
         listed = ", ".join(
-            f"{c.code + ' ' if c.code else ''}{c.title} ({c.grade or '-'})" for c in facts.courses
+            f"{' '.join(filter(None, (c.code, c.title)))} ({c.grade or '-'})" for c in facts.courses
         )
         courses.append(f"Courses: {listed}")
     everything = "\n".join([*short, *projects, *jobs, *courses])

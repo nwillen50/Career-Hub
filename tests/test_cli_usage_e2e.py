@@ -130,6 +130,11 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket.socket, "connect", no_network)
 
 
+@pytest.fixture
+def never_the_network() -> None:
+    """Replace the shared check: here a command may try, and every socket refuses (see above)."""
+
+
 def usage_forms() -> list[str]:
     """Return the start of each command form in USAGE, such as 'hub people tag'."""
     forms = []

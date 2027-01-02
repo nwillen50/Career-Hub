@@ -20,6 +20,7 @@
   --page: #EFE7DA;
   --surface: #FBF8F2;
   --border: #D8CAB3;
+  --input-border: #8F7C62;    /* the edge of a box you type in needs 3:1 (CH-362) */
   --divider: #E6DAC6;
   --chip-border: #C9B9A0;
   --chip-selected: #2F5D45;
@@ -80,6 +81,7 @@
     --page: #1C1511;
     --surface: #271E17;
     --border: #3B2E22;
+    --input-border: #85705A;
     --divider: #3B2E22;
     --chip-border: #5A4630;
     --chip-selected: #2C4A39;
