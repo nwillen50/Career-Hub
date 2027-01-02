@@ -140,8 +140,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
                 "changed or replaced, restore it or restore the database from a backup."
             ) from None
         _make_private(path)
-        if not _is_gone(path):  # a new one has no bytes before its first table
-            _OPENED.add(str(path))
+        _OPENED.add(str(path))
         return conn
 
     def _prepare(conn: sqlcipher3.Connection) -> None:
@@ -173,10 +172,10 @@ def _is_gone(path: Path) -> bool:
     """Say whether the database is missing, or there with nothing in it (CH-375).
 
     A full disk or a broken sync can leave a file of 0 bytes. SQLite takes it for a new database, so
-    an empty one took the place of yours, and its backups pushed out the good ones.
+    an empty one took the place of yours, and its backups pushed out the good ones. A "-wal" file
+    left beside it doesn't help: SQLite throws it away.
     """
-    log = Path(f"{path}-wal")  # holds what isn't in the file yet
-    return not any(file.exists() and file.stat().st_size for file in (path, log))
+    return not (path.exists() and path.stat().st_size)
 
 
 def _make_private(path: Path) -> None:

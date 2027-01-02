@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,9 +105,7 @@ def test_a_file_emptied_while_the_app_runs_is_told(tmp_path: Path) -> None:
     store, path = InMemoryKeyStore(), tmp_path / "careerhub.db"
     engine = open_database(store, path, one_connection_per_use=True)
     migrate(engine)
-    for name in ("careerhub.db", "careerhub.db-wal"):
-        if (tmp_path / name).exists():
-            (tmp_path / name).write_bytes(b"")
+    path.write_bytes(b"")
     with pytest.raises(DataMissingError, match="gone or empty"):
         engine.connect()
     engine.dispose()
@@ -123,3 +123,30 @@ def test_a_first_start_that_stopped_halfway_can_go_on(
     migrate(engine)
     engine.dispose()
     assert path.stat().st_size > 0
+
+
+WRITE_THEN_DIE = """
+import os, signal, sys
+from pathlib import Path
+from careerhub.core.storage import open_engine
+with open_engine(Path(sys.argv[1]), sys.stdin.read()).connect() as connection:
+    connection.exec_driver_sql("CREATE TABLE written_last (id INTEGER)")
+    connection.commit()
+    os.kill(os.getpid(), signal.SIGKILL)
+"""
+
+
+def test_a_log_left_by_a_killed_process_is_no_sign_of_data(tmp_path: Path) -> None:
+    """SQLite throws away the "-wal" beside a file of 0 bytes, and starts a new database."""
+    store, path = InMemoryKeyStore(), tmp_path / "careerhub.db"
+    engine = open_database(store, path)
+    migrate(engine)
+    (tmp_path / "backups").mkdir()
+    backup_database(engine, folder=tmp_path / "backups")
+    engine.dispose()
+    command = [sys.executable, "-c", WRITE_THEN_DIE, str(path)]
+    subprocess.run(command, input=store.get(DATABASE_KEY_NAME), text=True, check=False)
+    assert Path(f"{path}-wal").stat().st_size > 0
+    path.write_bytes(b"")
+    with pytest.raises(DataMissingError):
+        open_database(store, path)
