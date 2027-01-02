@@ -44,7 +44,7 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `morning_notification_time` | `"08:15"` | When the morning notification shows |
 | `menubar_on` | `false` | Also start the menu-bar icon at login |
 | `source_retries` | `2` | Extra tries for a job source after a network or server problem |
-| `backup_keep` | `7` | Nightly backups kept before the oldest is removed |
+| `backup_keep` | `7` | Backups kept: this many of the newest, and the last one of each of this many days |
 | `log_level` | `"INFO"` | Detail in the log file: `DEBUG`, `INFO`, `WARNING`, or `ERROR` |
 
 ## The shortlist and web app
@@ -61,7 +61,7 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `urgent_within_days` | `7` | A job whose deadline is this close ranks slightly higher |
 | `urgency_bonus_points` | `5.0` | Points out of 100 a close deadline adds; `0` turns this off |
 | `linkedin_school_slug` | `null` | The last part of `linkedin.com/school/<name>`, for a link to alumni at each company |
-| `ghost_after_days` | `30` | Days without news before an Applied application becomes Ghosted |
+| `ghost_after_days` | `30` | Days without news before an Applied application becomes Ghosted (at most 3650) |
 
 ## Closed jobs
 
@@ -90,5 +90,5 @@ times until a job is reloaded. It also removes the file of a job you switched of
 | `monthly_budget_usd` | `20.0` | Most to spend on cloud models in a calendar month; past it, only reading and scoring postings go on, to a ceiling ([ADR-0020](decisions/0020-nightly-run.md)) |
 | `cache_ttl_days` | `30` | Days a saved model answer is kept after its last use |
 | `providers` | `[]` | Your own models, beyond the built-in ones |
-| `preset_overrides` | `{}` | Changes to a built-in model: its id, address, prices, or request limits |
-| `model_routes` | `{}` | Which models each task tries, in order |
+| `preset_overrides` | `{}` | Changes to a built-in model: its id, address, prices, or request limits. With another model and no prices, the catalog's price for that model is used, or the dearest of that company, so the budget still holds (CH-328) |
+| `model_routes` | `{}` | Which models each task tries, in order. The tasks are `extract`, `score`, `tailor`, `profile_extract` and `chat`; another name is refused (CH-330) |

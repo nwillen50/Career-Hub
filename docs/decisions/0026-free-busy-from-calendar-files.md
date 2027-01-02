@@ -44,3 +44,8 @@ touching the query range could build a backwards interval; now skipped.
 
 - The user has to export a calendar file (or use a private feed URL saved as a file) until live
   sync exists; the file is read locally and its event text is never read or stored.
+
+**Changed Dec 27, 2026 (CH-322).** A repeating event that ends on a plain date, or at a time without a zone,
+runs through that day in the event's own zone. The standard asks for UTC there, but read strictly, the last
+class of a term was left out and planned over. An invitation you declined still counts as busy, because
+attendees are never read.

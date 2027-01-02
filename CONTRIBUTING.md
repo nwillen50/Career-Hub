@@ -2,7 +2,7 @@
 
 Career Hub is built by Nicholas (product owner) with three personas played by Claude:
 **Priya** (product), **Sam** (back end and platform), and **Leo** (front end). The full roles are in
-the PRD's Team tab.
+[`docs/prd/team.md`](docs/prd/team.md).
 
 ## From ticket to merge
 

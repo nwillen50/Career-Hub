@@ -38,3 +38,5 @@ misses; privacy refusal precedes the cache; prompt text absent from the row; no 
 - `complete_validated` goes through the router, so a cached *invalid* answer is replayed; its
   retry prompt differs, so the retry still reaches the model. Fine for now.
 - Adding a `cache=` argument is the only change callers make.
+
+**Changed since (noted Dec 29, 2026, CH-335):** entries expire `cache_ttl_days` after their last use, and only valid answers are saved (ADR-0025).

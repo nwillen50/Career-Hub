@@ -90,6 +90,20 @@ def ollama_is_running(client: httpx.Client | None = None) -> bool:
         return False
 
 
+def is_running(
+    preset: Preset, settings: Settings, local_running: Callable[[], bool] = ollama_is_running
+) -> bool:
+    """Say whether a local preset's server answers, at the address the user gave it, if any."""
+    override = settings.preset_overrides.get(preset.name)
+    if override is None or override.base_url is None:
+        return local_running()
+    try:  # LM Studio and others have no "/api/tags", but every one of them lists its models
+        reply = httpx.get(f"{override.base_url.rstrip('/')}/models", timeout=1.0)
+        return reply.status_code == 200
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+
+
 @dataclass(frozen=True)
 class CatalogSetup:
     """Settings with active presets and default routes added, and the reason for each route."""
@@ -99,7 +113,24 @@ class CatalogSetup:
     reasons: dict[str, str]
 
 
-def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
+def _price_of(model: str, preset: Preset) -> dict[str, float | None]:
+    """Return what to count for `model`, put in place of the one `preset` names (CH-328).
+
+    The catalog's price if it lists the model, also with a date at its end. Otherwise the dearest of
+    the same company: with none, the budget would not count it, and never stop it. The user can give
+    the real one. A free tier is free for any model, so its price is left alone.
+    """
+    same_kind = [p for p in load_catalog().presets if p.kind == preset.kind and p.input_per_mtok]
+    listed = [p for p in same_kind if model == p.model or model.startswith(f"{p.model}-")]
+    dearest = max(listed or same_kind, key=lambda p: (len(p.model) if listed else 0, _sum(p)))
+    return {"input_per_mtok": dearest.input_per_mtok, "output_per_mtok": dearest.output_per_mtok}
+
+
+def _sum(preset: Preset) -> float:
+    return (preset.input_per_mtok or 0) + (preset.output_per_mtok or 0)
+
+
+def apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
     """Turn a preset into a provider setting, with the user's overrides applied."""
     override = settings.preset_overrides.get(preset.name)
     values = {
@@ -113,6 +144,10 @@ def _apply_overrides(preset: Preset, settings: Settings) -> ProviderSetting:
         "requests_per_day": preset.requests_per_day,
     }
     if override is not None:
+        priced = override.input_per_mtok is not None or override.output_per_mtok is not None
+        changed = override.model not in (None, preset.model) and not priced
+        if changed and (preset.input_per_mtok or 0) > 0:
+            values |= _price_of(override.model or "", preset)
         values.update(override.model_dump(exclude_none=True))
     try:
         return ProviderSetting.model_validate(values)
@@ -156,19 +191,36 @@ def without_key(settings: Settings, store: KeyStore) -> frozenset[str]:
     )
 
 
+def _refused(setup: CatalogSetup, task: str) -> frozenset[str]:
+    """Return the models that may not see the data of `task`, because they may train on it."""
+    if task not in PERSONAL_TASKS:
+        return frozenset()
+    return frozenset(
+        p.name for p in setup.settings.providers if p.kind != "local" and p.trains_on_data
+    )
+
+
 def shown_route(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> str:
     """Describe the models `task` tries, in order, marking those that can't answer yet."""
     known = {p.name for p in setup.settings.providers}
-    names = [
-        f"{name} (no key)" if name in keyless or name not in known else name
-        for name in setup.settings.model_routes.get(task, ())
-    ]
+    local = {preset.name for preset in load_catalog().presets if preset.kind == "local"}
+
+    refused = _refused(setup, task)
+
+    def mark(name: str) -> str:
+        if name in refused:
+            return f"{name} (may train on your data, so it isn't used here)"
+        if name in known and name not in keyless:
+            return name
+        return f"{name} (not running)" if name in local else f"{name} (no key)"
+
+    names = [mark(name) for name in setup.settings.model_routes.get(task, ())]
     return " -> ".join(names) or "(no route)"
 
 
 def can_answer(setup: CatalogSetup, task: str, keyless: frozenset[str]) -> bool:
-    """Say whether any model on the route of `task` is set up, with a key if it needs one."""
-    ready = {p.name for p in setup.settings.providers} - keyless
+    """Say whether any model on the route of `task` is set up, has its key and may see the data."""
+    ready = {p.name for p in setup.settings.providers} - keyless - _refused(setup, task)
     return any(name in ready for name in setup.settings.model_routes.get(task, ()))
 
 
@@ -186,12 +238,12 @@ def with_catalog(
         if preset.name in taken:
             continue  # the user's own entry with this name wins
         active = (
-            local_running()
+            is_running(preset, settings, local_running)
             if preset.kind == "local"
             else bool(store.get(api_key_name(preset.name)))
         )
         if active:
-            added.append(_apply_overrides(preset, settings))
+            added.append(apply_overrides(preset, settings))
     providers = [*settings.providers, *added]
     routes = dict(settings.model_routes)
     reasons: dict[str, str] = {task: "set in settings" for task in routes}
