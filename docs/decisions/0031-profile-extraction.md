@@ -34,3 +34,6 @@ limits) and a nightly test.
 ## Consequences
 
 Older pending or rejected rows stay in the table until CH-110 decides how they are cleaned up.
+
+**Changed Dec 29, 2026 (CH-336).** An answer with none of the fields asked for (such as one in a wrapper) is retried
+and not saved, because a saved one means "this file has nothing". A document over 30,000 characters loses its middle, not its end.

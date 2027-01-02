@@ -25,11 +25,15 @@ from careerhub.modules.plan.freebusy import Interval, merge
 
 #: EventKit's raw values (EKEventAvailability and EKEventStatus).
 AVAILABILITY_FREE = 1
+AVAILABILITY_NOT_SUPPORTED = -1  # its calendar has no free or busy setting
 STATUS_CANCELED = 3
 ACCESS_TIMEOUT_SECONDS = 120.0
 GRANT_HELP = (
     "Career Hub can't read your calendar. Allow it in System Settings > Privacy & Security > "
-    "Calendars (add the terminal or app you run `hub` from), then try again."
+    "Calendars, for the terminal you run `hub` from, then try again. If it isn't listed there, run "
+    "`uv run hub plan` in the Terminal app once and press Allow. If you came here from the "
+    "menu-bar icon, open the page with `uv run hub web` in Terminal instead: macOS may not let the "
+    "icon ask."
 )
 
 
@@ -79,6 +83,8 @@ class AppleCalendar:
         for event in self._store.events(start, end, self._calendars):
             if event.availability == AVAILABILITY_FREE or event.status == STATUS_CANCELED:
                 continue
+            if event.all_day and event.availability == AVAILABILITY_NOT_SUPPORTED:
+                continue  # a birthday or a holiday, which blocks no hours (CH-339)
             if event.start.tzinfo is None or event.end.tzinfo is None:
                 continue  # never guess a timezone
             low, high = max(event.start.astimezone(UTC), start), min(event.end.astimezone(UTC), end)

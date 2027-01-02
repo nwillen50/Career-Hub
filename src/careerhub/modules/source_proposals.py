@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Proposal, Source, utcnow
-from careerhub.modules.jobs.sources import propose_source
+from careerhub.modules.jobs.sources import approval_note, propose_source
 from careerhub.modules.proposals import (
     SOURCE_KIND,
     ProposalError,
@@ -36,8 +36,12 @@ def propose_source_change(
 ) -> Proposal:
     """Save a pending proposal to add `change`'s board. Raises `ProposalError` if pointless."""
     now = now or utcnow()
-    if _existing(session, change) is not None:
+    known = _existing(session, change)
+    if known is not None and known.status == "approved":
         raise ProposalError("That job board is already in your sources.")
+    if known is not None:  # nothing is fetched from it (CH-359)
+        note = approval_note(session, known.url)
+        raise ProposalError(f"That job board is already in your sources, but not in use: {note}.")
     body = change.model_dump_json()
     if declined_recently(session, SOURCE_KIND, body, now):
         raise ProposalError("You declined that source recently, so it is not suggested again yet.")

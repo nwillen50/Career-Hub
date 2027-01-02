@@ -13,8 +13,8 @@ While the profile is being built, scores would change every night and cost money
 
 1. A **readiness checklist** (`profile/readiness.py`): education with an expected graduation date;
    at least `profile_min_skills` skills (setting, default 5, changed to 1 by ADR 0044; accepted resume facts count, pending ones
-   do not); interests or an About section; a resume that can be read; locations in
-   `preferences.yaml` (work modes default to allowed); a rubric.
+   do not); interests or an About section; a resume that can be read; a
+   `preferences.yaml` (see the change below); a rubric.
 2. **`hub profile ready`** runs the checklist and, only if it passes, switches scoring on by writing
    `profile/ready.json` with the date. `hub profile ready --off` removes it. `hub profile show`
    prints the state and what is missing. A missing or damaged file means off.
@@ -32,3 +32,7 @@ Not in this change: re-scoring only on meaningful profile edits (CH-115).
 ## Consequences
 
 Existing installs have scoring off until the user runs `hub profile ready` once.
+
+**Changed Dec 27, 2026 (CH-320).** `preferences.yaml` must exist, but its list of places may be empty.
+The rules form and the example file both say an empty list means anywhere, and so do the filters; the
+checklist refused it, so scoring could not be switched on.

@@ -43,11 +43,15 @@ def close_interrupted_runs(session: Session, step: str) -> int:
     return len(stuck)
 
 
-#: A run marked `running` that started this long ago, and has called no model since, was cut off.
+#: A run marked `running` that needs no lock, started this long ago and has called no model since,
+#: was cut off.
 QUIET = timedelta(hours=1)
 #: The steps that hold the run lock while they work (`core/runlock.py`).
 LOCKED_STEPS = ("nightly", "refresh")
-CUT_OFF = "The run was cut off before it finished (the Mac was off or asleep, or it was stopped)."
+CUT_OFF = (
+    "The run was cut off before it finished (the Mac was off or asleep, the disk was full, or it "
+    "was stopped)."
+)
 
 
 def ended_runs(
@@ -70,20 +74,31 @@ def why_it_failed(run: RunLog) -> str | None:
         return None
     if run.status == "running":
         return CUT_OFF
+    if run.error_summary == "FetchError":
+        return "No job board could be read. The Mac may have been offline."
+    if run.error_summary == "ModelsRefused":
+        return "Your models refused every job: a key, an account or a model's name needs attention."
+    if run.error_summary == "DiskFullError":
+        return "The disk is full. Free some space; the next run goes on from there."
+    if run.error_summary == "DamagedError":
+        return "A part of the database can't be read. Restore the newest backup (hub backup list)."
     return run.error_summary or "The last run failed."
 
 
 def _is_dead(session: Session, run: RunLog, now: datetime) -> bool:
-    """Say whether a `running` run is over: it has shown no sign of life for `QUIET`.
+    """Say whether a `running` run is over.
 
-    A run that holds the run lock is alive. Only one can, so that is the newest one still running.
+    One that needs the run lock is alive only while it holds it, however long ago it started: a
+    killed run was taken for a working one for an hour, and the morning's notification was about
+    the night before (CH-323). Only one can hold it, so that is the newest one still running. Any
+    other is over when it has shown no sign of life for `QUIET`.
     """
+    if run.step in LOCKED_STEPS:
+        newest = select(RunLog.id).where(RunLog.step.in_(LOCKED_STEPS), RunLog.status == "running")
+        last = session.scalar(newest.order_by(RunLog.id.desc()).limit(1))
+        return last != run.id or not run_is_alive()
     if now - run.started_at < QUIET:
         return False
-    if run.step in LOCKED_STEPS and run_is_alive():
-        newest = select(RunLog.id).where(RunLog.step.in_(LOCKED_STEPS), RunLog.status == "running")
-        if session.scalar(newest.order_by(RunLog.id.desc()).limit(1)) == run.id:
-            return False
     recent = select(LLMUsage.id).where(LLMUsage.run_id == run.id, LLMUsage.created_at > now - QUIET)
     return session.scalar(recent.limit(1)) is None
 

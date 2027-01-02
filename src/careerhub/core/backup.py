@@ -5,8 +5,8 @@ is running and keeps the copy encrypted with the same key (ADR-0001). Backups li
 `backups` folder inside the data folder and are named `careerhub-<UTC date and time>.db`.
 
 A backup is written under another name first and gets its real name once it is complete, so one that
-failed (a full disk) is never listed and never pushes out a good one (CH-273). Keeping only the
-newest N removes older files, but only files this module named itself in its own backups folder;
+failed (a full disk) is never listed and never pushes out a good one (CH-273). Pruning
+removes older files, but only files this module named itself in its own backups folder;
 nothing else is ever touched.
 
 `restore_backup` copies a backup into a NEW folder, opens the copy with the key, and compares row
@@ -24,10 +24,11 @@ from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy import Engine
+from sqlalchemy.exc import DatabaseError
 
 from careerhub.core.models import utcnow
 from careerhub.core.paths import data_dir
-from careerhub.core.storage import open_engine
+from careerhub.core.storage import WrongKeyError, open_engine
 
 _NAME = re.compile(r"^careerhub-\d{8}T\d{6}Z\.db$")
 #: A backup still being written, or left behind by one that was killed.
@@ -51,20 +52,24 @@ def list_backups(folder: Path | None = None) -> list[Path]:
     return sorted(p for p in folder.iterdir() if _NAME.match(p.name) and p.stat().st_size > 0)
 
 
+class BackupExistsError(FileExistsError):
+    """Another run made a backup in the same second, so there is one."""
+
+
 def backup_database(
     engine: Engine,
     keep: int = 7,
     folder: Path | None = None,
     now: datetime | None = None,
 ) -> Path:
-    """Write an encrypted backup, remove all but the newest `keep`, and return the new file."""
+    """Write an encrypted backup, remove old ones (see `_prune`), and return the new file."""
     if keep < 1:
         raise ValueError("keep must be at least 1")
     folder = folder or backups_dir()
     stamp = (now or utcnow()).strftime("%Y%m%dT%H%M%SZ")
     target = folder / f"careerhub-{stamp}.db"
     if target.exists():
-        raise FileExistsError(f"A backup named {target.name} already exists.")
+        raise BackupExistsError(f"A backup named {target.name} already exists.")
     for left in [path for path in folder.iterdir() if _PARTIAL.match(path.name)]:
         left.unlink()  # from a backup that was killed partway
     partial = target.with_name(target.name + ".partial")
@@ -76,9 +81,21 @@ def backup_database(
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
-    for old in list_backups(folder)[:-keep]:
-        old.unlink()
+    _prune(folder, keep)
     return target
+
+
+def _prune(folder: Path, keep: int) -> None:
+    """Remove all but the newest `keep` backups and the newest one of each of the last `keep` days.
+
+    Without the second rule, a few runs by hand in one day would push out every older day (CH-321).
+    """
+    found = list_backups(folder)
+    last_of_day = {path.name[: len("careerhub-YYYYMMDD")]: path for path in found}
+    kept = {*found[-keep:], *list(last_of_day.values())[-keep:]}
+    for path in found:
+        if path not in kept:
+            path.unlink()
 
 
 class RestoreError(Exception):
@@ -149,9 +166,18 @@ def restore_backup(backup: Path, to_folder: Path, key: str) -> RestoreReport:
             raise RestoreError("The backup is empty. Choose another one (hub backup list).")
         engine.dispose()
         engine = None
-    except Exception:
+    except Exception as error:
         if engine is not None:
             engine.dispose()
         shutil.rmtree(first_new, ignore_errors=True)
+        if isinstance(error, OSError):  # the disk is full, or a file can't be read
+            raise RestoreError(f"The copy could not be made ({error.strerror}).") from None
+        if isinstance(error, DatabaseError):
+            raise RestoreError("The backup is damaged. Try an older one.") from None
+        if isinstance(error, WrongKeyError):
+            raise WrongKeyError(
+                "The backup could not be opened: it is damaged, or was made with another key. Try "
+                "an older one."
+            ) from None
         raise
     return RestoreReport(path=target, counts=counts)
