@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 import httpx
 from sqlalchemy.orm import Session
 
+from careerhub.core.search import fold
 from careerhub.modules.jobs.lever import EU_HOST
 from careerhub.modules.jobs.sources import is_rejected, propose_source, rejected_boards
 from careerhub.modules.jobs.targets import Target
@@ -97,9 +98,19 @@ class FindReport:
     stopped: str | None = None  # why the search ended early, if it did
 
 
+def _plain(text: str) -> str:
+    """Write letters without their accents: "Café" is "Cafe", and its board "cafe", not "caf"."""
+
+    def plain(char: re.Match[str]) -> str:
+        bare = fold(char[0])
+        return bare.capitalize() if char[0].isupper() else bare
+
+    return re.sub(r"[^\x00-\x7f]", plain, text)
+
+
 def candidate_tokens(name: str) -> list[str]:
     """Return up to `MAX_TOKENS` board names to try for `name`, most likely first."""
-    words = [w for w in re.findall(r"[a-z0-9]+", name.lower())]
+    words = re.findall(r"[a-z0-9]+", _plain(name).lower())
     if not words:
         return []
     core = [w for w in words if w not in _GENERIC] or words
@@ -135,11 +146,12 @@ def _mentions(body: object, name: str) -> bool:
     All the words must appear, so "Quantum Formatics" is not tied to "Quantum Machines" by the
     shared first word.
     """
-    words = [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in _GENERIC]
+    words = [w for w in re.findall(r"[a-z0-9]+", _plain(name).lower()) if w not in _GENERIC]
     if not words:
         return False
     # Not in an address: that holds the name we guessed, whoever's board it is (CH-357).
-    text = re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(body))).lower()
+    text = re.sub(r"https?://[^\s\"'<>]+", " ", " \n".join(_texts(body)))
+    text = _plain(text).lower()
     return all(re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text) for w in words)
 
 
@@ -150,7 +162,7 @@ def _is_theirs(text: str, name: str) -> bool:
     Only a name that loses a word is in doubt: then the whole name must be there, or its one word
     written as a name ("Form") and nowhere as an ordinary one.
     """
-    words = re.findall(r"[a-z0-9]+", name.lower())
+    text, words = _plain(text), re.findall(r"[a-z0-9]+", _plain(name).lower())
     own = [word for word in words if word not in _GENERIC]
     if len(own) == len(words) or len(own) != 1:
         return True
@@ -166,7 +178,7 @@ def _names_another(theirs: str, name: str) -> bool:
     "Sublime Cybersecurity" isn't "Sublime Systems". "Anduril Industries" is "Anduril": only a name
     that lost a word, as "Systems" here, is in doubt.
     """
-    words, other = (re.findall(r"[a-z0-9]+", text.lower()) for text in (name, theirs))
+    words, other = (re.findall(r"[a-z0-9]+", _plain(text).lower()) for text in (name, theirs))
     dropped = [word for word in words if word in _GENERIC and word not in other]
     return bool(dropped) and any(w not in words and w not in _GENERIC for w in other)
 

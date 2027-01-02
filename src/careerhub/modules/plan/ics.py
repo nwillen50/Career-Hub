@@ -143,6 +143,8 @@ class IcsCalendar:
 
     def _span(self, begin: date | datetime, finish: date | datetime) -> Interval:
         """Convert an event's start and end (dates or datetimes) to a UTC interval."""
+        if not isinstance(begin, datetime) and not isinstance(finish, datetime) and begin == finish:
+            finish = begin + timedelta(days=1)  # some files give a day's own date as its end
         return Interval(self._utc(begin), self._utc(finish))
 
     def _utc(self, value: date | datetime) -> datetime:

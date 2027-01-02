@@ -105,13 +105,14 @@ def import_alumni(
     taken: set[int] = set()  # people an earlier row of this file already stands for
     by_email: dict[str, list[Person]] = {}  # and the email it gave: it may not be the one saved
     for row in table.rows:
+        # "N/A" is no employer, club or school; every person with it would share one.
+        given = {f: "" if _placeholder(v := table.get(row, f)) else v for f in table.mapping}
         name = table.person_name(row)
-        company_name = table.get(row, "company")
-        row_group = (table.get(row, "group") or (group or "")).strip()
+        name = "" if _placeholder(name) else name
+        company_name = given.get("company", "")
+        row_group = (given.get("group") or (group or "")).strip()
         if group and group.strip() and table.has_degree_program:
             row_group = group.strip()  # not "Computer Science" (CH-355)
-        if _placeholder(company_name):
-            company_name = ""  # "N/A" is not an employer; every such person would share one
         if not (name and company_name and row_group):
             skipped += 1
             lacked.update(
@@ -123,7 +124,7 @@ def import_alumni(
         company = _company(session, company_name, aliases)
         email, url = _valid_email(table.get(row, "email")), _valid_url(table.get(row, "url"))
         tag = tag_for(row_group)
-        year = table.get(row, "class_year").strip()
+        year = given.get("class_year", "")
 
         def someone_else(p: Person, year: str = year, tag: str = tag, email: str = email) -> bool:
             in_this_list = tag in _notes(p.how_known)
@@ -146,8 +147,8 @@ def import_alumni(
             None,
         )
         person = person or _find(people, name, company, email, url, someone_else)
-        school = table.get(row, "school")
-        title = table.get(row, "title") or None
+        school = given.get("school", "")
+        title = given.get("title") or None
         # Only an update of the list that first gave them moves someone: another group's may be
         # older, and a second row in this one may be an earlier job.
         updated = person is not None and _first_list(person) == tag and person.id not in taken
@@ -158,7 +159,7 @@ def import_alumni(
         if person is None:
             extras = "; ".join(
                 f"{label}: {value}"
-                for label, value in ((f.replace("_", " "), table.get(row, f)) for f in EXTRA_FIELDS)
+                for label, value in ((f.replace("_", " "), given.get(f)) for f in EXTRA_FIELDS)
                 if value
             )
             person = Person(

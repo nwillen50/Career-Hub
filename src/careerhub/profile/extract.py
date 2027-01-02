@@ -36,7 +36,7 @@ MAX_DOCUMENT_CHARS = 30_000
 #: The end of a longer document that is still sent: a transcript's newest term and its GPA.
 _END_CHARS = 10_000
 #: A GPA, alone or with its scale: "3.87", "3.87/4.00", "3.87 out of 4".
-_GPA = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:/|out of\b|$)")
+_GPA = re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:(?:/|out of\b)\s*(\d+(?:\.\d+)?)?|$)")
 _Text = Field(default=None, max_length=300)
 
 
@@ -107,7 +107,9 @@ class ProfileFacts(LenientAnswer):
     def _read_gpa(cls, value: object) -> object:
         """Read "3.87/4.00" as 3.87. One on another scale ("92/100") is left out, never guessed."""
         stated = _GPA.match(str(value)) if isinstance(value, str | int | float) else None
-        return float(stated[1]) if stated and float(stated[1]) <= 5 else None
+        if stated is None or max(float(stated[1]), float(stated[2] or 0)) > 5:
+            return None
+        return float(stated[1])
 
 
 Kind = Literal["resume", "transcript"]

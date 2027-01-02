@@ -1464,6 +1464,7 @@ def _sources_add(
         else:
             config[name_of] = value
     if kind in BOARD_KINDS:
+        url = url if "//" in url else f"https://{url}"  # as `_board_name` reads it
         board = _board_name(kind, url)
         if board is None:
             print(
@@ -1472,7 +1473,7 @@ def _sources_add(
             )
             return 2
         config["board"] = board
-    if kind == "lever" and urlparse(url).hostname == EU_HOST:
+    if kind == "lever" and request_host(url) == EU_HOST:
         config["region"] = "eu"
     source = propose_source(session, kind, name, url, config)
     if pairs and source.config != config:
