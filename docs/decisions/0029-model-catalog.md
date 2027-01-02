@@ -37,3 +37,12 @@ Haiku + Sonnet; local only; mixed), user precedence, overrides, and stale prices
 Not built here (follow-up ticket): the `hub models` commands that store keys. Prices and ids for
 OpenAI and Gemini were taken from third-party trackers on 2026-10-22 because the vendors' pages
 were unreachable from the build environment, so they need a check against the official pages.
+
+## Amendment (CH-376, Jan 2, 2027): models and prices checked again
+
+- `openai-cheap` is `gpt-6-luna`. OpenAI shut `gpt-5-mini` down on December 11, 2026.
+- `gemini-free` is `gemini-3.5-flash-lite`. Gemini 3.8 Flash is reported at 20 free requests a day, which would read 20 postings
+  a night. Flash-Lite is reported at 500 a day and 15 a minute; we pace at 12.
+- `gemini-paid` costs twice as much since January 1, 2027, when its first price ended. The budget would have counted half.
+- Anthropic's ids and prices were read on its own pages. OpenAI's and Google's pages can't be opened from the build environment, so theirs
+  come from a web search of those pages and of trackers. `hub models check` on the Mac is the proof that a model answers.

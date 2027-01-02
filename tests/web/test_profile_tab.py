@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -19,6 +20,7 @@ from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs.interests import confirmed_interests
 from careerhub.modules.jobs.reactions import react
 from careerhub.profile.readiness import set_scoring
+from careerhub.web import profile_view
 from careerhub.web.app import create_app
 
 TOKEN = "t"
@@ -81,7 +83,10 @@ def web(session: Session) -> TestClient:
     return client
 
 
-def test_the_page_shows_each_section_and_names_the_file_that_holds_it(session: Session) -> None:
+def test_the_page_shows_each_section_and_names_the_file_that_holds_it(
+    session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(profile_view, "utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC))
     write_files(session)
     html = web(session).get("/profile").text
     for text in (

@@ -27,6 +27,13 @@ Google, and local models. The PRD asks for "a thin in-house adapter, optionally 
    but Nicholas should confirm for the plans he uses.
 6. **Tests use `httpx.MockTransport`**; nothing here touches the network.
 
+7. **Room to think (CH-318, Dec 26).** The current Claude, Gemini and OpenAI models think before they write, and that
+   counts toward the same token limit as the answer. Requests to Gemini, OpenAI and Claude models from generation 5
+   get 4,000 tokens on top of the limit their task asks for, and those Claude models are asked for `effort: low`,
+   because judging one posting needs little thought. Only what is used is billed. Older Claude models refuse the
+   setting. Local models and other OpenAI-style servers get no extra room: a small context counts it and refuses
+   the call.
+
 ## Evidence
 
 `tests/llm/test_providers.py`: request shape and reply parsing for each API, key placement,
