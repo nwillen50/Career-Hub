@@ -95,7 +95,7 @@ def _job_block(
             )
         moved = why_moved(job, utcnow(), **current_rank_adjustments())
         if moved:
-            lines.append(f"Its place in the order also counts: {'; '.join(moved)}")
+            lines.append(f"What else moved it in the order: {'; '.join(moved)}")
         if assessment.explanation:
             lines.append(f"Why: {assessment.explanation}")
         for item in assessment.criteria_scores or []:
