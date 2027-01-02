@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -21,6 +21,7 @@ from careerhub.modules.jobs.age import deadline_passed
 from careerhub.modules.jobs.places import drop_accents
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, ranked_jobs
+from careerhub.modules.jobs.store import only_visible_copies
 
 #: How many of the best jobs count as "the usual": the ones Today shows.
 USUAL = 5
@@ -31,7 +32,8 @@ SHOWN_FOR = timedelta(days=1)
 #: Words that say little about a field.
 _COMMON = frozenset(
     "and the for with new general other software engineer engineering developer development "
-    "systems system technology technical team work role applied tools data".split()
+    "systems system technology technical team work role applied tools data "
+    "computer intelligence".split()  # from the short forms below: AI and BI are different fields
 )
 #: Fields that are usually shortened: "applied ML" is about machine learning (CH-297).
 _SHORT_FOR = {
@@ -60,7 +62,7 @@ def topic_words(text: object) -> set[str]:
     }
 
 
-def _phrase(text: str) -> str:
+def phrase(text: str) -> str:
     """Return a field's name in a form that can be compared, common words included."""
     return " ".join(re.findall(r"[a-z0-9+#]+", drop_accents(text)))
 
@@ -87,7 +89,7 @@ def _reacted(session: Session) -> tuple[set[str], set[str], set[int]]:
         select(Feedback, Job).join(Job, Job.id == Feedback.job_id).where(Feedback.id.in_(newest))
     ):
         companies.add(job.company_id)
-        words = topic_words(role_focus(job)) | ({_phrase(role_focus(job))} - {""})
+        words = topic_words(role_focus(job)) | ({phrase(role_focus(job))} - {""})
         if reaction.reaction != "not_interested":
             liked |= words
         elif reaction.reason == "field":
@@ -125,7 +127,7 @@ def choose(
             continue
         if job.dedupe_key in already or (assessment.fit_score or 0) < min_score:
             continue
-        if (words | {_phrase(role_focus(job))}) & refused:
+        if (words | {phrase(role_focus(job))}) & refused:
             continue
         if words and not words & familiar:
             new_field.append((job, f"A different field from your top jobs: {role_focus(job)}."))
@@ -153,19 +155,25 @@ def pick_for(
 
 
 def current_picks(
-    session: Session, today: date, count: int, shown: Iterable[int] = ()
+    session: Session,
+    today: date,
+    count: int,
+    shown: Iterable[int] = (),
+    handled: set[int] | None = None,
 ) -> list[tuple[Job, str]]:
     """Return up to `count` of the newest picks still worth showing on `today` (the user's day).
 
-    A pick must still pass the filters and be open, and not be handled or in `shown`, also not under
-    another posting of the same job. Picks older than yesterday's are gone: they are not news.
+    A pick must still pass the filters and be open, with no deadline that has passed, and not be
+    handled or in `shown`, also not under another posting of the same job. Picks older than
+    yesterday's are gone: they are not news. A caller that has `handled_job_ids` already passes
+    them as `handled`.
     """
     newest = session.scalar(select(func.max(ExplorationPick.picked_on)))
     if newest is None or newest < today - SHOWN_FOR:
         return []
-    hide = handled_job_ids(session) | set(shown)
+    hide = (handled_job_ids(session) if handled is None else handled) | set(shown)
     keys = set(session.scalars(select(Job.dedupe_key).where(Job.id.in_(hide))))
-    rows = session.execute(
+    picked = only_visible_copies(
         select(Job, ExplorationPick.reason)
         .join(ExplorationPick, ExplorationPick.job_id == Job.id)
         .join(Assessment, Assessment.job_id == Job.id)
@@ -176,8 +184,12 @@ def current_picks(
         )
         .order_by(ExplorationPick.id)
     )
+    rows = session.execute(picked)
+    midnight = datetime.combine(today, time(), UTC)  # `today` is the user's day already
     return [
         (job, reason)
         for job, reason in rows
-        if not {job.id, job.duplicate_of_id} & hide and job.dedupe_key not in keys
+        if not {job.id, job.duplicate_of_id} & hide
+        and job.dedupe_key not in keys
+        and not deadline_passed(job, midnight, UTC)
     ][:count]

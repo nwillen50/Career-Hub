@@ -12,7 +12,8 @@ Free time and the weekly time budget become suggested work blocks (build step 8,
 | `apple` | Busy times from the Mac's Calendar app (times only) | CH-83 | Built |
 
 Only *when* you are busy is read from a calendar: event titles, places, and attendees are never read
-or kept. Put the path of an exported `.ics` file in the `calendar_files` setting and your
+or kept. An event that can't be read is left out, and Plan says so (CH-326). One whose end or repeat rule can't be read is counted
+as far as it can be, with the same warning (CH-351). Events that wrongly share one UID, as in some timetables, all count. Put the path of an exported `.ics` file in the `calendar_files` setting and your
 `timezone` (for example `"America/New_York"`) in `settings.json`. Live Google and Outlook sync
 needs app registration (CH-30). See [ADR-0026](../../../../docs/decisions/0026-free-busy-from-calendar-files.md).
 
@@ -21,7 +22,8 @@ needs app registration (CH-30). See [ADR-0026](../../../../docs/decisions/0026-f
 `hub plan` suggests work blocks for the next seven days: apply to the top jobs (90 minutes) and
 message someone you know there first (30 minutes), soonest deadline first, in your free time, within
 the `weekly_time_budget_hours` in `preferences.yaml`, and never more than half the budget on one day.
-It only suggests: nothing is put on a calendar or sent. Tasks that don't fit are listed with the
+Jobs you marked Interested get the budget before jobs that are only ranked; within it, the soonest deadline
+comes first (CH-315). It only suggests: nothing is put on a calendar or sent. Tasks that don't fit are listed with the
 reason. See [ADR-0027](../../../../docs/decisions/0027-weekly-plan.md).
 
 A message to someone is left out when the Tracker says you reached out about a job at that company, or
@@ -40,3 +42,7 @@ Security > Calendars. Career Hub reads only each event's start, end, all-day fla
 status (never the title, notes, place, link, or attendees), skips events marked free and cancelled
 ones, and falls back to your `.ics` files with a clear message if access is denied. Mac only. See
 [ADR-0040](../../../../docs/decisions/0040-apple-calendar.md).
+
+Over several weeks (CH-352): a block stays, and an Interested job keeps its place, while any posting of the job is open. A kept
+deadline is shown by the date the posting states, whatever your timezone is now. When the week's time is too short for a message
+and its application, the application goes first.
