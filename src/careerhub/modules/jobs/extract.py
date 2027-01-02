@@ -187,11 +187,37 @@ def _states_day(text: str, day: date) -> bool:
     return re.search(stated, re.sub(figures, " ", text, flags=re.I), re.I) is not None
 
 
+#: The months in German, French, Spanish, Italian, Portuguese and Dutch.
+_MONTHS_ABROAD = (
+    "januar|janvier|enero|gennaio|janeiro|januari",
+    "februar|f\u00e9vrier|febrero|febbraio|fevereiro|februari",
+    "m\u00e4rz|mars|marzo|mar\u00e7o|maart",
+    "avril|abril|aprile",
+    "mai|mayo|maggio|maio|mei",
+    "juni|juin|junio|giugno|junho",
+    "juli|juillet|julio|luglio|julho",
+    "ao\u00fbt|agosto|augustus",
+    "septembre|septiembre|settembre|setembro",
+    "oktober|octobre|octubre|ottobre|outubro",
+    "novembre|noviembre|novembro",
+    "dezember|d\u00e9cembre|diciembre|dicembre|dezembro",
+)
+
+
 def _names_day(text: str, day: date) -> bool:
-    """Say whether `text` can mean this day: by its month's name, or as "12/31" or "31.12."."""
+    """Say whether `text` can mean this day: "December", "31st", "12/31", "end of the year"."""
     month, number = rf"0?{day.month}", rf"0?{day.day}"
-    pair = rf"(?<!\d)(?:{month}[-/.]{number}|{number}[-/.]{month})(?!\d)"
-    return re.search(rf"\b{day:%b}[a-z]*\b|{pair}", text, re.I) is not None
+    name = "(?-i:May|MAY)" if day.month == 5 else rf"(?:{day:%B}|{day:%b}|{day:%b}t)"
+    ways = [
+        rf"\b(?:{name}|{_MONTHS_ABROAD[day.month - 1]})\b",  # not "decisions" or "you may"
+        rf"(?<!\d)(?:{month}[-/.]{number}|{number}[-/.]{month})(?!\d)",
+        rf"\b{day.day}(?:st|nd|rd|th)\b",
+    ]
+    if (day + timedelta(days=1)).day == 1:
+        ways.append(r"\bend of (?:the |this )?month\b")
+    if (day.month, day.day) == (12, 31):
+        ways.append(r"\bend of (?:the |this )?(?:calendar )?year\b|\byear[- ]end\b")
+    return re.search("|".join(ways), text, re.I) is not None
 
 
 def _current_deadline(
