@@ -106,6 +106,14 @@ _SEASON_MONTH = {13: 5, 14: 12}  # Spring is May, Fall is December
 _WHEN = re.compile(r"(?:\b([A-Za-z]{3,9})\.?\s+)?\b((?:19|20)\d{2})\b(?:-(\d{2})\b)?")
 
 
+def has_graduated(graduation: date | None, today: date) -> bool:
+    """Say whether the month of a graduation is over on `today`. Only its month is known."""
+    return graduation is not None and (graduation.year, graduation.month) < (
+        today.year,
+        today.month,
+    )
+
+
 def parse_graduation(text: str | None) -> date | None:
     """Read a graduation date such as "May 2027", "2027-05", "Spring 2027" or a date range.
 

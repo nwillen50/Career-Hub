@@ -13,9 +13,12 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
+from careerhub.core.models import utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.interests import Suggestion, confirmed_interests, suggestions
 from careerhub.profile.documents import read_document
+from careerhub.profile.eligibility import has_graduated
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import counts, facts_text, pending
 from careerhub.profile.files import load_preferences, load_profile_doc
@@ -71,10 +74,13 @@ def _list(items: list[str]) -> str:
 
 
 def _education(doc: ProfileDoc) -> list[str]:
-    return [
-        f"{e.degree}, {e.school}" + (f" (expected {e.graduation:%b %Y})" if e.graduation else "")
-        for e in doc.education
-    ]
+    today = user_day(utcnow())
+    shown = []
+    for entry in doc.education:
+        word = "graduated" if has_graduated(entry.graduation, today) else "expected"
+        when = f" ({word} {entry.graduation:%b %Y})" if entry.graduation else ""
+        shown.append(f"{entry.degree}, {entry.school}{when}")
+    return shown
 
 
 def _constraint_rows(preferences: Preferences) -> list[tuple[str, str]]:

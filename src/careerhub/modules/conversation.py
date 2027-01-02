@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Assessment, ConversationMessage, Job, utcnow
 from careerhub.llm import BudgetExceeded, LLMRequest, PrivacyTier, PrivacyViolation, Router
 from careerhub.llm.providers import ProviderError
@@ -125,6 +126,8 @@ def build_context(
         # the whole context goes through personal_text below, which also covers the rubric
         blocks.append("How jobs are scored (the rubric):\n" + rubric_text(rubric))
     context = "\n\n".join(blocks) or "No ranked jobs are waiting."
+    # Without it, a model can't say what closes this week (CH-373).
+    context = f"Today is {user_day(utcnow()):%A, %Y-%m-%d}.\n\n{context}"
     return personal_text(context, name, aliases, contact_remover(session))
 
 

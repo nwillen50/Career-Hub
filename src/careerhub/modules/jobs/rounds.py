@@ -14,9 +14,17 @@ from datetime import date
 
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _NAME = rf"(?P<{{0}}>{'|'.join(_MONTHS)})[a-z]{{{{0,6}}}}\.?"
+#: "1 December" without a year: only whole names, as "10 marketing jobs" and "5 may" are no dates,
+#: and not the number of a round or the day of the next date ("Round 1 December 15").
+_MONTH_BEHIND = (
+    r"(?=\d+[a-z]*\s+(?:of\s+)?(?:january|february|march|april|(?-i:May)|june|july|august|september"
+    r"|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b(?!\.?\s+\d))"
+)
 _DATE = re.compile(
     rf"\b{_NAME.format('m1')}\s+(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?\b(?:,?\s*\(?(?P<y1>20\d\d)\b)?"
     rf"|\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?{_NAME.format('m2')},?\s+(?P<y2>20\d\d)\b"
+    rf"|(?<!round )\b{_MONTH_BEHIND}(?P<d5>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?"
+    rf"{_NAME.format('m5')}(?P<y5>(?!))?"
     r"|(?<![\d/.-])(?P<m3>\d{1,2})[/.-](?P<d3>\d{1,2})[/.-](?P<y3>20\d\d|\d\d)(?![\d/-]|\.\d)"
     r"|(?<![\d/.-])(?P<y4>20\d\d)-(?P<m4>\d{1,2})-(?P<d4>\d{1,2})(?!\d)",
     re.I,
@@ -34,14 +42,22 @@ _EARLY = re.compile(
     r"\bpriority (?:deadline|dates?|consideration|review|round|applications?)\b"
     r"|\bround (?:1|one|i)\b|\bfirst[- ]round\b"
     r"|\bearly[- ](?:(?:application|admission)s? )?(?:decision|action|deadline|date|round"
-    r"|consideration|review)\b",
+    r"|consideration|review)\b"
+    r"|\bearly applications?\b(?! (?:is|are)\b)",
     re.I,
 )
 #: The same in the words of labs and universities, which may also stand after the date:
 #: "Applications received by December 15 will receive full consideration" (CH-371).
-_CONSIDERED = re.compile(r"\b(?:full|best|first) consideration\b", re.I)
+#: So may "priority will be given to applications received by December 15" (CH-373).
+_CONSIDERED = re.compile(
+    r"\b(?:full|best|first) consideration\b|\bpriority (?:will be |is )?given\b"
+    r"|\bgiven (?:\w+ )?priority\b|\bfor priority\b",
+    re.I,
+)
 _REVIEW_BEGINS = re.compile(
-    r"\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b", re.I
+    r"\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b"
+    r"|\b(?:begin|start)s? (?:to )?review(?:ing)? (?:of )?(?:\w+ )?applications\b",
+    re.I,
 )
 #: "Late applications will not be accepted": then the date was the end, whatever else it says.
 _NO_LATER = re.compile(
@@ -61,8 +77,10 @@ _THE_END = re.compile(
 )
 #: One round of several. A later one may follow, but without one this was the end.
 _ROUND = re.compile(
-    r"\b(?:round (?:\d|two|three|ii|iii)|(?:second|third|final|last)[- ]round)\b", re.I
+    r"\b(?:round (?:\d|two|three|ii|iii)|(?:first|second|third|final|last)[- ]round)\b", re.I
 )
+#: "December 1 (Round 1), January 12 (Round 2)": here the words stand behind their date.
+_ROUND_BEHIND = re.compile(r"\s*\((?P<label>[^()\n]{0,20}\bround\b[^()\n]{0,10})\)", re.I)
 #: A day to apply by. A date about anything else never takes the place of a deadline.
 _APPLYING = re.compile(
     r"\bappl(?:y|ications?)\b|\bdeadline\b|\bclos(?:e|es|ing)\b|\bopen until\b|\bexpires?\b"
@@ -146,6 +164,8 @@ def _mentions(text: str) -> list[_Mention]:
             after = _SENTENCE.split(line[end:until])[0]
             if date_first:
                 label = above if _ONLY_A_TIME.fullmatch(after) else after
+            if behind := _ROUND_BEHIND.match(after):
+                label = behind["label"]
             found.append(_mention(match, label, after))
         above = line or above
     return found
@@ -153,7 +173,7 @@ def _mentions(text: str) -> list[_Mention]:
 
 def _mention(match: re.Match[str], label: str, after: str) -> _Mention:
     part = match.groupdict()
-    form = next(n for n in "1234" if part[f"m{n}"])
+    form = next(n for n in "12345" if part[f"m{n}"])
     month, year = part[f"m{form}"], part[f"y{form}"]
     number = int(month) if month.isdecimal() else _MONTHS.index(month[:3].lower()) + 1
     whole = None if year is None else int(year) + (2000 if len(year) == 2 else 0)

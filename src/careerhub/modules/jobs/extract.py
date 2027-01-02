@@ -300,7 +300,7 @@ def extract_fields(
     return JobFields.model_validate(read.model_dump())
 
 
-def _repair_deadline(session: Session, job: Job) -> None:
+def repair_deadline(session: Session, job: Job) -> None:
     """Correct a deadline without a model call: its year, and a first round that has passed.
 
     The year of one read before CH-296 is corrected once: later on, the posting date may be an edit
@@ -341,7 +341,7 @@ def extract_and_save(
         and saved.get("text_sha256") == digest
         and "fields" in saved
     ):
-        _repair_deadline(session, job)
+        repair_deadline(session, job)
         return None
     fields = extract_fields(router, job, routes)
     try:  # what the posting said the last time, if its year was looked at then

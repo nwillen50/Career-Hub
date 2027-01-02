@@ -63,7 +63,7 @@ from careerhub.modules.jobs import (
 from careerhub.modules.jobs.adapters import ADAPTERS
 from careerhub.modules.jobs.applications import mark_ghosted
 from careerhub.modules.jobs.explore import pick_for
-from careerhub.modules.jobs.extract import extract_and_save
+from careerhub.modules.jobs.extract import extract_and_save, repair_deadline
 from careerhub.modules.jobs.filters import assess_filters, prefilter
 from careerhub.modules.jobs.interests import with_confirmed
 from careerhub.modules.jobs.manual import PASTED, clean_pasted_again
@@ -438,6 +438,8 @@ def _understand_and_rank(
             # A page you pasted while signed in shows your name, which can't be removed until it is
             # known. Reading it would send the name to a model that may train on it (CH-348).
             waits = unnamed and job.raw_payload == PASTED
+            if not unread:  # a first round that has passed needs no model to be seen (CH-373)
+                repair_deadline(session, job)
             if waits and extract_routes and not job.structured_fields.get("fields"):
                 unread_pages += 1
             try:

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
 from careerhub.core.models import Assessment, Job, utcnow
 from careerhub.core.settings import Settings, SettingsError, load_settings
 from careerhub.llm import LLMRequest, PrivacyTier, Router
@@ -33,6 +34,7 @@ from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.jobs.tries import limited_tries
 from careerhub.profile.changes import build_snapshot
 from careerhub.profile.contact_names import contact_remover, request_without_contacts
+from careerhub.profile.eligibility import has_graduated
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import accepted_facts, facts_text
 from careerhub.profile.files import ProfileFileError, load_preferences
@@ -187,12 +189,21 @@ def facts_line(job: Job) -> str:
 
 
 def preferences_text(
-    doc: ProfileDoc, preferences: Preferences | None, hide: Hide | None = None
+    doc: ProfileDoc,
+    preferences: Preferences | None,
+    hide: Hide | None = None,
+    today: date | None = None,
 ) -> str:
-    """Describe what the person wants and their schooling for the prompt (no name, no contacts)."""
+    """Describe what the person wants and their schooling for the prompt (no name, no contacts).
+
+    With `today`, a graduation that is over is told as such. What decides whether jobs are scored
+    again leaves it out: the day you graduate should not cost a scoring of every job (CH-373).
+    """
     lines: list[str] = []
     for entry in doc.education:
-        when = f", expected graduation {entry.graduation:%B %Y}" if entry.graduation else ""
+        done = has_graduated(entry.graduation, today) if today else False
+        word = "graduated" if done else "expected graduation"
+        when = f", {word} {entry.graduation:%B %Y}" if entry.graduation else ""
         lines.append(f"Degree: {entry.degree}, {entry.school}{when}")
     if preferences is not None:
         hard = preferences.hard_constraints
@@ -293,7 +304,7 @@ def build_request(
         rubric=rubric_text(rubric, doc.name, doc.aliases),
         company=job.company.name,
         title=job.title,
-        preferences=preferences_text(doc, preferences, hide),
+        preferences=preferences_text(doc, preferences, hide, user_day(utcnow())),
         facts=facts_line(job),
         posting=fitted(job.raw_text or "(no description)", MAX_POSTING_CHARS),
     )

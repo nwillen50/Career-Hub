@@ -90,3 +90,12 @@ open. Only a date whose own words are about applying can take that place, never 
 - "Hybrid work is not available" denies as much as "this is not hybrid". Only an authorization offered beside citizenship
   ("or be eligible to obtain") counts as the ITAR paragraph; a clearance doesn't.
 - Well-known cities abroad, such as Prague and Taipei, are not "maybe in California".
+
+## Amendment (CH-373, Jan 2): more words for a first day, and nights without a model
+
+- "Priority will be given to applications received by December 15" and "we begin reviewing applications on December 15" are first
+  days. So are "early applications", and a round named behind its date: "December 1 (Round 1), January 12 (Round 2)".
+- "1 December" is a date without its year too. "12/1" isn't read: it may be January 12.
+- A first day that has passed is seen every night, also when no model answers or the budget is used up.
+- A question is sent with today's date. After the month you graduate in, models and the Profile page are told "graduated". That
+  alone scores no job again.
