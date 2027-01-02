@@ -3,8 +3,8 @@
 Read-only except for two decisions: facts read from the resume and transcript (as in `hub profile
 facts`), and interests suggested by the user's reactions (CH-249). Everything here stays on this
 Mac: the page is served on 127.0.0.1 only and nothing on it is sent anywhere. The resume and
-transcript text are never shown, only what kind of file each is. Editing happens in the files; each
-section says which one.
+transcript text are never shown, only what kind of file each is. About you and the rules are
+edited in forms (`profile_form.py`, `rules_form.py`, CH-298); each section names its file.
 """
 
 from __future__ import annotations
@@ -13,9 +13,12 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
+from careerhub.core.localtime import user_day
+from careerhub.core.models import utcnow
 from careerhub.core.settings import load_settings
 from careerhub.modules.jobs.interests import Suggestion, confirmed_interests, suggestions
 from careerhub.profile.documents import read_document
+from careerhub.profile.eligibility import has_graduated
 from careerhub.profile.extract import ProfileFacts
 from careerhub.profile.facts import counts, facts_text, pending
 from careerhub.profile.files import load_preferences, load_profile_doc
@@ -24,6 +27,7 @@ from careerhub.profile.models import Preferences, ProfileDoc
 from careerhub.profile.profile import DocumentInfo
 from careerhub.profile.readiness import current_readiness
 from careerhub.profile.rubric import load_rubric
+from careerhub.web.rules_form import AUTHORIZATIONS
 
 
 @dataclass(frozen=True)
@@ -70,14 +74,18 @@ def _list(items: list[str]) -> str:
 
 
 def _education(doc: ProfileDoc) -> list[str]:
-    return [
-        f"{e.degree}, {e.school}" + (f" (expected {e.graduation:%b %Y})" if e.graduation else "")
-        for e in doc.education
-    ]
+    today = user_day(utcnow())
+    shown = []
+    for entry in doc.education:
+        word = "graduated" if has_graduated(entry.graduation, today) else "expected"
+        when = f" ({word} {entry.graduation:%b %Y})" if entry.graduation else ""
+        shown.append(f"{entry.degree}, {entry.school}{when}")
+    return shown
 
 
 def _constraint_rows(preferences: Preferences) -> list[tuple[str, str]]:
     hard, timeline = preferences.hard_constraints, preferences.timeline
+    authorized = dict(AUTHORIZATIONS)[preferences.work_authorization or ""]
     modes = {"remote": hard.remote_ok, "hybrid": hard.hybrid_ok, "on-site": hard.onsite_ok}
     return [
         ("Locations", _list(hard.locations)),
@@ -85,6 +93,7 @@ def _constraint_rows(preferences: Preferences) -> list[tuple[str, str]]:
         ("Minimum salary", f"${hard.min_salary_usd:,}" if hard.min_salary_usd else "none set"),
         ("Excluded companies", _list(hard.excluded_companies)),
         ("Excluded title words", _list(hard.excluded_title_words)),
+        ("Working in the United States", authorized),
         ("Earliest start", str(timeline.earliest_start or "none set")),
         ("Latest start", str(timeline.latest_start or "none set")),
     ]
@@ -108,7 +117,10 @@ def _fact_lines(facts: object, doc: ProfileDoc | None) -> list[str]:
     """Describe one set of stored facts; a set that no longer fits the schema says so."""
     try:
         shown = facts_text(
-            ProfileFacts.model_validate(facts), doc or ProfileDoc(name=""), limit=None
+            ProfileFacts.model_validate(facts),
+            doc or ProfileDoc(name=""),
+            limit=None,
+            every_school=True,
         )
     except ValueError:
         return ["These facts were saved by an older version and cannot be shown. Reject them."]
@@ -140,9 +152,8 @@ def gather_profile(session: Session) -> ProfileView:
         else [],
         rubric_version=rubric.version if rubric else None,
         documents=[
-            (label, DocumentInfo.of(read_document(path)).describe())
-            for label, path in files
-            if path is not None
+            (label, " ".join((f"{info.describe()}.", *info.problems)))
+            for label, info in ((x, DocumentInfo.of(read_document(p))) for x, p in files if p)
         ],
         fact_counts=counts(session),
         suggested_interests=suggestions(session, doc.interests) if doc else [],

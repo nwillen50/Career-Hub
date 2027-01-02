@@ -117,7 +117,7 @@ def test_a_job_is_scored_and_saved_with_its_provenance(session: Session) -> None
     assert saved is not None and saved.fit_score == 75.0
     assert saved.explanation == "Strong field match." and saved.model_used == "m:m-model"
     assert (saved.prompt_version, saved.rubric_version) == (PROMPT_VERSION, 3)
-    assert saved.criteria_scores[0]["name"] == "Field"
+    assert saved.criteria_scores[0]["name"] == "field"  # as the rubric spells it, not the model
 
 
 def test_a_scored_job_is_skipped_until_the_rubric_version_changes(session: Session) -> None:

@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from careerhub.core.secrets import KeyStore
 from careerhub.core.settings import ProviderSetting, Settings
 from careerhub.llm.cache import ResponseCache
+from careerhub.llm.catalog import PERSONAL_TASKS
 from careerhub.llm.cost import CostLog, Price
 from careerhub.llm.provider import Provider
 from careerhub.llm.providers import (
@@ -98,12 +99,25 @@ def build_router(
     return RouterSetup(router, tuple(p.name for p in providers), problems)
 
 
+def refused_routes(settings: Settings, task: str) -> list[str]:
+    """Return the task's providers that may not see its data: cloud models that train on it."""
+    if task not in PERSONAL_TASKS:
+        return []
+    trains = {p.name for p in settings.providers if p.kind != "local" and p.trains_on_data}
+    return [name for name in settings.model_routes.get(task, ()) if name in trains]
+
+
 def routes_for(settings: Settings, task: str, built: tuple[str, ...]) -> list[str]:
     """Return the providers `task` should try, in order, limited to those that were built.
 
-    Raises `NoRoute` if the task has no route or none of its providers is available.
+    A provider that may train on data is left out of a personal task, so that it can't end the
+    night when a model before it fails once (CH-319). If it is the only one it stays, and the
+    router refuses the call and says why. Raises `NoRoute` if the task has no route or none of its
+    providers is available.
     """
     usable = [name for name in settings.model_routes.get(task, ()) if name in built]
+    refused = refused_routes(settings, task)
+    usable = [name for name in usable if name not in refused] or usable
     if not usable:
         raise NoRoute(
             f"No usable model for task {task!r}. Check model_routes and the providers' API keys."

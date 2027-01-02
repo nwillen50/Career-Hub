@@ -162,6 +162,6 @@ def test_what_follows_a_whole_student_id_stays(next_words: str) -> None:
     "piece", ["1 ", "12a ", "+1 ", "xx ", "*** ", "5th ", "1 a ", "} \\a{", "9-", "\\\\["]
 )
 def test_long_odd_text_is_quick(piece: str) -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     transcript_text(latex_to_text(piece * 30_000), DOC.name)
-    assert time.perf_counter() - started < 10
+    assert time.process_time() - started < 10

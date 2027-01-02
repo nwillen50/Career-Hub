@@ -21,10 +21,11 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from alembic.util import CommandError
 from sqlalchemy import Engine
 
 from careerhub.core.secrets import new_database_key
-from careerhub.core.storage import open_engine
+from careerhub.core.storage import StorageError, open_engine
 
 #: Folder holding env.py and the versions/ folder.
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
@@ -93,7 +94,15 @@ def migrate(engine: Engine, script_location: Path | None = None) -> str | None:
             # IMMEDIATE also makes a second program wait, then see that the work is done (CH-264).
             connection.exec_driver_sql("BEGIN IMMEDIATE")
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            try:
+                command.upgrade(config, "head")
+            except CommandError as error:
+                if "Can't locate revision" not in str(error):
+                    raise
+                raise StorageError(
+                    "Your data was made by a newer Career Hub than this one, and is untouched. "
+                    "Run `git pull` in the project folder, then try again."
+                ) from None
     return current_revision(engine)
 
 
