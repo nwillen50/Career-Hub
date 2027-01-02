@@ -31,7 +31,9 @@ ACCESS_TIMEOUT_SECONDS = 120.0
 GRANT_HELP = (
     "Career Hub can't read your calendar. Allow it in System Settings > Privacy & Security > "
     "Calendars, for the terminal you run `hub` from, then try again. If it isn't listed there, run "
-    "`uv run hub plan` in the Terminal app once and press Allow."
+    "`uv run hub plan` in the Terminal app once and press Allow. If you came here from the "
+    "menu-bar icon, open the page with `uv run hub web` in Terminal instead: macOS may not let the "
+    "icon ask."
 )
 
 

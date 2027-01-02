@@ -113,22 +113,33 @@ The jobs run from this folder. If you move or rename it, run `uv run hub schedul
 the commands it prints. Don't keep it in Documents, Desktop or Downloads: macOS may stop a background job
 from reading those.
 
-At night the Mac must be **plugged in, with the lid open**. It may be asleep if you let it wake
-itself just before the run (once; it asks for your Mac password, and Career Hub never changes this
-for you):
+macOS may say that Python can run in the background. Leave that on (System Settings, General, Login Items &
+Extensions), or no night runs. If you use the icon and don't see it, allow it in System Settings, Menu Bar.
 
-```bash
-sudo pmset repeat wakeorpoweron MTWRFSU 01:58:00
-```
+At night the Mac must be **plugged in, with the lid open**, and awake at the run time. There are two ways, and
+Career Hub never does either for you.
 
-To undo it: `sudo pmset repeat cancel`.
+- **Never asleep on power (simplest).** In System Settings, Battery, Options, turn on "Prevent automatic sleeping on
+  power adapter when the display is off". The screen still goes dark.
+- **Wake for the run.** This asks for your Mac password, once. Use your own time if you changed `nightly_run_time`:
 
-That is two minutes before the default run time; use yours if you changed `nightly_run_time`. It
-replaces any other repeating wake time you have set; `pmset -g sched` shows it. Without it, a
-missed run starts when you next open the Mac (not if the Mac was shut down: then run `uv run hub nightly`).
+  ```bash
+  sudo pmset repeat wakeorpoweron MTWRFSU 02:00:00
+  ```
+
+  It replaces any other repeating wake time you have set; `pmset -g sched` shows it, and `sudo pmset repeat cancel`
+  undoes it. Wake the Mac at the run time itself, not before: with minutes in between it may fall asleep again.
+
+If the Mac sleeps through the run time, the run starts when you next open the Mac. It may also start
+with the screen dark and pause until then. If the Mac was shut down, or restarted and nobody logged in, the run is lost:
+start it with `uv run hub nightly`.
 On battery the run is skipped, and Today says so; it is made up for if you plug the Mac in before 08:00. While a run works, Career Hub keeps the Mac from going
 to sleep on its own. [`settings.md`](settings.md) lists the times and every other
 setting.
+
+**See the morning notification.** macOS shows it in the name of Script Editor, and hides it without a word until
+that is allowed. Open Script Editor, run `display notification "test"` once, and allow notifications. If it doesn't ask,
+turn Script Editor on in System Settings, Notifications.
 
 ## 8. Update it later
 
@@ -148,6 +159,10 @@ uv run hub web
 Then, in a second terminal window, run `uv run hub schedule install` again and paste what it prints under each job: both lines after
 "Updated", only the first after "Wrote". Run nothing else between `git pull` and `uv sync`: `uv run` would put
 the new database package beside the old one, and the next `uv sync` would then remove both. The line above also repairs that.
+
+After an update of Python itself (`uv python upgrade`, or Homebrew if your Python comes from there), macOS asks for
+the Keychain again. Run `uv run hub attention` and `uv run hub models check`, and choose **Always Allow** each time. Otherwise the
+night waits at a question that nobody sees.
 
 Each update makes a new folder, because an old copy's `-wal` file beside a
 newer copy would spoil it. Delete the old ones when all is well.

@@ -600,6 +600,10 @@ def _schedule_install() -> int:
             f"Wrote {path}. It is not running yet. To start it:\n  {start}\n"
             f"To stop it later:\n  {stop}"
         )
+    print(
+        "If a line says 'Bootstrap failed: 5', wait 5 seconds and run it again. macOS may say that "
+        "Python can run in the background: leave that on, or no night runs."
+    )
     for label in remove_other_plists({label for _, _, label in jobs}):
         _, stop = launchctl_commands(agents_dir(), label)
         print(

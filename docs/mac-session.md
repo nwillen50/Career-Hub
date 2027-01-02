@@ -60,7 +60,8 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 
 - [ ] Set `"use_apple_calendar": true` in `settings.json`. In the Terminal app, not in the Claude app, run
   `uv run hub plan`. The macOS calendar permission prompt shows on first use. Allow it, then run it again. Success:
-  both plans avoid the same busy times. To be asked again: `tccutil reset Calendar`.
+  both plans avoid the same busy times. To be asked again: `tccutil reset Calendar com.apple.Terminal` (without the
+  name, every app loses its permission).
 - [ ] Success: suggested blocks avoid your real busy times; event titles are never printed or
   stored (free/busy only).
 - [ ] After the menu-bar icon is set up to start at login (below), with no `hub web` running, choose **Open Today** and
@@ -249,8 +250,16 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
 - [ ] Set the wake time from step 7 of [`setup.md`](setup.md), leave the Mac plugged in with the lid open,
   and let it sleep. Success: in the morning, System status shows a run that started at 02:00 and
   finished. Try one night with the lid closed too, and note on CH-277 whether it ran.
-  Also run `pmset -g log | grep -E ' (Wake|DarkWake|Sleep) ' | tail -30`. There must be no Sleep between 01:58 and the
+  Also run `pmset -g log | grep -E ' (Wake|DarkWake|Sleep) ' | tail -30`. There must be no Sleep between the wake and the
   end of the run. If there is, note it on CH-339: the Mac fell asleep again before the run began.
+  Count the DarkWake lines too, and look at `pmset -g assertions` during a run: `PreventSystemSleep` must be 1 (CH-381).
+- [ ] CH-381, after `hub schedule install`: `xattr ~/Library/LaunchAgents/com.careerhub.*.plist` prints no
+  `com.apple.quarantine`; macOS 27 refuses files that have it. If it does, run
+  `xattr -d com.apple.quarantine <file>` and start the job again.
+- [ ] CH-381: note the name that System Settings, General, Login Items & Extensions shows for the jobs, and that it is on.
+  With the icon on, check System Settings, Menu Bar as well.
+- [ ] CH-381: note what `readlink -f .venv/bin/python` prints. When it changes, macOS asks for the Keychain again:
+  run `uv run hub attention` and choose Always Allow before the next night.
 - [ ] CH-323: open the Mac on battery after 08:00, without having plugged it in. Success: the notification, the icon's
   tooltip and Today all say that last night's run was skipped on battery. Run `uv run hub nightly`: the line on Today is gone.
 - [ ] Shut the lid on battery before 02:00 and open it, plugged in, after 08:15. Success: one

@@ -148,7 +148,7 @@ def test_a_run_keeps_the_mac_awake_only_while_it_works(monkeypatch: pytest.Monke
     with pytest.raises(KeyboardInterrupt), keep_awake(spawn):
         assert helper.calls == []
         raise KeyboardInterrupt
-    assert commands == [["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())]]
+    assert commands == [["/usr/bin/caffeinate", "-i", "-s", "-w", str(os.getpid())]]
     assert helper.calls == ["terminate", "wait"]
 
 
