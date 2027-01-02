@@ -30,7 +30,7 @@ from careerhub.core.models import Application, Company, Job, Source, utcnow
 from careerhub.core.names import company_key
 from careerhub.core.settings import SettingsError, load_settings
 from careerhub.modules.jobs.age import stated_date
-from careerhub.modules.jobs.places import drop_accents
+from careerhub.modules.jobs.places import US_STATES, drop_accents
 
 
 @dataclass(frozen=True)
@@ -71,13 +71,50 @@ def squash(text: str | None) -> str:
     return " ".join(_WORD.findall(plain))
 
 
+#: What stands between two places, besides ";": "Boston, MA / Remote", "Boston | New York".
+_NEXT_PLACE = re.compile(r"\s*(?:\||\s/\s)")
+#: What stands between the parts of one: "Boston, MA (Hybrid)", "Hybrid - Boston, MA".
+_PLACE_ENDS = re.compile(r"[,()]|\s[-\u2013\u2014]\s")
+_THIS_COUNTRY = frozenset(
+    {"us", "usa", "u s", "u s a", "united states", "united states of america"}
+)
+_ONLY_REMOTE = frozenset("remote flexible anywhere us usa u s a united states of america".split())
+_WORK_MODES = frozenset({"hybrid", "onsite", "on site", "in office", "in person"})
+_STATE_CODES = {name: code.lower() for code, name in US_STATES.items()} | {"d c": "dc"}
+_SHORT_CITIES = {"new york city": "new york", "nyc": "new york", "sf": "san francisco"}
+#: Cities that boards often write without their state. A fixed list, as it decides saved keys.
+_STATE_OF = {
+    "new york": "ny", "san francisco": "ca", "los angeles": "ca", "san diego": "ca",
+    "palo alto": "ca", "mountain view": "ca", "sunnyvale": "ca", "boston": "ma", "seattle": "wa",
+    "chicago": "il", "denver": "co", "austin": "tx", "houston": "tx", "dallas": "tx",
+    "atlanta": "ga", "philadelphia": "pa", "pittsburgh": "pa", "minneapolis": "mn",
+}  # fmt: skip
+
+
 def first_place(location: str | None) -> str:
     """Return the first place of a job, ready to compare.
 
     A job's other offices come and go, and sources list more or fewer of them, so only the first
-    tells whether two postings are one job (CH-278).
+    tells whether two postings are one job (CH-278). Each source has its own way to write it, so
+    "Waltham, Massachusetts, United States" is "waltham ma", "Flexible / Remote" is "remote", and
+    "Boston" is "boston ma" (CH-383). The result is saved in each job's `dedupe_key`: whoever
+    changes it here also writes a migration.
     """
-    return squash((location or "").split(";")[0])
+    first = (location or "").split(";")[0]
+    words = set(squash(first).split())
+    if "remote" in words and not words - _ONLY_REMOTE:
+        return "remote"
+    first = _NEXT_PLACE.split(first)[0] or first
+    parts = [part for text in _PLACE_ENDS.split(first) if (part := squash(text))]
+    parts = [part for part in parts if part not in _WORK_MODES] or parts
+    if len(parts) > 1 and parts[-1] in _THIS_COUNTRY:
+        parts.pop()
+    parts[:1] = [_SHORT_CITIES.get(part, part) for part in parts[:1]]
+    if len(parts) > 1:
+        parts[-1] = _STATE_CODES.get(parts[-1], parts[-1])
+    elif parts and parts[0] in _STATE_OF:
+        parts.append(_STATE_OF[parts[0]])
+    return " ".join(parts)
 
 
 def dedupe_key(
