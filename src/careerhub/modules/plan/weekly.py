@@ -233,7 +233,11 @@ def build_tasks(
         session.scalars(
             select(Job.company_id)
             .join(PlanBlock, PlanBlock.job_id == Job.id)
-            .where(PlanBlock.kind == "outreach", PlanBlock.done_at.is_not(None))
+            .where(
+                PlanBlock.kind == "outreach",
+                PlanBlock.done_at.is_not(None),
+                PlanBlock.replaced_at.is_(None),  # not one a logged contact finished (below)
+            )
         )
     )
     # Nor are those where the Tracker says "reached out", or a contact was logged lately (CH-288).
