@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -76,6 +77,28 @@ def never_the_real_keychain(
     yield None
     if touched:
         pytest.fail(f"this test reached the real Keychain ({', '.join(touched)}); use a test store")
+
+
+@pytest.fixture(autouse=True)
+def never_the_network(monkeypatch: pytest.MonkeyPatch) -> object:
+    """Fail any test that asks a real server (CH-376).
+
+    A test that forgot its fake client asked Greenhouse, Lever and Ashby for a made-up company. It
+    passed, because the app takes no answer for an empty board. This Mac itself may be asked.
+    """
+    asked: list[str] = []
+    real = httpx.HTTPTransport.handle_request
+
+    def handle(transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        if request.url.host in ("localhost", "127.0.0.1", "::1"):
+            return real(transport, request)
+        asked.append(request.url.host)
+        raise httpx.ConnectError("tests must not use the network")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    yield None
+    if asked:
+        pytest.fail(f"this test asked {', '.join(sorted(set(asked)))}; pass a fake client")
 
 
 @pytest.fixture(autouse=True)

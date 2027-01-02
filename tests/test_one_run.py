@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import subprocess
 import sys
 import threading
@@ -264,5 +265,8 @@ def test_the_web_app_opens_to_explain_a_broken_settings_file(
     store = InMemoryKeyStore()
     monkeypatch.setattr(cli, "KeychainKeyStore", lambda: store)
     monkeypatch.setattr("careerhub.web.app.KeychainKeyStore", lambda: store)
-    assert main(["web", "--port", "8799"], InMemoryKeyStore()) == 0
-    assert served == [8799]
+    with socket.socket() as free:  # a fixed port may be taken by another program
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    assert main(["web", "--port", str(port)], InMemoryKeyStore()) == 0
+    assert served == [port]

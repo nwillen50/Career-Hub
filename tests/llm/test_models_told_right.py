@@ -53,6 +53,12 @@ def _client(status: int, body: dict[str, Any], seen: list[int] | None = None) ->
     ("status", "message", "empty"),
     [
         (400, "Your credit balance is too low to access the Anthropic API.", True),
+        (
+            400,
+            "You have reached your specified API usage limits. Access returns on 2027-02-01.",
+            True,
+        ),
+        (400, "You have reached your specified workspace API usage limits.", True),
         (402, "There is a problem with your billing.", True),
         (400, "prompt is too long: 250000 tokens", False),
     ],

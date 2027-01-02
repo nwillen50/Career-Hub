@@ -109,7 +109,8 @@ def models_add(
     if choice.presets[0].kind == "local":
         print(
             "The local model needs no key. Install Ollama, run `ollama pull "
-            f"{choice.presets[0].model}`, and keep it running."
+            f"{choice.presets[0].model}`, and keep it running. Set its context length to 16k: with "
+            "Ollama's usual 4k, long postings are cut without a word (docs/model-setup.md, step 3)."
         )
         return 0
     key = ask_secret(f"API key for {name} (input is hidden): ").strip()

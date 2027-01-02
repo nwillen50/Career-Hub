@@ -1,15 +1,14 @@
 """The Muse: a broad, searchable source of early-career jobs (`www.themuse.com/api/public/jobs`).
 
-Public data; a key is optional and not used. A search never lists every job, so this source is
-**partial** (ADR-0011): a job that doesn't show up in tonight's search is not closed for that; it
-closes after 14 days unseen. Every job keeps its Muse address (The Muse requires a link back) and
-the shortlist shows "via The Muse".
+Public data, read without a key. The terms ask you to register your app first (CH-377). A search
+never lists every job, so this source is **partial** (ADR-0011): a job that doesn't show up in
+tonight's search is not closed for that; it closes after 14 days unseen. Every job keeps its Muse
+address (The Muse requires a link back) and the shortlist shows "via The Muse".
 
 The source's config narrows the search; all values are text:
 `{"category": "Software Engineering", "level": "Entry Level", "pages": "3"}`
 (`pages` is how many result pages to read, at most `MAX_PAGES`, to stay far below the rate limit of
-about 500 requests an hour). The terms of use have not been verified by the build environment; see
-the PR and the board.
+about 500 requests an hour).
 """
 
 from __future__ import annotations

@@ -164,7 +164,10 @@ def test_only_models_that_think_get_room_for_it() -> None:
         with pytest.raises(ProviderError):
             provider.complete(request)
     assert sent[0]["generationConfig"]["maxOutputTokens"] == 900 + THINKING_ROOM
-    assert [body["max_completion_tokens"] for body in sent[1:]] == [900 + THINKING_ROOM, 900, 900]
+    openai, local, custom = sent[1:]
+    assert openai["max_completion_tokens"] == 900 + THINKING_ROOM
+    assert custom["max_completion_tokens"] == 900
+    assert local["max_tokens"] == 900  # the name that every version of Ollama knows (CH-376)
 
 
 def test_jobs_wait_to_be_scored_until_a_model_has_read_them(env: Any) -> None:

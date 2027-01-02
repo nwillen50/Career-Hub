@@ -193,8 +193,10 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   the rest are read target companies first.
 - [ ] If a free model hits its daily cap, the summary says so ("N jobs wait for tomorrow: a model's
   daily limit was reached") and the next night picks them up. Compare the cap with
-  your Google AI Studio dashboard; the catalog's 8 per minute and 250 per day are estimates, so
+  your Google AI Studio dashboard; the catalog's 12 per minute and 500 per day are estimates, so
   correct `catalog.json` if they differ.
+- [ ] CH-376: with Ollama running and a job read by it, `ollama ps` shows a context of 8192 or more
+  ([`model-setup.md`](model-setup.md), step 3). With 4096, long postings are cut without a word.
 - [ ] Run `uv run hub nightly` a second time the same day (CH-220, CH-222). Success: the second run
   starts from the first run's request count (failed requests included) instead of zero; the count
   starts over at midnight Pacific, when Gemini's daily quota resets.

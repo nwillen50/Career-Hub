@@ -114,8 +114,12 @@ def load_api_key(store: KeyStore, provider_name: str) -> str:
     return key
 
 
+#: What Anthropic writes for an empty account, and for a spend limit you set yourself (CH-376).
+_NO_MONEY = ("credit balance is too low", "You have reached your specified")
+
+
 def _says_no_credit(reply: httpx.Response) -> bool:
-    """Say whether a failed reply means an empty account.
+    """Say whether a failed reply means an empty account, or a spend limit that is reached.
 
     OpenAI answers 429 with a code of its own. Anthropic answers 400, as for a request it can't
     read, and only the words tell them apart (CH-328). Nothing of the body is kept.
@@ -126,7 +130,7 @@ def _says_no_credit(reply: httpx.Response) -> bool:
         error = reply.json()["error"]
         if reply.status_code == 429:
             return "insufficient_quota" in (error.get("code"), error.get("type"))
-        return reply.status_code == 400 and "credit balance is too low" in error["message"]
+        return reply.status_code == 400 and any(said in error["message"] for said in _NO_MONEY)
     except (ValueError, KeyError, TypeError, AttributeError):
         return False
 
@@ -275,6 +279,7 @@ class OpenAIProvider(_HttpProvider):
         kwargs.setdefault("base_url", "https://api.openai.com/v1")
         super().__init__(name, model, api_key, **kwargs)
         # Another server may have a small context, which counts the limit too, and refuse the call.
+        self._limit_name = "max_completion_tokens"
         at_openai = httpx.URL(self._base_url).host == "api.openai.com"
         self._thinking_room = THINKING_ROOM if at_openai else 0
 
@@ -289,7 +294,7 @@ class OpenAIProvider(_HttpProvider):
             {
                 "model": self.model,
                 "messages": messages,
-                "max_completion_tokens": request.max_tokens + self._thinking_room,
+                self._limit_name: request.max_tokens + self._thinking_room,
             },
             headers,
         )
@@ -326,6 +331,8 @@ class LocalProvider(OpenAIProvider):
             raise ValueError(f"A local provider must use localhost, not {host!r}.")
         check_runs_here(model)
         super().__init__(name, model, None, base_url=base_url, **kwargs)
+        # Ollama ignored the newer name until December 2026, so an answer could run on and on.
+        self._limit_name = "max_tokens"
 
 
 class GoogleProvider(_HttpProvider):
