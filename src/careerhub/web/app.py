@@ -40,6 +40,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
@@ -48,7 +49,13 @@ from careerhub.core.migrate import migrate
 from careerhub.core.models import Application, Job, Proposal, utcnow
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import SettingsError, load_settings
-from careerhub.core.storage import DataMissingError, StorageError, open_database, session_factory
+from careerhub.core.storage import (
+    DataMissingError,
+    StorageError,
+    open_database,
+    session_factory,
+    storage_problem,
+)
 from careerhub.llm import BudgetExceeded, PrivacyViolation, Router
 from careerhub.llm.catalog import ollama_is_running, with_catalog
 from careerhub.llm.providers import ProviderError
@@ -1425,6 +1432,14 @@ def create_app(
             message=str(error),
             error=True,
         )
+
+    @app.exception_handler(DatabaseError)
+    def database_problem(request: Request, error: Exception) -> Response:
+        """Say that the disk is full or the database damaged; any other error is a fault of ours."""
+        problem = storage_problem(error)
+        if problem is None:
+            raise error
+        return data_missing(request, problem)
 
     @app.exception_handler(SettingsError)
     @app.exception_handler(ProfileFileError)

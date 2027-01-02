@@ -42,6 +42,8 @@ from careerhub.profile.readiness import set_scoring
 
 #: Marks a folder as a demo folder; `--reset` only ever removes a folder that has this file.
 MARKER = ".careerhub-demo"
+#: There while a demo is being built. Left behind when its window was closed (CH-378).
+BUILDING = ".careerhub-demo-building"
 LABEL = "Demo data: invented people, companies, and jobs. Nothing here is real."
 
 _SCHOOL = "Northgate University"
@@ -197,7 +199,7 @@ def reset_folder(folder: Path) -> None:
     """Remove an existing demo folder so it can be rebuilt. Only a folder marked as a demo goes."""
     check_folder(folder)
     if folder.exists():
-        if not (folder / MARKER).exists():
+        if not (folder / MARKER).exists() and not (folder / BUILDING).exists():
             raise ValueError(f"{folder} was not made by `hub demo`; leaving it alone.")
         shutil.rmtree(folder)
 
@@ -368,6 +370,8 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
     resolve inside the demo folder. Refuses the real folder.
     """
     check_folder(folder)
+    if (folder / BUILDING).exists() and not (folder / MARKER).exists():
+        shutil.rmtree(folder)  # half a demo, which nothing can use
     if folder.exists() and any(folder.iterdir()) and not (folder / MARKER).exists():
         raise ValueError(
             f"{folder} already exists and was not made by `hub demo`; leaving it alone."
@@ -378,6 +382,7 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.environ[DATA_DIR_ENV] = str(folder)
     try:
+        write_private(folder / BUILDING, "Being made by `hub demo`. Safe to delete.\n")
         (folder / "profile").mkdir(exist_ok=True)
         write_private(folder / "profile" / "profile.md", _PROFILE)
         write_private(folder / "profile" / "preferences.yaml", _PREFERENCES)
@@ -393,6 +398,7 @@ def build_demo(folder: Path, now: datetime | None = None) -> Path:
             pick_for(session, user_day(now), ["robotics", "machine learning"], 1, 55)
         engine.dispose()
         write_private(folder / MARKER, "Made by `hub demo`. Safe to delete.\n")  # last: built
+        (folder / BUILDING).unlink()
     except BaseException:
         # A half-built demo must not look finished: remove what this call made.
         if fresh:

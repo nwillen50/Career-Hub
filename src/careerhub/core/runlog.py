@@ -75,6 +75,10 @@ def why_it_failed(run: RunLog) -> str | None:
         return "No job board could be read. The Mac may have been offline."
     if run.error_summary == "ModelsRefused":
         return "Your models refused every job: a key, an account or a model's name needs attention."
+    if run.error_summary == "DiskFullError":
+        return "The disk is full. Free some space; the next run goes on from there."
+    if run.error_summary == "DamagedError":
+        return "A part of the database can't be read. Restore the newest backup (hub backup list)."
     return run.error_summary or "The last run failed."
 
 

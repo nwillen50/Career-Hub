@@ -30,18 +30,18 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.backup import BackupExistsError, backup_database
 from careerhub.core.companies import names_of
-from careerhub.core.models import Job, utcnow
+from careerhub.core.models import Job, RunLog, utcnow
 from careerhub.core.names import company_key
 from careerhub.core.runlock import only_run
 from careerhub.core.runlog import close_interrupted_runs, finish_run, save_messages, start_run
 from careerhub.core.secrets import KeyStore
 from careerhub.core.settings import Settings, SettingsError, load_settings
-from careerhub.core.storage import session_factory
+from careerhub.core.storage import StorageError, session_factory, storage_problem
 from careerhub.llm import BudgetExceeded, PrivacyViolation
 from careerhub.llm.cache import ResponseCache
 from careerhub.llm.catalog import PERSONAL_TASKS, ollama_is_running, with_catalog
@@ -82,7 +82,12 @@ from careerhub.profile.eligibility import Eligibility, eligibility_from
 from careerhub.profile.extract import EducationFact, file_sha256
 from careerhub.profile.extract import extract_and_save as extract_profile_and_save
 from careerhub.profile.facts import accepted_facts, education_in
-from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
+from careerhub.profile.files import (
+    ProfileFileError,
+    load_preferences,
+    load_profile_doc,
+    preferences_path,
+)
 from careerhub.profile.inputs import find_resume, find_transcript
 from careerhub.profile.models import HardConstraints, Preferences, ProfileDoc
 from careerhub.profile.readiness import current_readiness
@@ -144,7 +149,7 @@ def _reason(error: Exception) -> str:
 
     `SettingsError` and `ProfileFileError` messages hold field names and rules, never values.
     """
-    if isinstance(error, SettingsError | ProfileFileError):
+    if isinstance(error, SettingsError | ProfileFileError | StorageError):
         return f"{type(error).__name__}: {error}"
     return type(error).__name__
 
@@ -222,10 +227,10 @@ def _execute(
             if report.turned_away and not light:
                 raise ModelsRefused(f"no job could be {report.turned_away}")
         except Exception as caught:
-            error = caught
-            session.rollback()  # a failed write leaves the session unusable until this
+            error = problem = storage_problem(caught) or caught
+            run = _after_an_error(session, engine, run, error)
             _LOG.warning("the run failed: %s", _describe(caught))
-            report.problems.append(f"run failed: {_reason(caught)}")
+            report.problems.append(f"run failed: {_reason(problem)}")
         finish_run(session, run, items_processed=report.scored, error=error)
         save_messages(session, run, report.problems, report.notes)
         # The page and backup come after the run is recorded, so the page shows this run's
@@ -233,18 +238,36 @@ def _execute(
         try:
             report.shortlist_path = str(write_shortlist(session, now or utcnow()))
         except Exception as caught:  # a full disk or a typo in a file; the backup must still run
-            session.rollback()
+            run = _after_an_error(session, engine, run, storage_problem(caught) or caught)
             _LOG.warning("the shortlist page was not written: %s", _describe(caught))
             why = caught.errno if isinstance(caught, OSError) else type(caught).__name__
             report.problems.append(f"run failed: the shortlist page could not be written ({why})")
             # The page is the run's result, so the icon and System status must show the failure.
             finish_run(session, run, items_processed=report.scored, error=error or caught)
-        if not light:
-            _backup(engine, settings, report)
+        if not light and not _backup(engine, settings, report):
+            # The connection may refuse every write now, and the failed backup must be saved.
+            run = _after_an_error(session, engine, run, None)
         save_messages(
             session, run, report.problems, report.notes
         )  # with any from the page or backup
     return report
+
+
+def _after_an_error(
+    session: Session, engine: Engine, run: RunLog, error: BaseException | None
+) -> RunLog:
+    """Make the session usable again after a failed write, and return the run's row in it.
+
+    Once SQLite has met a damaged page, that connection refuses every write. The night's result was
+    never saved, so a night without a backup looked like a good one (CH-378).
+    """
+    if error is not None and not isinstance(error, StorageError):
+        session.rollback()
+        return run
+    key = inspect(run).identity  # reading run.id would ask the database
+    session.invalidate()
+    engine.dispose()
+    return session.get_one(RunLog, key)
 
 
 def _run(
@@ -266,6 +289,11 @@ def _run(
     setup.router.patient = not light
     report.problems += [f"provider: {p}" for p in setup.problems]
     preferences = load_preferences()
+    if preferences is not None and not preferences_path().stat().st_size:
+        report.problems.append(
+            "preferences.yaml is empty (0 bytes), so none of your rules hides a job. If you didn't "
+            "empty it, fill in your rules again on the Profile page"
+        )
     aliases = preferences.alias_keys() if preferences else {}
     waiting = deque(s for s in approved_sources(session) if s.kind in ADAPTERS)
     pauses = 0
@@ -288,6 +316,8 @@ def _run(
             report.sources_failed += 1
             report.problems.append(f"source {source.name} failed: {type(caught).__name__}")
         except Exception as caught:  # a surprise in one source must not cost the others (CH-229)
+            if storage_problem(caught):  # no board is to blame
+                raise
             session.rollback()
             _LOG.warning("source %d failed unexpectedly: %s", source.id, _describe(caught))
             source.health = "failing"
@@ -351,13 +381,16 @@ def _costs_nothing(settings: Settings, name: str) -> bool:
     return False
 
 
-def _backup(engine: Engine, settings: Settings, report: NightlyReport) -> None:
+def _backup(engine: Engine, settings: Settings, report: NightlyReport) -> bool:
+    """Make the night's backup; return False if it failed."""
     try:
         backup_database(engine, keep=settings.backup_keep)
     except BackupExistsError:
         pass  # another run made one in this very second
     except Exception as caught:  # a failed backup must not hide the rest of the run
-        report.problems.append(f"backup failed: {type(caught).__name__}")
+        report.problems.append(f"backup failed: {_reason(storage_problem(caught) or caught)}")
+        return False
+    return True
 
 
 def _understand_and_rank(

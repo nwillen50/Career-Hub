@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from sqlalchemy import func, select
+from sqlalchemy.exc import DatabaseError
 from sqlalchemy.orm import Session
 
 from careerhub.catchup import NIGHTLY_STEP, SKIP_STEP, record_skip
@@ -52,6 +53,7 @@ from careerhub.core.storage import (
     WrongKeyError,
     open_database,
     session_factory,
+    storage_problem,
 )
 from careerhub.core.textfile import decode_text
 from careerhub.llm.cache import ResponseCache
@@ -331,6 +333,12 @@ def main(argv: list[str] | None = None, store: KeyStore | None = None) -> int:
         return 1
     except (StorageError, SecretsError) as error:  # their messages hold no secret
         print(f"Can't open the database ({type(error).__name__}). {error}")
+        return 1
+    except (DatabaseError, OSError) as error:  # a full disk, or a damaged database (CH-378)
+        problem = storage_problem(error)
+        if problem is None:
+            raise
+        print(problem)
         return 1
     except EOFError:  # Ctrl-D at a question, or no terminal to answer from
         print("\nNo answer, so nothing was changed.")
@@ -780,6 +788,12 @@ def _notify(
         state, today = None, datetime.now().date()  # the timezone setting may be what's broken
     except (StorageError, SecretsError) as error:  # tonight's run could not start either (CH-323)
         print(f"Can't open the database ({type(error).__name__}).")
+        state, today, otherwise = None, user_day(utcnow()), CANT_OPEN
+    except DatabaseError as error:  # a part of it can't be read (CH-378)
+        problem = storage_problem(error)
+        if problem is None:
+            raise
+        print(problem)
         state, today, otherwise = None, user_day(utcnow()), CANT_OPEN
     try:
         shown = notify_once_a_day(state, today, MacNotifier(), otherwise)

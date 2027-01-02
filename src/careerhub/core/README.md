@@ -38,7 +38,7 @@ Design decisions: [ADR-0001, encrypted storage](../../../docs/decisions/0001-enc
 ## `storage` in brief
 
 - `open_database(store)` opens `careerhub.db` in the data folder, creating the key and the file on
-  first use. If one of them is gone but there was a database before, it raises `DataMissingError` and makes nothing (CH-321). A file of 0 bytes counts as gone (CH-375). `open_engine(path, key)` opens a specific file with a specific key.
+  first use. If one of them is gone but there was a database before, it raises `DataMissingError` and makes nothing (CH-321). A file of 0 bytes counts as gone (CH-375). `storage_problem(error)` turns a full disk or a damaged page into words with what to do (CH-378). `open_engine(path, key)` opens a specific file with a specific key.
 - Every connection sets the key, turns on foreign keys, WAL journaling, and a 5-second busy
   timeout, and silences SQLCipher's own logging.
 - A wrong key raises `WrongKeyError` immediately, never on a later query.

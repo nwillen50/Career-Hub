@@ -21,6 +21,7 @@ Typical use::
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import threading
@@ -38,6 +39,7 @@ except ModuleNotFoundError:  # an update that began with `uv run` can lose it (C
         name="sqlcipher3",
     ) from None
 from sqlalchemy import Engine, create_engine
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -90,6 +92,33 @@ class WrongKeyError(StorageError):
 
 class CantOpenError(StorageError):
     """The database can't be opened now, though the key may be right: a full disk, or a lock."""
+
+
+class DiskFullError(StorageError):
+    """Something couldn't be written, because the disk is full."""
+
+
+class DamagedError(StorageError):
+    """A part of the database can't be read any more."""
+
+
+def storage_problem(error: BaseException) -> StorageError | None:
+    """Return a full disk or a damaged database in plain words, or None for another error (CH-378).
+
+    SQLAlchemy reports both as the error of whatever statement came first, with its text.
+    """
+    if isinstance(error, StorageError):
+        return error
+    said = str(error.orig) if isinstance(error, DBAPIError) else ""
+    if "disk is full" in said or (isinstance(error, OSError) and error.errno == errno.ENOSPC):
+        return DiskFullError("The disk is full, so nothing more was saved. Free some space.")
+    # After a damaged page, SQLite refuses every write with "attempt to write a readonly database".
+    if any(sign in said for sign in ("malformed", "readonly database", "disk I/O error")):
+        return DamagedError(
+            "A part of your database can't be read. Your backups are not touched. Run "
+            "`hub backup list`, then `hub backup restore <file> --to <new folder>` with the newest."
+        )
+    return None
 
 
 def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> Engine:
