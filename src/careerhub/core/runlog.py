@@ -48,7 +48,10 @@ def close_interrupted_runs(session: Session, step: str) -> int:
 QUIET = timedelta(hours=1)
 #: The steps that hold the run lock while they work (`core/runlock.py`).
 LOCKED_STEPS = ("nightly", "refresh")
-CUT_OFF = "The run was cut off before it finished (the Mac was off or asleep, or it was stopped)."
+CUT_OFF = (
+    "The run was cut off before it finished (the Mac was off or asleep, the disk was full, or it "
+    "was stopped)."
+)
 
 
 def ended_runs(

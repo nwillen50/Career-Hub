@@ -238,12 +238,15 @@ def _execute(
         try:
             report.shortlist_path = str(write_shortlist(session, now or utcnow()))
         except Exception as caught:  # a full disk or a typo in a file; the backup must still run
-            run = _after_an_error(session, engine, run, storage_problem(caught) or caught)
+            problem = storage_problem(caught) or caught
+            run = _after_an_error(session, engine, run, problem)
             _LOG.warning("the shortlist page was not written: %s", _describe(caught))
-            why = caught.errno if isinstance(caught, OSError) else type(caught).__name__
+            why = _reason(problem)
+            if isinstance(problem, OSError):
+                why = str(problem.errno)
             report.problems.append(f"run failed: the shortlist page could not be written ({why})")
             # The page is the run's result, so the icon and System status must show the failure.
-            finish_run(session, run, items_processed=report.scored, error=error or caught)
+            finish_run(session, run, items_processed=report.scored, error=error or problem)
         if not light and not _backup(engine, settings, report):
             # The connection may refuse every write now, and the failed backup must be saved.
             run = _after_an_error(session, engine, run, None)
@@ -538,6 +541,10 @@ def _understand_and_rank(
         except Postponed:
             postponed += 1
         except Exception as caught:  # one job's surprise must not cost the rest (CH-229)
+            if storage_problem(
+                caught
+            ):  # every other call would be paid for, and not saved (CH-378)
+                raise
             session.rollback()
             _LOG.warning("job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1
@@ -701,6 +708,8 @@ def _tailor_top_jobs(
         except Postponed:
             continue  # said on the nights it failed
         except Exception as caught:
+            if storage_problem(caught):
+                raise
             session.rollback()
             _LOG.warning("tailoring job %d failed unexpectedly: %s", job.id, _describe(caught))
             failures += 1

@@ -2,24 +2,27 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import signal
 import subprocess
 import sys
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
-from careerhub import cli
+from careerhub import cli, pipeline
 from careerhub.cli import main
 from careerhub.core import storage
-from careerhub.core.backup import list_backups
+from careerhub.core.backup import backup_database, list_backups
 from careerhub.core.migrate import migrate
 from careerhub.core.models import Assessment, Job, Person, RunLog
 from careerhub.core.runlog import CUT_OFF, why_it_failed
@@ -118,8 +121,16 @@ def test_a_damaged_database_is_told_with_what_to_do(
         assert "backup" in "".join(capsys.readouterr())
 
 
-def test_a_backup_that_fails_every_night_is_told(store: FileKeyStore, tmp_path: Path) -> None:
+def test_a_backup_that_fails_every_night_is_told(
+    store: FileKeyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The night is saved as a success with no problems, and no backup is made from then on."""
+    days = iter(range(9))  # a backup's name has its second, and these nights take less
+    monkeypatch.setattr(
+        pipeline,
+        "backup_database",
+        lambda e, keep: backup_database(e, keep=keep, now=NOON + timedelta(days=next(days))),
+    )
     assert main(["nightly"], store) == 0
     damage(store, tmp_path / "data", "conversation_message")
     before = list_backups()
@@ -128,7 +139,7 @@ def test_a_backup_that_fails_every_night_is_told(store: FileKeyStore, tmp_path: 
             main(["nightly"], store)
         except BaseException as error:
             print("nightly ended in", type(error).__name__)
-    assert list_backups() == before  # right: a damaged copy never pushes out a good one
+    assert before and list_backups() == before  # right: a damaged copy never pushes out a good one
     with session_factory(open_database(store))() as session:
         run = session.scalars(select(RunLog).order_by(RunLog.id.desc())).first()
         assert run is not None
@@ -240,3 +251,76 @@ def test_a_newer_database_is_told(store: FileKeyStore, capsys: pytest.CaptureFix
     engine.dispose()
     assert main(["sources", "list"], store) == 1
     assert "newer" in "".join(capsys.readouterr())
+
+
+@pytest.mark.parametrize("step", ["extract_and_save", "score_job", "tailor_job"])
+def test_a_night_stops_at_the_first_job_it_cannot_save(
+    store: FileKeyStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """Else every job is paid for, nothing is kept, and the next night pays again."""
+    asked = []
+
+    def full(*args: Any, **kwargs: Any) -> Any:
+        asked.append(step)
+        raise OperationalError("INSERT", {}, Exception("database or disk is full"))
+
+    routes = dict.fromkeys(("extract", "score", "tailor"), ["local1"])
+    (tmp_path / "data/settings.json").write_text(json.dumps({**SETTINGS, "model_routes": routes}))
+    (tmp_path / "data/inputs/resume").mkdir(parents=True)
+    (tmp_path / "data/inputs/resume/resume.txt").write_text("Jane Sample\nIntern at Acme Labs\n")
+    jobs = [{**BOARD["jobs"][0], "id": n, "title": f"Engineer {n}"} for n in range(4)]
+    monkeypatch.setitem(BOARD, "jobs", jobs)
+    monkeypatch.setattr(pipeline, step, full)
+    assert main(["nightly"], store) == 1 and len(asked) == 1
+    with session_factory(open_database(store))() as session:
+        assert "disk is full" in str(why_it_failed(session.scalars(select(RunLog)).one()))
+
+
+def test_a_shortlist_page_that_meets_a_full_disk_says_so(
+    store: FileKeyStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*args: Any) -> Any:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(pipeline, "write_shortlist", full)
+    assert main(["nightly"], store) == 1
+    with session_factory(open_database(store))() as session:
+        run = session.scalars(select(RunLog)).one()
+        assert "disk is full" in str(why_it_failed(run))
+        assert any("disk is full" in problem for problem in run.problems or [])
+
+
+def test_the_web_app_shows_why_the_database_cannot_be_opened(store: FileKeyStore) -> None:
+    def no_space() -> Any:
+        raise storage.CantOpenError("careerhub.db can't be opened now. Free some space.")
+
+    app = create_app("t", 8000, lambda: True, no_space, store, lambda: False)
+    page = TestClient(app, base_url="http://127.0.0.1:8000", raise_server_exceptions=False)
+    page.get("/?t=t")
+    reply = page.get("/browse")
+    assert reply.status_code == 503 and "Free some space" in reply.text
+
+
+def test_a_read_only_copy_put_back_is_made_writable(store: FileKeyStore, tmp_path: Path) -> None:
+    path = tmp_path / "data" / "careerhub.db"
+    path.chmod(0o444)
+    modes = []
+    real = storage.sqlcipher3.connect
+
+    def connect(*args: Any, **kwargs: Any) -> Any:
+        modes.append(path.stat().st_mode & 0o777)
+        return real(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(storage.sqlcipher3, "connect", connect)
+        open_database(store).dispose()
+    assert modes[0] == 0o600
+
+
+def test_a_read_error_on_a_nearly_full_disk_is_no_damage(
+    store: FileKeyStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = OperationalError("SELECT", {}, Exception("disk I/O error"))
+    assert isinstance(storage.storage_problem(error), storage.DamagedError)
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda path: SimpleNamespace(free=4096))
+    assert isinstance(storage.storage_problem(error), storage.DiskFullError)

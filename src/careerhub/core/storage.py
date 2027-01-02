@@ -24,6 +24,7 @@ from __future__ import annotations
 import errno
 import fcntl
 import os
+import shutil
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -102,6 +103,10 @@ class DamagedError(StorageError):
     """A part of the database can't be read any more."""
 
 
+#: With less free space than this, a failed read or write is put down to the full disk.
+_HARDLY_ANY_SPACE = 1_000_000
+
+
 def storage_problem(error: BaseException) -> StorageError | None:
     """Return a full disk or a damaged database in plain words, or None for another error (CH-378).
 
@@ -110,7 +115,10 @@ def storage_problem(error: BaseException) -> StorageError | None:
     if isinstance(error, StorageError):
         return error
     said = str(error.orig) if isinstance(error, DBAPIError) else ""
-    if "disk is full" in said or (isinstance(error, OSError) and error.errno == errno.ENOSPC):
+    full = "disk is full" in said or (isinstance(error, OSError) and error.errno == errno.ENOSPC)
+    if "disk I/O error" in said:  # also what SQLite says when it can't make its side files
+        full = shutil.disk_usage(database_path().parent).free < _HARDLY_ANY_SPACE
+    if full:
         return DiskFullError("The disk is full, so nothing more was saved. Free some space.")
     # After a damaged page, SQLite refuses every write with "attempt to write a readonly database".
     if any(sign in said for sign in ("malformed", "readonly database", "disk I/O error")):
@@ -152,6 +160,7 @@ def open_engine(path: Path, key: str, one_connection_per_use: bool = False) -> E
             )
         conn = None
         try:
+            _make_private(path)  # a file copied back may be read-only, which looks like damage
             conn = sqlcipher3.connect(str(path), factory=_Connection)
             _prepare(conn)
         except sqlcipher3.OperationalError as error:  # a wrong key is "file is not a database"

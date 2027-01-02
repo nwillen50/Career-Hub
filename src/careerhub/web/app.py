@@ -50,7 +50,6 @@ from careerhub.core.models import Application, Job, Proposal, utcnow
 from careerhub.core.secrets import KeychainKeyStore, KeyStore
 from careerhub.core.settings import SettingsError, load_settings
 from careerhub.core.storage import (
-    DataMissingError,
     StorageError,
     open_database,
     session_factory,
@@ -1421,7 +1420,7 @@ def create_app(
             message="There is nothing at this address. Choose a tab above to go on.",
         )
 
-    @app.exception_handler(DataMissingError)
+    @app.exception_handler(StorageError)
     def data_missing(request: Request, error: Exception) -> Response:
         """Say that the database went missing while the app was running, and what to do."""
         return page(
