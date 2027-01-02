@@ -41,7 +41,7 @@ def _is_utf8(data: bytes) -> bool:
 
 
 def decode_text(data: bytes) -> str:
-    """Decode a text file: UTF-32, UTF-16 (Excel's "Unicode Text"), UTF-8, Windows-1252 or Mac Roman.
+    """Decode a text file: UTF-32, UTF-16 (Excel's "Unicode Text"), UTF-8, Windows or Mac Roman.
 
     It never fails. UTF-8 and Windows-1252 are told apart character by character, not for the whole
     file, so a few stray bytes in one encoding don't garble the letters written in the other.
