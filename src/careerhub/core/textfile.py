@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 
 #: One character as UTF-8 writes it in several bytes, or a single byte that isn't UTF-8.
@@ -29,8 +31,17 @@ def _windows(data: bytes) -> str:
     return data.decode("cp1252", errors="replace")
 
 
+def _is_utf8(data: bytes) -> bool:
+    """Say whether the whole file is valid UTF-8."""
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def decode_text(data: bytes) -> str:
-    """Decode a text file: UTF-32 or UTF-16 (Excel's "Unicode Text"), UTF-8, or Windows-1252.
+    """Decode a text file: UTF-32, UTF-16 (Excel's "Unicode Text"), UTF-8, Windows or Mac Roman.
 
     It never fails. UTF-8 and Windows-1252 are told apart character by character, not for the whole
     file, so a few stray bytes in one encoding don't garble the letters written in the other.
@@ -42,6 +53,8 @@ def decode_text(data: bytes) -> str:
     if len(data) > 3 and data[1:2] == b"\x00" != data[:1]:  # UTF-16 without its mark
         return data[: len(data) // 2 * 2].decode("utf-16-le", errors="replace")
     data = data.removeprefix(b"\xef\xbb\xbf")
+    if b"\r" in data and b"\n" not in data and not _is_utf8(data):
+        return data.decode("mac_roman")  # Excel's "CSV (Macintosh)" ends lines so (CH-386)
     parts: list[str] = []
     end = 0
     for match in _BYTES.finditer(data):
@@ -55,3 +68,22 @@ def decode_text(data: bytes) -> str:
         parts += (data[end : match.start()].decode("ascii"), char)
         end = match.end()
     return "".join(parts) + data[end:].decode("ascii")
+
+
+def unclosed_quote(text: str, delimiter: str) -> int | None:
+    """Return the line of the row whose open quote swallows the rows after it, or None (CH-351).
+
+    The reader takes all that follows, thousands of rows, for the inside of one cell, and says
+    nothing. A row added at the end shows it: if it doesn't come out as a row, a quote is open. In
+    the last row that loses nothing, so it is fine.
+    """
+    lines = list(io.StringIO(text, newline=""))
+    end = "the end of the file"
+    reader = csv.reader([*lines, "\n", end], delimiter=delimiter, skipinitialspace=True)
+    began, start, last = 1, 1, [""]
+    try:
+        for row in reader:
+            began, start, last = start, reader.line_num + 1, row
+    except csv.Error:  # a cell too large for the reader
+        began, last = start, [""]
+    return began if last != [end] and any(line.strip() for line in lines[began:]) else None

@@ -197,9 +197,9 @@ def test_a_board_is_found_before_punctuation(page: str) -> None:
 
 def test_a_hostile_page_is_searched_quickly() -> None:
     page = "boards.greenhouse.io/embed/job_board?" * 27_000 + "&" * 1000
-    started = time.perf_counter()
+    started = time.process_time()
     assert find_board_in_page(page).board is None
-    assert time.perf_counter() - started < 5  # it took 47 seconds before the search was bounded
+    assert time.process_time() - started < 5  # it took 47 seconds before the search was bounded
 
 
 def test_the_end_of_a_description_is_kept_and_lines_stay_apart() -> None:

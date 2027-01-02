@@ -34,7 +34,7 @@
     <tbody>{% for s in status.sources %}<tr><td>{{ s.name }}</td><td>{{ s.kind }}</td><td>{{ s.status }}</td><td>{{ s.health }}</td><td>{{ s.last_fetch or "never" }}</td><td>{% for decision, label in s.choices %}<form method="post" action="/sources/{{ s.source_id }}/{{ decision }}" class="inline-form"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" aria-label="{{ label }}: {{ s.name }}">{{ label }}</button></form>{% endfor %}</td></tr>{% endfor %}</tbody>
   </table>
   </div>
-  <p class="muted">Nothing is fetched from a source until you approve it. An approved one is read by the next nightly or midday run.</p>
+  <p class="muted">Nothing is fetched from a source until you approve it. An approved one is read by the next nightly or midday run. "Stop using" also hides its jobs, except those in your Tracker, until you approve it again.</p>
   {% else %}<p class="card muted">No sources yet. Add one with <code>hub sources add</code>.</p>{% endif %}
 </section>
 

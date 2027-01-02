@@ -59,7 +59,7 @@ that company. Career Hub only builds the link; it never visits it. See
 
 ### Email and phone (CH-196)
 
-The Contacts tab has Email and Phone columns, edited in place (blank clears one). Both are Sensitive: stored in the encrypted database, shown only on the local page, never sent to a model, never logged. The email gets a "Write" link (`mailto:`) that opens your own mail app; Career Hub sends nothing. Alumni imports already fill the email; a phone column in an import is not read yet.
+The Contacts tab has Email and Phone columns, edited in place (blank clears one). Both are Sensitive: stored in the encrypted database, shown only on the local page, never sent to a model, never logged. The email gets a "Write" link (`mailto:`) that opens your own mail app; Career Hub sends nothing. An alumni import fills the email of the people it adds. For someone you already have it isn't filled in, so one you cleared stays cleared; a phone column in an import is not read yet.
 
 ### Similar school names (CH-179)
 
@@ -68,3 +68,6 @@ The Contacts tab has Email and Phone columns, edited in place (blank clears one)
 ## Remembered column mappings (CH-116)
 
 `mappings.py` saves the `--map`, `--sheet`, and `--group` given to `hub alumni import` per file name in `alumni-mappings.json` (private, header and field names only). A later import of a file with the same name uses them; flags given again win and update them; `hub alumni mappings` lists them and `hub alumni forget <file>` removes one. A header that no longer exists is a clear error, not a guess.
+
+A quote that a CSV file opens and never closes would swallow every row after it, so such a file is refused, and the message names
+the row (CH-351). The LinkedIn import does the same.
