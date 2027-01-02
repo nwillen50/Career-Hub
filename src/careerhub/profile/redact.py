@@ -54,7 +54,10 @@ _SPOKEN_EMAIL = re.compile(
 _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.IGNORECASE)
 #: "github.com/" at the end of a narrow column, and the username on the next line (CH-385).
 _BROKEN_ACCOUNT = re.compile(
-    r"\b((?:github|gitlab|linkedin)\.com/(?:in/)?)[ \t]*\n[ \t]*(?=[\w-]{2,39}/?[ \t]*(?:\n|$))",
+    r"\b((?:github|gitlab|linkedin)\.com/(?:in/)?)[ \t]*\n[ \t]*"
+    r"(?!(?:experience|education|skills|projects|summary|objective|profile|publications|awards|honors"
+    r"|activities|leadership|languages|interests|certifications|research|work|employment|contact"
+    r"|coursework|about)\b)(?=[\w-]{2,39}/?[ \t]*(?:\n|$))",
     re.I,
 )
 #: Tech names that look like web addresses and must stay (skills lists).
@@ -197,8 +200,12 @@ _STATE_CODES = frozenset(re.findall("[A-Z]{2}", _STATES))
 #: "4501 El Camino Real, Palo Alto, CA 94306": a street without a word such as "Street" before a
 #: city, a state and a ZIP code. Not after a year: "2024 Palo Alto Networks, Santa Clara, CA 95054".
 _STREET_OF_CITY = re.compile(
-    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?:[A-Z][\w.'-]*[ \t]+){0,4}[A-Z][\w.'-]*"
-    r"(?=,[ \t]*(?:[A-Z][\w.'-]*[ \t]?){1,4},[ \t]*[A-Z]{2}[ \t]+\d{5}\b)"
+    r"(?m)(?:(?<=^)|(?<=[|,:\u2022] )|(?<=[|,:\u2022]))(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+"
+    r"(?:[A-Z][\w.'-]*[ \t]+){0,4}"
+    r"(?!(?:Company|Co|Inc|Corp|Corporation|LLC|Ltd|Labs?|Laboratory|Robotics|Fitness|Systems|Group"
+    r"|Technologies|Technology|Networks|Software|Partners|Capital|Bank|Studios?|Media|Energy|Health"
+    r"|Hospital|University|College|Institute|School|Academy|Foundation|Motors|Foods|Engineering)\b)"
+    r"[A-Z][\w.'-]*(?=,[ \t]*[A-Z][\w.'-]*(?:[ \t]+[A-Z][\w.'-]*){0,3},[ \t]*[A-Z]{2}[ \t]+\d{5}\b)"
 )
 _STATE_ZIP = re.compile(
     r"\b(?:"
@@ -392,7 +399,14 @@ _OWN_ID = re.compile(
     r"(?=[\w-]{0,20}\d{3})[A-Za-z]{0,4}-?\d[\w-]{3,24}"
 )
 #: "* 14 March 2004" alone on a line, as the moderncv template writes a birth date.
-_STAR_DOB = re.compile(rf"(?m)^[ \t]*[*\u2217\u22c6][ \t]*(?!.*\b20[2-9]\d[ \t]*$){_DATE}[ \t]*$")
+#: Not "* Python 3" above "2019", and not an award's date: the year is before 2012.
+_STAR_DOB = re.compile(
+    r"(?m)^[ \t]*[*\u2217\u22c6][ \t]*(?:\d{1,2}(?:st|nd|rd|th)?[ \t]+"
+    r"(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)[a-z]*\.?,?|(?:january|february|march|april|may|june|july|august|september"
+    r"|october|november|december)[ \t]+\d{1,2},?|\d{1,2}[./-]\d{1,2}[./-])[ \t]*"
+    r"(?:19\d\d|200\d|201[01])[ \t]*$",
+    re.I,
+)
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
 _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")

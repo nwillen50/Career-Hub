@@ -520,23 +520,31 @@ _OTHER_JOBS = re.compile(
     r"|similar searches)[ \t]*:?[ \t]*$",
     re.I | re.M,
 )
-_ABOUT_A_JOB = re.compile(
-    r"^[ \t]*(?:about (?:the|this) (?:job|role)|job description|(?:key )?responsibilities"
-    r"|(?:basic |minimum |required )?(?:qualifications|requirements)|what you('|\u2019)ll do)\b",
+#: A heading of a description, with at least a line of text under it.
+_DESCRIBED = re.compile(
+    r"^[ \t]*(?:about (?:the|this) (?:job|role|position|opportunity)"
+    r"|(?:full )?job (?:description|summary)|(?:key )?responsibilities|overview|the role"
+    r"|(?:basic |minimum |required )?(?:qualifications|requirements)|(?:role|position) summary"
+    r"|what you(?:['\u2019]ll| will) do)[ \t]*:?[ \t]*\n\s*\S[^\n]{14,}",
     re.I | re.M,
 )
+#: So much text behind the title is the description, whatever its headings.
+_LONG_ENOUGH = 600
 
 
 def _own_posting(text: str, title: str) -> str:
     """Cut the other jobs off a copied page: their pay and places were read as this one's (CH-386).
 
-    Only behind this job's title, and not when its description comes after that line.
+    Only once this job's title and its description have passed. Without a sign of the description,
+    all is kept: too much text costs less than none.
     """
     for found in _OTHER_JOBS.finditer(text):
         before, after = text[: found.start()], text[found.end() :]
-        if squash(title) in squash(before) and not (
-            _ABOUT_A_JOB.search(after) and not _ABOUT_A_JOB.search(before)
-        ):
+        named = before.casefold().find(title.strip().casefold())
+        if named < 0:
+            continue
+        own = before[named:]
+        if _DESCRIBED.search(own) or (len(own) > _LONG_ENOUGH and not _DESCRIBED.search(after)):
             return before.rstrip()
     return text
 
