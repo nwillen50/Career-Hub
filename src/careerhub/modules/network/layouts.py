@@ -134,6 +134,30 @@ def _read_delimited(path: Path) -> tuple[list[list[str]], bool]:
     return rows, False
 
 
+def _merged_down(path: Path, sheet: str | None) -> dict[tuple[int, int], str]:
+    """Return what the cells below the first of a merged block stand for, by row and column.
+
+    One company merged over several people was the company of the first one only (CH-386). The
+    reader for large files doesn't know merged cells, so a file that has any is opened twice.
+    """
+    import openpyxl
+
+    with zipfile.ZipFile(path) as packed:
+        sheets = [n for n in packed.namelist() if n.startswith("xl/worksheets/")]
+        if not any(b"<mergeCell " in packed.read(name) for name in sheets):
+            return {}
+    workbook = openpyxl.load_workbook(path, data_only=True)
+    worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
+    found: dict[tuple[int, int], str] = {}
+    for block in worksheet.merged_cells.ranges:
+        value = worksheet.cell(block.min_row, block.min_col).value
+        last = min(block.max_row, block.min_row + MAX_ROWS)
+        if value is not None:
+            for row in range(block.min_row + 1, last + 1):
+                found[row, block.min_col] = str(value)
+    return found
+
+
 def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
     import openpyxl
 
@@ -146,6 +170,7 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         if sheet is not None and sheet not in workbook.sheetnames:
             raise ProfileFileError(f"{path.name} has no sheet named {sheet!r}.")
         worksheet = workbook[sheet] if sheet else workbook.worksheets[0]
+        merged = _merged_down(path, sheet)
         rows: list[list[str]] = []
         if hasattr(worksheet, "reset_dimensions"):
             worksheet.reset_dimensions()  # some exporters write a wrong size, which hid every row
@@ -154,7 +179,12 @@ def _read_excel(path: Path, sheet: str | None) -> tuple[list[list[str]], bool]:
         ):
             if number > EXCEL_ROWS:  # a damaged row number: the gap before it never ends (CH-365)
                 return rows, True
-            row = ["" if cell is None else str(cell) for cell in values]
+            row = [
+                merged.get((number, column), "") if cell is None else str(cell)
+                for column, cell in enumerate(values, start=1)
+            ]
+            if merged and not any(cell is not None for cell in values):
+                continue  # only the merged cell reaches this row: there is nobody in it
             while row and not row[-1].strip():
                 row.pop()  # a sheet can pad every row with empty cells out to its declared width
             if not row:
@@ -173,7 +203,7 @@ def _is_binary(path: Path) -> bool:
         return file.read(4) in (b"\xd0\xcf\x11\xe0", b"PK\x03\x04")
 
 
-def _other_sheets(path: Path) -> str:
+def other_sheets(path: Path) -> str:
     """Say how to read another sheet, if an Excel file has more than one."""
     if path.suffix.lower() not in (".xlsx", ".xlsm"):
         return ""
@@ -224,11 +254,16 @@ def read_table(
     if best is None:
         raise ProfileFileError(
             f"{path.name}: no header row was found (looked at the first 30 rows)."
-            f"{_other_sheets(path)}"
+            f"{other_sheets(path)}"
         )
     index = best[1]
     header = [cell.strip() for cell in cells[index]]
-    rows = [row for row in cells[index + 1 :] if any(cell.strip() for cell in row)]
+    again = [normalize(cell) for cell in header]  # printed on each page of a long list (CH-386)
+    rows = [
+        row
+        for row in cells[index + 1 :]
+        if any(cell.strip() for cell in row) and [normalize(cell) for cell in row] != again
+    ]
     table = Table(header, rows, header_row=index + 1, truncated=truncated)
     _map_columns(table, overrides or {})
     return table

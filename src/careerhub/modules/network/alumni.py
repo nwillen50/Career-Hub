@@ -37,7 +37,7 @@ from careerhub.core.people import (
     same_profile,
 )
 from careerhub.core.search import fold
-from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, read_table
+from careerhub.modules.network.layouts import EXTRA_FIELDS, Table, other_sheets, read_table
 from careerhub.modules.network.schools import school_key, two_digit_years
 from careerhub.profile.files import ProfileFileError
 
@@ -80,10 +80,11 @@ def _check(table: Table, path: Path, group: str | None) -> None:
         problems.append("Name (or First Name and Last Name)")
     if "company" not in table.mapping:
         problems.append("Company")
+    wrong_sheet = other_sheets(path) if problems else ""
     if "group" not in table.mapping and not (group and group.strip()):
         problems.append('a Group column (or add --group "Your school")')
     if problems:
-        raise ProfileFileError(f"{path.name} needs {', '.join(problems)}.")
+        raise ProfileFileError(f"{path.name} needs {', '.join(problems)}.{wrong_sheet}")
 
 
 def import_alumni(

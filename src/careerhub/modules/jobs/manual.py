@@ -512,6 +512,35 @@ def clean_pasted_again(session: Session) -> int:
     return changed
 
 
+#: A line that begins the list of other jobs on a copied page.
+_OTHER_JOBS = re.compile(
+    r"^[ \t]*(?:(?:more|similar|related|recommended|other)[ \t]+(?:jobs|roles|openings)"
+    r"(?:[ \t]*\(\d+\)|[ \t]+(?:for you|like this|you may like|at [^\n]{2,40}))?"
+    r"|jobs (?:you may (?:like|be interested in)|similar to this|for you)|people also viewed"
+    r"|similar searches)[ \t]*:?[ \t]*$",
+    re.I | re.M,
+)
+_ABOUT_A_JOB = re.compile(
+    r"^[ \t]*(?:about (?:the|this) (?:job|role)|job description|(?:key )?responsibilities"
+    r"|(?:basic |minimum |required )?(?:qualifications|requirements)|what you('|\u2019)ll do)\b",
+    re.I | re.M,
+)
+
+
+def _own_posting(text: str, title: str) -> str:
+    """Cut the other jobs off a copied page: their pay and places were read as this one's (CH-386).
+
+    Only behind this job's title, and not when its description comes after that line.
+    """
+    for found in _OTHER_JOBS.finditer(text):
+        before, after = text[: found.start()], text[found.end() :]
+        if squash(title) in squash(before) and not (
+            _ABOUT_A_JOB.search(after) and not _ABOUT_A_JOB.search(before)
+        ):
+            return before.rstrip()
+    return text
+
+
 def add_job(
     session: Session,
     url: str,
@@ -526,6 +555,8 @@ def add_job(
     `aliases` are the user's company aliases (already resolved), so a link pasted under an old
     company name joins the company's current one (CH-130).
     """
+    if text and title:
+        text = _own_posting(text, title)
     ref = classify(url)
     if ref is not None:
         saved = find_posting(session, ref) or find_by_link(session, url)
