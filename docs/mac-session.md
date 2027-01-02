@@ -327,3 +327,12 @@ Record each result on the matching ticket or ADR. Tick the box when it passes.
   out by your rules. If a good job is there, note its wording (not its company) on CH-366.
 - [ ] Open a job you have on a company's own careers site, copy its address and add it under Browse, "Add a job by link". Success: it
   opens the job you already have.
+
+## Real models, files and places (CH-376, CH-383, CH-385)
+
+- [ ] `uv run hub models check` after the update. Success: each model you have a key for answers. The cheap OpenAI model and the free Gemini
+  one have new names since January, and only this shows that they are right.
+- [ ] If your resume is LaTeX or a PDF printed from a browser, save it again so that its file changes, run `uv run hub nightly`, and read
+  what it found on the Profile page. Success: employers, schools and dates are whole, and each date is at its own job.
+- [ ] Count the jobs in Browse before and after the update. A few less is right: a job that two sites list with its place spelled
+  differently is one now. Open one you applied to. Success: it doesn't show again on Today.

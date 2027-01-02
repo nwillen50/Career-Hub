@@ -189,18 +189,18 @@ def _states_day(text: str, day: date) -> bool:
 
 #: The months in German, French, Spanish, Italian, Portuguese and Dutch.
 _MONTHS_ABROAD = (
-    "januar|janvier|enero|gennaio|janeiro|januari",
-    "februar|f\u00e9vrier|febrero|febbraio|fevereiro|februari",
-    "m\u00e4rz|mars|marzo|mar\u00e7o|maart",
-    "avril|abril|aprile",
-    "mai|mayo|maggio|maio|mei",
-    "juni|juin|junio|giugno|junho",
-    "juli|juillet|julio|luglio|julho",
-    "ao\u00fbt|agosto|augustus",
-    "septembre|septiembre|settembre|setembro",
-    "oktober|octobre|octubre|ottobre|outubro",
+    "januar|janvier|enero|gennaio|janeiro|januari|janv|ene|gen",
+    "februar|f\u00e9vrier|febrero|febbraio|fevereiro|februari|f\u00e9vr|fev",
+    "m\u00e4rz|mars|marzo|mar\u00e7o|maart|m\u00e4r|mrt",
+    "avril|abril|aprile|avr|abr",
+    "mai|mayo|maggio|maio|mei|mag",
+    "juni|juin|junio|giugno|junho|giu",
+    "juli|juillet|julio|luglio|julho|juil|lug",
+    "ao\u00fbt|agosto|augustus|ago",
+    "septembre|septiembre|settembre|setembro|set",
+    "oktober|octobre|octubre|ottobre|outubro|okt|ott|out",
     "novembre|noviembre|novembro",
-    "dezember|d\u00e9cembre|diciembre|dicembre|dezembro",
+    "dezember|d\u00e9cembre|diciembre|dicembre|dezembro|dez|d\u00e9c|dic",
 )
 
 
@@ -208,9 +208,13 @@ def _names_day(text: str, day: date) -> bool:
     """Say whether `text` can mean this day: "December", "31st", "12/31", "end of the year"."""
     month, number = rf"0?{day.month}", rf"0?{day.day}"
     name = "(?-i:May|MAY)" if day.month == 5 else rf"(?:{day:%B}|{day:%b}|{day:%b}t)"
+    abroad = _MONTHS_ABROAD[day.month - 1]
     ways = [
-        rf"\b(?:{name}|{_MONTHS_ABROAD[day.month - 1]})\b",  # not "decisions" or "you may"
-        rf"(?<!\d)(?:{month}[-/.]{number}|{number}[-/.]{month})(?!\d)",
+        # Not "decisions" or "you may", but "Dec15" and "15Dec".
+        rf"(?<![^\W\d_]){name}(?![^\W\d_])",
+        # A short name abroad ("15. Dez.") only behind a number: "set" and "out" are words.
+        rf"\b(?:\d{{1,2}}\.?\s?(?:de\s)?|(?=\w{{4}}))(?:{abroad})(?![^\W\d_])",
+        rf"(?<!\d)(?:{month}\s?[-/.]\s?{number}|{number}\s?[-/.]\s?{month})(?!\d)",
         rf"\b{day.day}(?:st|nd|rd|th)\b",
     ]
     if (day + timedelta(days=1)).day == 1:

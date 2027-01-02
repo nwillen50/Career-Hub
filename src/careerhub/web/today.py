@@ -7,6 +7,7 @@ data, and nothing is sent.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -256,10 +257,16 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
     def due_text(job: Job) -> str:
         return str(((job.structured_fields or {}).get("fields") or {}).get("deadline"))[:10]
 
+    # Looking up a job's other postings reads its whole company, so only where there may be one.
+    keys = Counter(job.dedupe_key for job in {*ranked, *more})
+    tracked_at = {job.company_id for job in more}
     listed: set[int] = set()
     for job in sorted((*ranked, *more), key=due_text):  # of two dates for one job, the earlier
         # The same job at another site is no second deadline; another opening is (CH-382).
-        if job.id in settled or with_other_postings(session, {job.id}) & listed:
+        if job.id in settled or job.id in listed:
+            continue
+        twin = keys[job.dedupe_key] > 1 or job.company_id in tracked_at
+        if twin and with_other_postings(session, {job.id}) & listed:
             continue
         listed.add(job.id)
         try:
