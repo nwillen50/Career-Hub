@@ -43,30 +43,37 @@ _EARLY = re.compile(
     r"|\bround (?:1|one|i)\b|\bfirst[- ]round\b"
     r"|\bearly[- ](?:(?:application|admission)s? )?(?:decision|action|deadline|date|round"
     r"|consideration|review)\b"
-    r"|\bearly applications?\b(?! (?:is|are)\b)",
+    r"|\bearly applications?(?: (?:are |is )?(?:due|by|deadline|closes?))*[\s:(-]*$",
     re.I,
 )
 #: The same in the words of labs and universities, which may also stand after the date:
 #: "Applications received by December 15 will receive full consideration" (CH-371).
 #: So may "priority will be given to applications received by December 15" (CH-373).
 _CONSIDERED = re.compile(
-    r"\b(?:full|best|first) consideration\b|\bpriority (?:will be |is )?given\b"
+    r"\b(?:full|best|first) consideration\b"
+    r"|\bpriority (?:will be |is )?given to (?:\w+ ){0,4}(?:applications|apply|applying|submi\w+)\b"
     r"|\bgiven (?:\w+ )?priority\b|\bfor priority\b",
     re.I,
 )
 _REVIEW_BEGINS = re.compile(
     r"\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b"
-    r"|\b(?:begin|start)s? (?:to )?review(?:ing)? (?:of )?(?:\w+ )?applications\b",
+    r"|\b(?:begin|start)s? (?:to )?review(?:ing)? (?:of )?(?:\w+ )?applications"
+    r"(?: (?:on|from|starting|as of))*[\s:,]*$",
     re.I,
+)
+#: "After this date", "after the deadline", "after January 5", but not "after the job is filled".
+_AFTER = (
+    r"(?<!until )\bafter (?:that|this|it|then|midnight|the (?:\w+ )?(?:deadline|date)"
+    rf"|(?:{'|'.join(_MONTHS)})[a-z]*\.? \d|\d)"
 )
 #: "Late applications will not be accepted": then the date was the end, whatever else it says.
 _NO_LATER = re.compile(
     r"\blate applications\b[^.\n]{0,30}\bnot\b|\bapplications? (?:received|submitted|sent) after\b"
     r"[^.\n]{0,40}\bnot be\b"
     r"|\bapplications?\b[^.\n]{0,20}\bnot (?:be )?(?:accepted|considered|reviewed)\b[^.\n]{0,20}"
-    r"\bafter\b|\bno (?:\w+ )?applications\b[^.\n]{0,40}\bafter\b"
+    rf"{_AFTER}|\bno (?:\w+ )?applications\b[^.\n]{{0,40}}{_AFTER}"
     r"|\b(?:not|cannot|can't|won't) (?:accept|consider|review) (?:\w+ )?applications\b[^.\n]{0,40}"
-    r"\bafter\b",
+    rf"{_AFTER}",
     re.I,
 )
 #: After an early word, these say that the date is the end all the same.
@@ -90,7 +97,7 @@ _APPLYING = re.compile(
 _OTHER = re.compile(
     r"\b(?:graduat(?:e[sd]?|ing|ion)\b(?! (?:program|scheme|role))|degree|starts?|starting|begins?"
     r"|runs?|interview\w*|offers?|decisions? by|updated|posted|opens?\b(?! until)|events?|sessions?"
-    r"|webinar|rsvp|register|notif\w+)\b",
+    r"|webinar|rsvp|register|notif\w+|funding)\b",
     re.I,
 )
 
