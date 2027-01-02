@@ -52,6 +52,11 @@ _SPOKEN_EMAIL = re.compile(
     re.IGNORECASE,
 )
 _BARE_DOMAIN = re.compile(rf"(?<![\w.-])(?:[\w-]+\.)+(?:{_TLD})\b(?:/\S*)?", re.IGNORECASE)
+#: "github.com/" at the end of a narrow column, and the username on the next line (CH-385).
+_BROKEN_ACCOUNT = re.compile(
+    r"\b((?:github|gitlab|linkedin)\.com/(?:in/)?)[ \t]*\n[ \t]*(?=[\w-]{2,39}/?[ \t]*(?:\n|$))",
+    re.I,
+)
 #: Tech names that look like web addresses and must stay (skills lists).
 _NOT_LINKS = frozenset(
     {"asp.net", "vb.net", "ado.net", "ml.net", "socket.io", "deeplearning.ai"}
@@ -123,7 +128,7 @@ _TRUNK = re.compile(
 )
 # The same separator every time: "4.0 4.0 3.9 3.9 3.8" is a row of GPAs.
 _SPACED_DIGITS = re.compile(r"(?<!\d)\d([\s.-])(?:\d\1){7,}\d(?!\d)")
-_UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\s*[\w-]+)?"
+_UNIT = r"(?:,?\s*(?i:apt|unit|suite|ste|#)\.?\s*[\w-]+)?"
 # A home address: a number, capitalized words, then a street-type word; or a state and ZIP code.
 _STREET = re.compile(
     r"\b\d{1,6}[A-Za-z]?\s+(?:[A-Z][\w.'-]*\s+){1,4}"
@@ -189,6 +194,12 @@ _STATES = (
     "IA MN MT ND SD WI|IL KS MO NE|AR LA OK TX|AZ CO ID NM NV UT WY|AK CA HI OR WA GU AS MP AP"
 )  # AE, AA and AP are military addresses
 _STATE_CODES = frozenset(re.findall("[A-Z]{2}", _STATES))
+#: "4501 El Camino Real, Palo Alto, CA 94306": a street without a word such as "Street" before a
+#: city, a state and a ZIP code. Not after a year: "2024 Palo Alto Networks, Santa Clara, CA 95054".
+_STREET_OF_CITY = re.compile(
+    r"\b(?!(?:19|20)\d\d\b)\d{1,6}[A-Za-z]?[ \t]+(?:[A-Z][\w.'-]*[ \t]+){0,4}[A-Z][\w.'-]*"
+    r"(?=,[ \t]*(?:[A-Z][\w.'-]*[ \t]?){1,4},[ \t]*[A-Z]{2}[ \t]+\d{5}\b)"
+)
 _STATE_ZIP = re.compile(
     r"\b(?:"
     + "|".join(
@@ -315,7 +326,7 @@ def redact_address(text: str) -> str:
             _RARE_STREET,
             _LOWER_SHORT_STREET,
         ),
-        *(_NO_TYPE_STREET, _STATE_ZIP, _STATE_NAME_ZIP),
+        *(_STREET_OF_CITY, _NO_TYPE_STREET, _STATE_ZIP, _STATE_NAME_ZIP),
     ):
         text = pattern.sub(_address_or_keep, text)
     return text
@@ -325,7 +336,8 @@ def redact_address(text: str) -> str:
 _SSN = re.compile(r"(?<!\d)\d{3}[- ]\d{2}[- ]\d{4}(?!\d)")
 _ID_LABEL = (
     r"(?:(?:(?:student|university|campus|school|college|national|employee)\s+)?"
-    r"(?:id(?:entification)?|sid|uid|ssn|social security)(?:\s*(?:no\.?|number|#|code))?"
+    r"(?:id(?:entification)?|sid|uid|ufid|eid|uin|cwid|nuid|puid|buid"
+    r"|ssn|social security)(?:\s*(?:no\.?|number|#|code))?"
     r"|student\s+(?:number|no\.?)|banner(?:\s+id)?)"  # "Student Number: 123456", "Banner: 900123"
 )
 # The value may be hidden in part ("***-**-6789") or written in groups ("900 12 3456").
@@ -368,7 +380,8 @@ _DOB_ABROAD = re.compile(
     rf"|data\s+di\s+nascita|data\s+de\s+nascimento)\s{{0,3}}:?\s{{0,3}}{_DATE}"
 )
 _USERNAME = re.compile(
-    r"(?i)\b(net\s?id|uniqname|user\s?name|login(?:\s+id)?)\s{0,3}[:#]\s{0,3}\S{2,40}"
+    r"(?i)\b(net\s?id|uniqname|user\s?name|login(?:\s+id)?)"
+    r"(?:\s{0,3}[:#]\s{0,3}\S{2,40}|[ \t]{1,3}(?=\S{0,39}\d)[\w.-]{3,40})"  # "NetID mlq23"
 )
 #: An ID on a resume or a pasted page (CH-374). Stricter than a transcript's: "Face ID 2" and
 #: "student number 1" are no IDs.
@@ -378,6 +391,8 @@ _OWN_ID = re.compile(
     r"(?:id(?:entification)?(?:\s+(?:no\.?|number))?|no\.?|number|#))\s{0,3}(?:[:#]\s{0,3}|(?=[\w-]{0,4}\d{5}))"
     r"(?=[\w-]{0,20}\d{3})[A-Za-z]{0,4}-?\d[\w-]{3,24}"
 )
+#: "* 14 March 2004" alone on a line, as the moderncv template writes a birth date.
+_STAR_DOB = re.compile(rf"(?m)^[ \t]*[*\u2217\u22c6][ \t]*(?!.*\b20[2-9]\d[ \t]*$){_DATE}[ \t]*$")
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
 _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")
@@ -460,6 +475,7 @@ def _redact_birth_and_ssn(text: str) -> str:
     text = _LABELLED_DOB.sub(lambda m: f"{m.group(1) or m.group(2)}: [birth date]", text)
     text = _DOB_ABROAD.sub(lambda m: f"{m.group(1)}: [birth date]", text)
     text = _PART_OF_DOB.sub(lambda m: f"{m.group(1)}: [birth date]", text)
+    text = _STAR_DOB.sub("[birth date]", text)
     text = _BORN_YEAR.sub("born: [birth date]", text)
     return _SSN.sub("[id]", _MASKED_SSN.sub("[id]", text))
 
@@ -478,6 +494,7 @@ def redact_contacts(text: str, own: Sequence[str] = ()) -> str:
     """
     text = normalize(text)
     text = _emails(_SCHEME.sub(" ", text))
+    text = _BROKEN_ACCOUNT.sub(r"\1", text)
     text = _URL.sub("[link]", text)
     text = _BARE_DOMAIN.sub(lambda m: _link_or_keep(m, own), text)
     return _phones(text)
@@ -855,7 +872,8 @@ def _remove_with_middle_name(text: str, name: str) -> str:
     first, last = (words[-1], words[0]) if "," in name else (words[0], words[-1])
     ending = rf"(?<!\w){_letters_pattern(last)},\s?{_letters_pattern(first)}"
     # One space only (a wider gap starts another column), and not a class year or a major.
-    ending += rf" (?!{_AFTER_A_NAME})(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{{0,20}}\.?(?=[ \t]*$)"
+    ending += rf" (?!{_AFTER_A_NAME})(?-i:[A-Z\u00c0-\u017d])[\w'\u2019-]{{0,20}}\.?"
+    ending += r"(?=[ \t]*$|[ \t]{2,}|[ \t](?:page|student|id|sid|dob|date|ssn|birth)\b)"
     text = re.sub(ending, "[name]", text, flags=re.IGNORECASE | re.MULTILINE)
     text = remove_in_a_row(text, [first, last])  # "Jane Sample Portfolio Jane Sample"
     return remove_first_and_last(text, first, last)

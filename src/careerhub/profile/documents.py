@@ -192,6 +192,8 @@ def latex_to_text(source: str) -> str:
     text = _INVISIBLE.sub("", _SPACES.sub(" ", text))
     text = _ENVIRONMENT.sub("\n", text)
     text = _NEXT_ARGUMENT.sub("} ", text)
+    # "\\hfill\\textbf{May}" unwrapped to "\\hfillMay": the word went too (CH-385).
+    text = re.sub(r"(\\[A-Za-z]+\*?)(?=\\[A-Za-z])", r"\1 ", text)
     for _ in range(5):  # unwrap nested \textbf{\emph{...}}
         text = _COMMAND_WITH_ARG.sub(r"\1", text)
     text = _BARE_COMMAND.sub(" ", text)
@@ -264,6 +266,32 @@ def _scanned_message(numbers: list[int]) -> str:
     return f"{_page_list(numbers).capitalize()} {verb} skipped (no text layer)."
 
 
+#: Accents that stand alone, and the mark each puts on the letter behind it.
+_ALONE = {
+    "\u00b4": "\u0301", "\u00a8": "\u0308", "\u02c6": "\u0302", "\u02dc": "\u0303",
+    "\u02c7": "\u030c", "\u02d8": "\u0306", "\u02d9": "\u0307", "\u02da": "\u030a",
+    "\u02dd": "\u030b", "\u00b8": "\u0327", "`": "\u0300",
+}  # fmt: skip
+_ACCENT_ALONE = re.compile(
+    r"((?<=[^\W\d_])`|[\u00b4\u00a8\u02c6\u02dc\u02c7\u02d8\u02d9\u02da\u02dd\u00b8])[ ]?"
+    r"([A-Za-z\u0131])"
+)
+
+
+def _join_accents(text: str) -> str:
+    """Put an accent on its letter: LaTeX without T1 fonts draws the two apart (CH-385).
+
+    A name in two pieces wasn't found, so it was sent to the model.
+    """
+
+    def joined(found: re.Match[str]) -> str:
+        letter = "i" if found[2] == "\u0131" else found[2]
+        whole = unicodedata.normalize("NFC", letter + _ALONE[found[1]])
+        return whole if len(whole) == 1 else found[0]
+
+    return _ACCENT_ALONE.sub(joined, text)
+
+
 def _join_hyphens(text: str) -> str:
     """Join words that a PDF splits over two lines, which PDFium marks with U+FFFE (CH-316).
 
@@ -295,7 +323,7 @@ def _read_pdf(path: Path) -> DocumentText:
             page.close()
     finally:
         pdf.close()
-    parts = [_join_hyphens(part) for part in parts]
+    parts = [_join_accents(_join_hyphens(part)) for part in parts]
     cleaned = ["\n".join(" ".join(line.split()) for line in part.splitlines()) for part in parts]
     scanned = [
         number
