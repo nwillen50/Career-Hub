@@ -205,7 +205,7 @@ def _carry_down(
     blocks: dict[tuple[int, int], int],
     open_blocks: dict[int, tuple[int, str]],
 ) -> None:
-    """Fill the cells of `row` that belong to a merged block above, and note the blocks it begins."""
+    """Fill the cells of `row` that belong to a merged block above, and note those it begins."""
     header = _score(row) >= 2  # "Name" merged over two rows of headings is nobody's name
     for column, cell in enumerate(row, start=1):
         last, value = open_blocks.get(column, (0, ""))
@@ -287,7 +287,7 @@ def read_table(
     table = Table(header, rows, header_row=index + 1, truncated=truncated)
     _map_columns(table, overrides or {})
     # A name merged over two rows is one person with two emails or phones.
-    names = [table.mapping[f] for f in ("name", "first", "last") if f in table.mapping]
+    names = [table.mapping[f] for f in ("name", "first") if f in table.mapping]
     table.rows = [
         row for row in rows if not any(isinstance(cell, _Carried) for cell in _at(row, names))
     ]
