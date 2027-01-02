@@ -51,6 +51,7 @@ from careerhub.profile.contact_names import (
 )
 from careerhub.profile.files import load_profile_doc
 from careerhub.profile.redact import (
+    normalize,
     redact_emails_and_phones,
     redact_own_numbers,
     redact_profile_links,
@@ -502,6 +503,8 @@ def clean_pasted_again(session: Session) -> int:
         if job.raw_payload != PASTED or not job.raw_text:
             continue  # a public posting from the company's board
         cleaned, title = without_people(session, job.raw_text), without_people(session, job.title)
+        if title == normalize(job.title):  # only its dash: no reason to read it again
+            title = job.title
         if (cleaned, title) != (job.raw_text, job.title):
             job.raw_text, job.title = cleaned, title
             changed += 1
@@ -552,8 +555,10 @@ def add_job(
         if linked.company.name_key == company_key(company, aliases):
             return AddResult(linked, "already in your list", listed=True)
     if company and title:
-        known = find_known(session, company, title, aliases, text) or _from_company_board(
-            session, company, title, client, aliases, text
+        known = (
+            find_known(session, company, title, aliases, text)
+            or find_known(session, company, shown or title, aliases, text)
+            or _from_company_board(session, company, title, client, aliases, text)
         )
         if known is not None:
             manual = known.source_id == manual_source(session).id

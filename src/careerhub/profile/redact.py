@@ -375,7 +375,7 @@ _USERNAME = re.compile(
 _OWN_ID = re.compile(
     r"(?i)\b((?:student|university|campus|college|national|employee|applicant|candidate|passport|visa"
     r"|sevis|alien(?: registration)?|driver['\u2019]?s?\s+licen[cs]e)\s{0,3}"
-    r"(?:id(?:entification)?(?:\s+(?:no\.?|number))?|no\.?|number|#))\s{0,3}[:#]?\s{0,3}"
+    r"(?:id(?:entification)?(?:\s+(?:no\.?|number))?|no\.?|number|#))\s{0,3}(?:[:#]\s{0,3}|(?=[\w-]{0,4}\d{5}))"
     r"(?=[\w-]{0,20}\d{3})[A-Za-z]{0,4}-?\d[\w-]{3,24}"
 )
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
@@ -498,7 +498,7 @@ _PROFILE_LINK = re.compile(
 #: Who to write to, and a name of two or three words.
 _TO_WRITE_TO = (
     r"(?i:\b(?:contact|email|e-mail|call|write(?: to)?|reach(?: out)?(?: to)?"
-    r"|questions(?: to)?|ask for"
+    r"|questions(?: to)?|ask for|(?:send|submit|forward)(?:[ \t]+\w+){1,5}[ \t]+to"
     r"|recruiter|hiring manager|talent partner)\b)(?:[ \t]*[:,-])?[ \t]+"
     r"(?i:(?:(?:our|the|your|is|recruiter|recruiting|hiring|talent|technical|senior|lead|campus"
     r"|manager|partner)[,:]?[ \t]+){0,5})"
@@ -506,9 +506,11 @@ _TO_WRITE_TO = (
 _CAPITALIZED = r"[A-Z\u00c0-\u017d][\w'\u2019-]{0,20}\.?"
 _A_NAME = rf"{_CAPITALIZED}(?:[ \t]+{_CAPITALIZED}){{1,2}}"
 _PERSON_TO_WRITE_TO = re.compile(
-    rf"({_TO_WRITE_TO}){_A_NAME}(?=[ \t]{{0,2}}[,:(-]?[ \t]{{0,2}}"
+    rf"({_TO_WRITE_TO}){_A_NAME}"
+    rf"(?=(?:,[ \t]{_CAPITALIZED}(?:[ \t]{_CAPITALIZED}){{0,3}})?\s{{0,2}}[,:(|-]?\s{{0,2}}"
     r"(?:(?:at|on|via|by)[ \t]+)?(?:e?mail[ \t]+)?\[(?:email|phone|link)\])"
 )
+_PERSON_WITH_EMAIL = re.compile(rf"\b{_A_NAME}(?=[ \t]\(\[email\]\))")
 
 
 def redact_public_contacts(text: str) -> str:
@@ -518,7 +520,7 @@ def redact_public_contacts(text: str) -> str:
     trains on what it reads. A name on its own can't be told from a product's, so it stays.
     """
     text = redact_profile_links(redact_emails_and_phones(text))
-    return _PERSON_TO_WRITE_TO.sub(r"\1[contact]", text)
+    return _PERSON_WITH_EMAIL.sub("[contact]", _PERSON_TO_WRITE_TO.sub(r"\1[contact]", text))
 
 
 def redact_own_numbers(text: str) -> str:
