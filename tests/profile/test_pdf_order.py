@@ -145,7 +145,7 @@ def test_two_terms_side_by_side_are_read_one_after_the_other(tmp_path: Path) -> 
         drawn += [(36, 700 - 12 * row, one)] + ([(320, 700 - 12 * row, two)] if two else [])
     drawn.append((36, 600, "Cumulative GPA 3.8"))
     assert read(tmp_path, drawn) == [
-        "Northfield College", *LEFT[:3], *RIGHT[:3], LEFT[3], "Cumulative GPA 3.8",
+        "Northfield College", *LEFT, *RIGHT[:3], "Cumulative GPA 3.8",
     ]  # fmt: skip
 
 
