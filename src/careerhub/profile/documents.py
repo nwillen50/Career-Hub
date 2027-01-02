@@ -273,7 +273,9 @@ _ALONE = {
     "\u02dd": "\u030b", "`": "\u0300",
 }  # fmt: skip
 _ACCENT_ALONE = re.compile(
-    r"((?<=[^\W\d_])`(?=[^\W\d_])|\u00b4(?![sm]\b)(?!(?<=s\u00b4) [A-Za-z]{2})"  # not "`pandas` and", "Bachelor\u00b4s"
+    r"((?<=[^\W\d_])`(?=[^\W\d_])"  # not "`pandas` and"
+    # Nor one typed for an apostrophe: "Bachelor\u00b4s", "I\u00b4m", "students\u00b4 club".
+    r"|\u00b4(?![sm]\b)(?!(?<=s\u00b4) [A-Za-z]{2})"
     r"|[\u00a8\u02c6\u02dc\u02c7\u02d8\u02d9\u02da\u02dd])[ ]?([A-Za-z\u0131])"
 )
 
