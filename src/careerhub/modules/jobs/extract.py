@@ -26,6 +26,7 @@ from careerhub.llm import LLMRequest, PrivacyTier, Router
 from careerhub.llm.validated import complete_validated
 from careerhub.modules.jobs.age import EARLIEST
 from careerhub.modules.jobs.rounds import open_round
+from careerhub.profile.redact import redact_public_contacts
 from careerhub.prompts import load_prompt, render
 
 PROMPT_NAME = "extract_job"
@@ -276,12 +277,15 @@ class _Reading(JobFields):
 
 
 def build_request(job: Job, company_name: str) -> LLMRequest:
-    """Build the model request for one posting (tier PUBLIC; essential for the shortlist)."""
-    text = fitted(job.raw_text or "")
+    """Build the model request for one posting (tier PUBLIC; essential for the shortlist).
+
+    How to reach a recruiter is Personal, and no field needs it, so it is left out (CH-374).
+    """
+    text = fitted(redact_public_contacts(job.raw_text or ""))
     prompt = render(
         load_prompt(PROMPT_NAME, PROMPT_VERSION),
         company=company_name,
-        title=job.title,
+        title=redact_public_contacts(job.title),
         location=job.location or "not listed",
         posting=text or "(no description)",
     )

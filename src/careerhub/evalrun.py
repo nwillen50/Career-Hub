@@ -110,7 +110,15 @@ def _plan_extraction(settings: Settings, built: tuple[str, ...]) -> _Plan | str:
     cases, routes = load_cases(path), routes_for(settings, "extract", built)
 
     def run(router: Router, session: Session) -> EvalPart:
-        safe = [c.model_copy(update={"text": without_people(session, c.text)}) for c in cases]
+        safe = [
+            c.model_copy(
+                update={
+                    "text": without_people(session, c.text),
+                    "title": without_people(session, c.title),
+                }
+            )
+            for c in cases
+        ]
         report = run_extraction_eval(router, safe, routes)
         numbers = {name: report.accuracy(name) for name in report.measured()}
         return EvalPart("extraction", report.summary() + _origin(path), numbers)

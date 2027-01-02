@@ -370,6 +370,14 @@ _DOB_ABROAD = re.compile(
 _USERNAME = re.compile(
     r"(?i)\b(net\s?id|uniqname|user\s?name|login(?:\s+id)?)\s{0,3}[:#]\s{0,3}\S{2,40}"
 )
+#: An ID on a resume or a pasted page (CH-374). Stricter than a transcript's: "Face ID 2" and
+#: "student number 1" are no IDs.
+_OWN_ID = re.compile(
+    r"(?i)\b((?:student|university|campus|college|national|employee|applicant|candidate|passport|visa"
+    r"|sevis|alien(?: registration)?|driver['\u2019]?s?\s+licen[cs]e)\s{0,3}"
+    r"(?:id(?:entification)?(?:\s+(?:no\.?|number))?|no\.?|number|#))\s{0,3}[:#]?\s{0,3}"
+    r"(?=[\w-]{0,20}\d{3})[A-Za-z]{0,4}-?\d[\w-]{3,24}"
+)
 _BORN_YEAR = re.compile(r"(?i)\bborn\s+(?:in\s+)?(?:19|20)\d{2}\b")
 # An unlabelled ID: 7 or more digits, with an optional letter prefix, standing alone.
 _LONG_NUMBER = re.compile(r"(?<![\w])[A-Za-z]?\d{7,}(?![\w])")
@@ -485,6 +493,37 @@ _PROFILE_LINK = re.compile(
     r"(?:https?://)?(?<![\w-])(?:[a-z]{2,3}\.)?linkedin\.com/(?:in|pub)/[^\s<>()\[\]\"',;]+",
     re.IGNORECASE,
 )
+
+
+#: Who to write to, and a name of two or three words.
+_TO_WRITE_TO = (
+    r"(?i:\b(?:contact|email|e-mail|call|write(?: to)?|reach(?: out)?(?: to)?"
+    r"|questions(?: to)?|ask for"
+    r"|recruiter|hiring manager|talent partner)\b)(?:[ \t]*[:,-])?[ \t]+"
+    r"(?i:(?:(?:our|the|your|is|recruiter|recruiting|hiring|talent|technical|senior|lead|campus"
+    r"|manager|partner)[,:]?[ \t]+){0,5})"
+)
+_CAPITALIZED = r"[A-Z\u00c0-\u017d][\w'\u2019-]{0,20}\.?"
+_A_NAME = rf"{_CAPITALIZED}(?:[ \t]+{_CAPITALIZED}){{1,2}}"
+_PERSON_TO_WRITE_TO = re.compile(
+    rf"({_TO_WRITE_TO}){_A_NAME}(?=[ \t]{{0,2}}[,:(-]?[ \t]{{0,2}}"
+    r"(?:(?:at|on|via|by)[ \t]+)?(?:e?mail[ \t]+)?\[(?:email|phone|link)\])"
+)
+
+
+def redact_public_contacts(text: str) -> str:
+    """Remove a recruiter's email, phone, profile link, and a name standing beside one (CH-374).
+
+    Recruiters' names in public postings are Personal (PRD), and a posting may go to a model that
+    trains on what it reads. A name on its own can't be told from a product's, so it stays.
+    """
+    text = redact_profile_links(redact_emails_and_phones(text))
+    return _PERSON_TO_WRITE_TO.sub(r"\1[contact]", text)
+
+
+def redact_own_numbers(text: str) -> str:
+    """Remove birth dates, SSNs, and ID numbers that say what they are ("Passport No: ...")."""
+    return _OWN_ID.sub(r"\1: [id]", _redact_birth_and_ssn(text))
 
 
 def redact_profile_links(text: str) -> str:
@@ -783,12 +822,12 @@ def personal_text(
 ) -> str:
     """Prepare the user's own text for a Personal-tier prompt.
 
-    Order: normalize and cut to a safe length, then birth dates and SSNs, addresses and contacts,
-    then the name. `hide` removes the names of the user's contacts. It goes after the user's whole
-    name and address, which may hold one ("48 Grace Hill Road"), and before the single parts of the
-    user's name, or "Maya Lindqvist" would be left as "[name] Lindqvist" (CH-324).
+    Order: normalize and cut to a safe length, then birth dates and ID numbers, addresses and
+    contacts, then the name. `hide` removes the names of the user's contacts. It goes after the
+    user's whole name and address, which may hold one ("48 Grace Hill Road"), and before the single
+    parts of the user's name, or "Maya Lindqvist" would be left as "[name] Lindqvist" (CH-324).
     """
-    text = _redact_birth_and_ssn(normalize(text)[:MAX_INPUT_CHARS])
+    text = redact_own_numbers(normalize(text)[:MAX_INPUT_CHARS])
     own = [p for p in map(plain_word, [*name.split(), *aliases]) if len(p) > 2]
     text = redact_contacts(redact_address(text), own)
     text = _remove_with_middle_name(text, name)

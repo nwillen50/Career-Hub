@@ -138,7 +138,7 @@ def run_pair_eval(
                 NormalizedJob(
                     p.company,
                     key,
-                    p.title,
+                    without_people(known, p.title),
                     f"eval://{key}",
                     p.location,
                     without_people(known, p.text),

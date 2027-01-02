@@ -182,7 +182,7 @@ def run_ranking_eval(
                 NormalizedJob(
                     c.company,
                     c.id,
-                    c.title,
+                    without_people(known, c.title),
                     f"eval://{c.id}",
                     c.location,
                     without_people(known, c.text),

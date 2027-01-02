@@ -52,6 +52,7 @@ from careerhub.profile.contact_names import (
 from careerhub.profile.files import load_profile_doc
 from careerhub.profile.redact import (
     redact_emails_and_phones,
+    redact_own_numbers,
     redact_profile_links,
     remove_name,
     remove_usernames,
@@ -471,11 +472,12 @@ def _store(session: Session, item: NormalizedJob, aliases: Mapping[str, str] | N
 def without_people(session: Session, text: str) -> str:
     """Remove what a pasted page says about you and your contacts.
 
-    That is your name and usernames, their names, and any email, phone or LinkedIn profile.
+    That is your name and usernames, birth date and ID numbers, their names, and any email, phone or
+    LinkedIn profile.
     LinkedIn and Handshake print them for someone signed in ("People you know"), and a posting may
     go to a model that trains on what it reads.
     """
-    text = redact_profile_links(redact_emails_and_phones(text))
+    text = redact_own_numbers(redact_profile_links(redact_emails_and_phones(text)))
     doc = load_profile_doc()
     if doc is not None and doc.name.strip():
         given = doc.name.replace(",", " ").split()
@@ -499,9 +501,9 @@ def clean_pasted_again(session: Session) -> int:
     for job in session.scalars(query):
         if job.raw_payload != PASTED or not job.raw_text:
             continue  # a public posting from the company's board
-        cleaned = without_people(session, job.raw_text)
-        if cleaned != job.raw_text:
-            job.raw_text = cleaned
+        cleaned, title = without_people(session, job.raw_text), without_people(session, job.title)
+        if (cleaned, title) != (job.raw_text, job.title):
+            job.raw_text, job.title = cleaned, title
             changed += 1
     session.commit()
     return changed
@@ -532,10 +534,21 @@ def add_job(
         except ManualJobError:
             if not (text and text.strip() and company and title):
                 raise  # a closed posting can still be added from pasted text
+    # What you typed may hold a name too: "ML Engineer (Priya Raman's team)" (CH-374).
+    shown = without_people(session, title) if title else None
     linked = find_by_link(session, url)
     if linked is not None and not (company and title):
         return AddResult(linked, "already in your list", listed=True)
-    if linked is not None and company and title and squash(linked.title) == squash(title):
+    if (
+        linked is not None
+        and company
+        and title
+        and squash(linked.title)
+        in (
+            squash(title),
+            squash(shown or title),
+        )
+    ):
         if linked.company.name_key == company_key(company, aliases):
             return AddResult(linked, "already in your list", listed=True)
     if company and title:
@@ -554,7 +567,7 @@ def add_job(
     if text and text.strip() and company and title:
         digest = hashlib.sha256(f"{url}|{company}|{title}".encode()).hexdigest()[:16]
         pasted = without_people(session, text.strip())
-        item = NormalizedJob(company, digest, title, url, None, pasted, PASTED)
+        item = NormalizedJob(company, digest, shown or title, url, None, pasted, PASTED)
         return AddResult(_store(session, item, aliases), "stored from the text you pasted")
     missing = [
         n for n, v in (("company", company), ("title", title), ("description text", text)) if not v

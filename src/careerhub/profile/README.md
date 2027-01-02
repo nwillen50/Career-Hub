@@ -144,6 +144,9 @@ Two more rules hold for everything personal (CH-319):
   parts of your name, or "Maya Lindqvist" would be left as "[name] Lindqvist". The evals
   score in a scratch database, so they take the contacts from yours, and clean every posting they read (CH-324).
 
+`redact.redact_public_contacts` is for postings from a board (CH-374): a recruiter's email, phone, LinkedIn profile, and a name
+beside one. Labelled IDs ("Passport No: ...") are removed from your own text and from pasted pages too.
+
 `redact.transcript_text` is for transcripts: it also removes student ID numbers, birth dates,
 SSN-shaped numbers, and street addresses before contacts and the name. `hub profile show` reports
 only each document's format, page count, and character count, plus any reader problems.
