@@ -135,7 +135,7 @@ def _courses(line: list[Piece]) -> list[Piece]:
 def _two_terms(
     block: list[list[Piece]], when: dict[int, int]
 ) -> tuple[list[list[Piece]], list[list[Piece]]] | None:
-    """Split the lines under two term headings into both terms, or return None if that isn't sure."""
+    """Split the lines under two term headings into both terms, or return None if in doubt."""
     pairs = [codes for line in block if len(codes := _courses(line)) == 2]
     if len(pairs) < _ENOUGH:
         return None
