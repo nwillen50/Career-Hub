@@ -105,7 +105,7 @@ def _plain(text: str) -> str:
         bare = fold(char[0])
         return bare.capitalize() if char[0].isupper() else bare
 
-    return re.sub(r"[^\x00-\x7f]", plain, text)
+    return re.sub(r"[^\x00-\x7f]", plain, re.sub("[\u2122\u2120]", " ", text))  # "Acme\u2122"
 
 
 def candidate_tokens(name: str) -> list[str]:

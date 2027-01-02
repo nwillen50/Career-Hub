@@ -24,6 +24,7 @@ from careerhub.modules.jobs.applications import (
 )
 from careerhub.modules.jobs.explore import current_picks
 from careerhub.modules.jobs.reactions import handled_job_ids, settled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.jobs.scoring import ranked_jobs
 from careerhub.modules.jobs.store import only_visible_copies, stopped_sources
 from careerhub.web.plain import first_sentence
@@ -249,23 +250,20 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
         .where(Application.status.in_(TO_APPLY_STATUSES), this_week)
         .order_by(Job.id)
     )
-    seen: set[str] = {job.dedupe_key for job in ranked}
     # As the Tracker does: open while any posting of the job is (CH-360).
-    more = [
-        job
-        for job in tracked
-        if job.dedupe_key not in seen and open_posting(session, job) is not None
-    ]
-    listed: dict[str, int] = {}
-    for job in (*ranked, *more):
-        if job.id in settled:
+    more = [job for job in tracked if open_posting(session, job) is not None]
+
+    def due_text(job: Job) -> str:
+        return str(((job.structured_fields or {}).get("fields") or {}).get("deadline"))[:10]
+
+    listed: set[int] = set()
+    for job in sorted((*ranked, *more), key=due_text):  # of two dates for one job, the earlier
+        # The same job at another site is no second deadline; another opening is (CH-382).
+        if job.id in settled or with_other_postings(session, {job.id}) & listed:
             continue
-        # The same job, tracked at another site too. Two at one source are two openings.
-        if listed.setdefault(job.dedupe_key, job.source_id) != job.source_id:
-            continue
-        fields = (job.structured_fields or {}).get("fields") or {}
+        listed.add(job.id)
         try:
-            when = date.fromisoformat(str(fields.get("deadline"))[:10])
+            when = date.fromisoformat(due_text(job))
         except ValueError:
             continue
         if today <= when <= last:

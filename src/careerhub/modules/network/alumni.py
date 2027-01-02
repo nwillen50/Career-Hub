@@ -151,6 +151,8 @@ def import_alumni(
         title = given.get("title") or None
         # Only an update of the list that first gave them moves someone: another group's may be
         # older, and a second row in this one may be an earlier job.
+        if person is not None:
+            _correct_saved_group(person, tag)
         updated = person is not None and _first_list(person) == tag and person.id not in taken
         if person is not None and updated and _has_moved(person, company, email, url):
             note_move(person)
@@ -303,6 +305,17 @@ def _has_moved(person: Person, company: Company, email: str, url: str) -> bool:
 def _first_list(person: Person) -> str | None:
     """Return the tag of the first alumni list `person` was in."""
     return next((n for n in _notes(person.how_known) if n.startswith("alumni: ")), None)
+
+
+def _correct_saved_group(person: Person, tag: str) -> None:
+    """Put `tag` where an import before CH-382 saved "alumni: N/A", which kept them from moving."""
+    notes = _notes(person.how_known)
+    if any(n.startswith("alumni: ") and _placeholder(n.removeprefix("alumni: ")) for n in notes):
+        named = [
+            tag if n.startswith("alumni: ") and _placeholder(n.removeprefix("alumni: ")) else n
+            for n in notes
+        ]
+        person.how_known = "; ".join(dict.fromkeys(named))
 
 
 def _saved_year(person: Person, tag: str) -> str:

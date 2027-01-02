@@ -285,14 +285,13 @@ def build_tasks(
     waiting: list[tuple[Job, float, datetime | None]] = [
         (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
     ]
-    chosen_at: dict[str, int] = {}
+    added: set[int] = set()
     for job in chosen:  # one with no score yet, or that no longer passes the filters
         due = _deadline(job.structured_fields, zone)
         if job.id in done or (due is not None and due < now):
             continue
-        if not with_other_postings(session, {job.id}) & known:
-            if chosen_at.setdefault(job.dedupe_key, job.source_id) != job.source_id:
-                continue  # the same job, chosen at another site too (CH-303)
+        if not with_other_postings(session, {job.id}) & (known | added):  # at another site (CH-303)
+            added.add(job.id)
             waiting.append((job, 0.0, due))
     week = now + timedelta(days=7)
     waiting.sort(

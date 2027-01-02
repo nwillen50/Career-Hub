@@ -54,6 +54,7 @@ def two_digit_years(text: str) -> set[str]:
 
 def school_key(name: str, aliases: dict[str, list[str]] | None = None) -> str:
     """Return the key that identifies a school however its name is written."""
+    name = re.sub(r"(?i)^(.+),\s*(univ(?:ersity|\.)? of)\s*$", r"\2 \1", name)  # as in an index
     raw = [w for w in re.findall(r"[a-z0-9]+", fold(name))]
     words = [w for w in raw if w not in _NOISE]
     key = " ".join(words)
