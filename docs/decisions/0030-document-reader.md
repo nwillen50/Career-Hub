@@ -31,3 +31,7 @@ huge, empty, and non-UTF-8 files; Mac-only formats and `textutil` with a stand-i
 
 CH-109 wired the reader into `inputs/`, tailoring (which now takes plain text; the LaTeX reducer
 moved to `profile.documents`), transcript redaction, and `hub profile show`.
+
+**Changed Dec 29, 2026 (CH-336).** A LaTeX resume's `\input`, `\include` and `\subfile` files are read in place, if they
+are inside its folder; one that is missing is named as a problem. They count toward the file hash of ADR-0031.
+Word tables stay in the order of the page, under their headings.

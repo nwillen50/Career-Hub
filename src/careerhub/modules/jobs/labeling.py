@@ -9,22 +9,25 @@ labeled text is the public posting, never anything from the profile.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from careerhub.core.files import write_private
 from careerhub.core.models import Assessment, Feedback, Job
 from careerhub.core.paths import data_dir
 from careerhub.core.yamlfile import edit_yaml_text, load_yaml
+from careerhub.modules.jobs.extract import fitted
+from careerhub.modules.jobs.filters import listed_places
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.jobs.store import only_visible_copies
 
 LABELS = ("great", "okay", "no")
 MAX_REASON = 300
-MAX_TEXT = 12_000
 
 
 class LabelError(ValueError):
@@ -85,7 +88,8 @@ def next_to_label(session: Session, skip: int = 0) -> Job | None:
 
     `skip` passes over that many candidates, for the Skip link.
     """
-    done = labeled_ids()
+    numbers = {int(name[4:]) for name in labeled_ids() if re.fullmatch(r"job-\d{1,18}", name)}
+    done = with_other_postings(session, numbers, reposts=True)  # one job, one label (CH-340)
     reacted = select(Feedback.job_id)
     query = (
         select(Job)
@@ -93,9 +97,7 @@ def next_to_label(session: Session, skip: int = 0) -> Job | None:
         .where(Job.status != "closed", Job.id.not_in(reacted))
         .order_by(Assessment.fit_score.desc().nulls_last(), Job.id)
     )
-    candidates = [
-        job for job in session.scalars(only_visible_copies(query)) if label_id(job) not in done
-    ]
+    candidates = [job for job in session.scalars(only_visible_copies(query)) if job.id not in done]
     return candidates[skip] if 0 <= skip < len(candidates) else None
 
 
@@ -109,16 +111,18 @@ def save_label(job: Job, label: str, reason: str) -> None:
     note = " ".join(reason.split())
     if len(note) > MAX_REASON:
         raise LabelError(f"Keep the reason under {MAX_REASON} characters.")
+    session = object_session(job)
     cases = [c for c in _read() if c.get("id") != label_id(job)]
     cases.append(
         {
             "id": label_id(job),
             "company": job.company.name,
             "title": job.title,
-            "location": job.location,
+            # As the filters see it: also the offices that only another source's listing names.
+            "location": listed_places(session, job) if session is not None else job.location,
             "label": label,
             "reason": note or "(no reason given)",
-            "text": (job.raw_text or job.title)[:MAX_TEXT],
+            "text": fitted(job.raw_text or job.title),
         }
     )
     path = labels_path()
