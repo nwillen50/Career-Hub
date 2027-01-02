@@ -257,10 +257,10 @@ def test_a_deadline_shows_even_if_the_job_is_not_one_of_the_five_cards(session: 
     for n in range(1, 8):
         add_job(session, n, 90 - n)
     low = add_job(session, 8, 10, deadline=(today + timedelta(days=2)).isoformat())
-    edge = add_job(session, 9, 9, deadline=(today + timedelta(days=7)).isoformat())
+    edge = add_job(session, 9, 9, deadline=(today + timedelta(days=8)).isoformat())
     html = web(session).get("/today").text
     block = html.split("Deadlines this week", 1)[1]
-    assert low.title in block and edge.title not in block  # a 7-day window: today to today+6
+    assert low.title in block and edge.title not in block  # up to 7 days ahead, as the Tracker
 
 
 def test_a_follow_up_date_set_in_the_tracker_shows_on_today_and_in_the_count(

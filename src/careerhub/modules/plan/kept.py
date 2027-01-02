@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Application, Assessment, Job, PlanBlock
+from careerhub.core.localtime import user_day
+from careerhub.core.models import Application, Assessment, Interaction, Job, Person, PlanBlock
 from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, open_posting
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
 from careerhub.modules.jobs.same_job import with_other_postings
@@ -105,19 +106,36 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
         for block in rows
         if block.kind == "apply" and block.done_at is None and block.job_id not in gone
     }
+    contacted = _contacted(session, set(company.values()))
     found = []
     for block in rows:
+        about = company.get(block.job_id)
         if block.done_at is not None:
             found.append(KeptBlock(block, "done"))
         elif block.kind == "apply" and block.job_id in applied:
             found.append(KeptBlock(block, "done", from_tracker=True))
-        elif block.job_id in gone and not (
-            block.kind == "outreach" and company.get(block.job_id) in waiting
+        elif (
+            block.kind == "outreach"
+            and about in contacted
+            and user_day(contacted[about]) >= user_day(block.kept_at)
         ):
+            found.append(KeptBlock(block, "done", from_tracker=True))
+        elif block.job_id in gone and not (block.kind == "outreach" and about in waiting):
             found.append(KeptBlock(block, "dropped"))
         else:
             found.append(KeptBlock(block, "open"))
     return found
+
+
+def _contacted(session: Session, companies: set[int]) -> dict[int | None, datetime]:
+    """Return when you last logged a contact with someone at each of these companies (CH-384)."""
+    rows = session.execute(
+        select(Person.company_id, func.max(Interaction.occurred_at))
+        .join(Interaction, Interaction.person_id == Person.id)
+        .where(Person.company_id.in_(companies))
+        .group_by(Person.company_id)
+    )
+    return {company: when for company, when in rows}
 
 
 def progress(blocks: list[KeptBlock]) -> Progress:

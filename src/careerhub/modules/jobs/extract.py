@@ -187,6 +187,13 @@ def _states_day(text: str, day: date) -> bool:
     return re.search(stated, re.sub(figures, " ", text, flags=re.I), re.I) is not None
 
 
+def _names_day(text: str, day: date) -> bool:
+    """Say whether `text` can mean this day: by its month's name, or as "12/31" or "31.12."."""
+    month, number = rf"0?{day.month}", rf"0?{day.day}"
+    pair = rf"(?<!\d)(?:{month}[-/.]{number}|{number}[-/.]{month})(?!\d)"
+    return re.search(rf"\b{day:%b}[a-z]*\b|{pair}", text, re.I) is not None
+
+
 def _current_deadline(
     job: Job, deadline: date | None, saved: Mapping[str, Any]
 ) -> tuple[date | None, str | None]:
@@ -198,6 +205,8 @@ def _current_deadline(
     if deadline is None or deadline >= utcnow().date():  # no settings are read for most jobs
         return deadline, first
     today = utcnow().astimezone(ZoneInfo(load_settings().timezone)).date()
+    if deadline < today and job.raw_text and not _names_day(job.raw_text, deadline):
+        return None, first  # the model's own: it would hide a good job for nothing (CH-384)
     current = open_round(job.raw_text, deadline, today)
     return current, first if current == deadline else first or deadline.isoformat()
 

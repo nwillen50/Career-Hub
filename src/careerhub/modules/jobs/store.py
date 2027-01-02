@@ -365,6 +365,17 @@ def store_jobs(
     return IngestReport(new, seen_again, reopened, closed, duplicates)
 
 
+def ended_at_the_company(session: Session, jobs: Sequence[Job]) -> set[int]:
+    """Return the ids of `jobs` that only a search site lists, after the company took them down."""
+    searches = session.scalars(select(Source).where(Source.kind.in_(SEARCH_KINDS))).all()
+    ids = {job.id for job in jobs if job.source_id in {search.id for search in searches}}
+    if not ids:
+        return set()
+    return ids & {
+        job_id for search in searches for job_id in _ended_at_the_company(session, search)
+    }
+
+
 def _ended_at_the_company(session: Session, search: Source) -> set[int]:
     """Return the postings at a search site whose company, on a board the user follows, closed them.
 

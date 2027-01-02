@@ -21,7 +21,7 @@ from careerhub.modules.jobs.applications import STATUS_LABELS, open_posting
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import current_reaction
 from careerhub.modules.jobs.scoring import current_rank_adjustments
-from careerhub.modules.jobs.store import first_listed
+from careerhub.modules.jobs.store import ended_at_the_company, first_listed
 from careerhub.modules.jobs.tailoring import notes_are_old
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
@@ -134,7 +134,11 @@ def gather_job(session: Session, job_id: int, now: datetime | None = None) -> Jo
         alumni_school=schools[0] if schools else None,
         deadline=deadline_of(job),
         footnotes=posting_footnotes(
-            job, now, adjustments, first_listed(session, [job]).get(job.id)
+            job,
+            now,
+            adjustments,
+            first_listed(session, [job]).get(job.id),
+            job.id in ended_at_the_company(session, [job]),
         ),
         source_credit=VIA if from_muse(session, job) else (source.name if source else None),
         reaction=current_reaction(session, job.id),

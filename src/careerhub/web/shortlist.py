@@ -33,7 +33,7 @@ from careerhub.modules.jobs.muse import KIND as MUSE_KIND
 from careerhub.modules.jobs.muse import VIA
 from careerhub.modules.jobs.reactions import handled_job_ids
 from careerhub.modules.jobs.scoring import current_rank_adjustments, is_internship, ranked_jobs
-from careerhub.modules.jobs.store import first_listed
+from careerhub.modules.jobs.store import ended_at_the_company, first_listed
 from careerhub.modules.jobs.visa import visa_flag
 from careerhub.modules.network import WarmPath, warm_paths
 from careerhub.modules.network.schools import alumni_search_link, my_schools
@@ -146,6 +146,7 @@ def build_entries(
     """
     adjustments = current_rank_adjustments()
     reposts = first_listed(session, [job for job, _ in rows])
+    ended = ended_at_the_company(session, [job for job, _ in rows])
     slug = load_settings().linkedin_school_slug
     schools = my_schools(session) if slug else []
     preferences = load_preferences()
@@ -162,7 +163,7 @@ def build_entries(
             contacts=warm_paths(session, job.company_id, limit=MAX_CONTACTS),
             tailoring=_notes(assessment) if assessment else None,
             scored=assessment is not None and assessment.fit_score is not None,
-            footnotes=_footnotes(job, now, adjustments, reposts.get(job.id)),
+            footnotes=_footnotes(job, now, adjustments, reposts.get(job.id), job.id in ended),
             alumni_link=alumni_search_link(slug, job.company.name),
             alumni_school=schools[0] if schools else None,
             via=VIA if _from_muse(session, job) else None,
@@ -178,12 +179,17 @@ def build_entries(
 
 
 def _footnotes(
-    job: Job, now: datetime, adjustments: Mapping[str, Any], reposted: datetime | None = None
+    job: Job,
+    now: datetime,
+    adjustments: Mapping[str, Any],
+    reposted: datetime | None = None,
+    taken_down: bool = False,
 ) -> tuple[str, ...]:
     """Return the muted lines for a card: the posting's age, and what moved it in the order.
 
     `adjustments` are the ones `ranked_jobs` used (`current_rank_adjustments`); `reposted` is when a
-    reposted job was first listed (`store.first_listed`).
+    reposted job was first listed (`store.first_listed`), and `taken_down` says that only a search
+    site still lists it (`store.ended_at_the_company`).
     """
     penalty, stale_days = adjustments["internship_penalty"], adjustments["stale_after_days"]
     days = age_days(job, now, adjustments["zone"])
@@ -200,6 +206,8 @@ def _footnotes(
         )
         age += f", older than {limit}"
     notes = [age]
+    if taken_down:
+        notes.append("The company's own board no longer lists this job. Check before you apply")
     if reposted is not None:
         day = reposted.astimezone(adjustments["zone"])
         notes.append(f"Reposted: the same job was first seen on {day:%b} {day.day}, {day.year}")

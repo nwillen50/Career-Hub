@@ -142,7 +142,9 @@ def _kept_view(session: Session, kept: list[KeptBlock], zone: ZoneInfo) -> PlanV
         job = session.get(Job, block.job_id) if block.job_id is not None else None
         due = stated_due(block, job, zone)
         day, view = _block_view(block.title, block.starts_at, block.ends_at, due, zone)
-        state = "tracker" if item.from_tracker else item.state
+        state: str = item.state
+        if item.from_tracker:
+            state = "tracker" if block.kind == "apply" else "logged"
         views.append((day, replace(view, block_id=block.id, state=state)))
     return PlanView(days=_by_day(views), progress=progress(kept))
 

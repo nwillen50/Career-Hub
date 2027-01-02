@@ -226,7 +226,7 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
     Not only the five shown cards: a job already reacted to, or ranked lower, still has a deadline
     worth seeing, unless the user applied or turned it down.
     """
-    last = today + timedelta(days=6)
+    last = today + timedelta(days=7)  # as the Tracker and a card's "in 7 days" count (CH-384)
     found = []
     # Asked of the database, so that ten thousand postings aren't loaded to find a few dates.
     stated = func.substr(func.json_extract(Job.structured_fields, "$.fields.deadline"), 1, 10)

@@ -26,6 +26,7 @@ Jobs you marked Interested get the budget before jobs that are only ranked; with
 comes first (CH-315). It only suggests: nothing is put on a calendar or sent. Tasks that don't fit are listed with the
 reason. See [ADR-0027](../../../../docs/decisions/0027-weekly-plan.md).
 
+In a plan you keep, a message is done once you log a contact with someone at that company (CH-384).
 A message to someone is left out when the Tracker says you reached out about a job at that company, or
 when any contact with someone there was logged in the last 30 days (CH-288).
 
