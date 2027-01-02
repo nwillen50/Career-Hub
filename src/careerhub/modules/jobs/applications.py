@@ -29,6 +29,7 @@ from careerhub.core.models import (
     utcnow,
 )
 from careerhub.core.people import employer_before
+from careerhub.core.search import fold
 from careerhub.modules.jobs.store import only_visible_copies
 from careerhub.modules.network import warm_paths
 
@@ -363,13 +364,13 @@ def tracker_rows(
     if view not in dict(VIEWS):
         raise TrackerError(f"Unknown view {view!r}.")
     now = now or utcnow()
-    wanted = text.strip().casefold()
+    wanted = fold(text).split()
     rows: list[TrackerRow] = []
     query = select(Application, Job).join(Job, Job.id == Application.job_id)
     for application, job in session.execute(query.order_by(Application.id)):
         if statuses and application.status not in statuses:
             continue
-        if wanted and wanted not in f"{job.company.name} {job.title}".casefold():
+        if any(word not in fold(f"{job.company.name} {job.title}") for word in wanted):
             continue
         if not _in_view(session, view, application, job, now):
             continue

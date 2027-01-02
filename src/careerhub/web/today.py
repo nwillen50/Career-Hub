@@ -256,8 +256,12 @@ def _deadlines(session: Session, today: date, settled: set[int]) -> list[Deadlin
         for job in tracked
         if job.dedupe_key not in seen and open_posting(session, job) is not None
     ]
+    listed: dict[str, int] = {}
     for job in (*ranked, *more):
         if job.id in settled:
+            continue
+        # The same job, tracked at another site too. Two at one source are two openings.
+        if listed.setdefault(job.dedupe_key, job.source_id) != job.source_id:
             continue
         fields = (job.structured_fields or {}).get("fields") or {}
         try:

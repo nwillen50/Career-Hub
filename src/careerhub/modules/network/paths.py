@@ -104,7 +104,7 @@ def _score(
         ago = {0: "today", 1: "1 day ago"}.get(days, f"{days} days ago")
         reasons.append(f"last contact {ago}")
     title = (person.title or "").lower()
-    if "recruit" in title or "talent" in title:
+    if "recruit" in title or re.search(r"\btalent\b", title):  # not "Talented engineer"
         points += 1
         reasons.append("recruiter")
     rank = 3 if shared else RANK[tie.kind] if tie else 0

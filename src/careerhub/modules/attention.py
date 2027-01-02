@@ -51,7 +51,11 @@ class AttentionState:
     @property
     def description(self) -> str:
         """The icon's tooltip, in words (so the red dot is never colour alone)."""
-        parts = [f"{self.follow_ups_due} follow-ups due", f"{self.new_top_jobs} new top jobs"]
+        due, new = self.follow_ups_due, self.new_top_jobs
+        parts = [
+            f"{due} follow-up{'' if due == 1 else 's'} due",
+            f"{new} new top job{'' if new == 1 else 's'}",
+        ]
         if self.skipped:  # newer than any run, so also than one that failed
             parts.append("last night's run was skipped on battery")
         elif self.error:

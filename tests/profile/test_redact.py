@@ -152,9 +152,9 @@ def test_hostile_long_input_runs_in_linear_time() -> None:
     from careerhub.profile.redact import personal_text
 
     for blob in ("a." * 40_000, "ab." * 30_000, "a" * 80_000, "1 " * 40_000, "x@" * 30_000):
-        start = time.perf_counter()
+        start = time.process_time()
         personal_text(blob, "Nicholas Willen", ["Nick"])
-        assert time.perf_counter() - start < 3.0, blob[:6]
+        assert time.process_time() - start < 3.0, blob[:6]
 
 
 def test_about_is_redacted_before_it_is_cut() -> None:

@@ -41,7 +41,9 @@ BUILT_IN_ALIASES = {
 
 #: Places that have both "University of X" and a different "X University" (CH-155); for these the
 #: "X University" form keeps the word, so the two schools do not become one.
-_SHARED_NAMES = frozenset({"washington", "miami", "portland", "richmond", "charleston", "dayton"})
+_SHARED_NAMES = frozenset(
+    {"washington", "miami", "portland", "richmond", "charleston", "dayton", "york", "lincoln"}
+)
 
 
 def two_digit_years(text: str) -> set[str]:

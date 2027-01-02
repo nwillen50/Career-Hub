@@ -237,9 +237,9 @@ def test_a_long_run_of_spaces_is_read_quickly(session: Session) -> None:
     store_jobs(session, source(session, "greenhouse"), [item], SEEN)
     job = session.scalars(select(Job)).one()
     model = FakeProvider("m", replies=[json.dumps({"deadline": "2027-02-01"})])
-    begin = time.perf_counter()
+    begin = time.process_time()
     extract_and_save(session, Router([model]), job, ["m"])
-    assert time.perf_counter() - begin < 5
+    assert time.process_time() - begin < 5
 
 
 def test_the_open_copy_is_planned_when_the_other_ones_deadline_passed(session: Session) -> None:

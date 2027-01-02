@@ -141,9 +141,9 @@ def test_robots_rules(robots: str, path: str, allowed: bool) -> None:
 def test_a_robots_file_with_many_names_is_read_quickly() -> None:
     """60 KB; the limit is 500 KB, which takes about 70 times longer and gigabytes of memory."""
     robots = "User-agent:*\n" * 3000 + "Allow:/\n" * 3000
-    started = time.monotonic()
+    started = time.process_time()
     allows(robots, "/careers")
-    assert time.monotonic() - started < 3
+    assert time.process_time() - started < 3
 
 
 # --- links ---

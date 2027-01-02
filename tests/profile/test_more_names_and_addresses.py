@@ -336,10 +336,10 @@ def test_hostile_text_stays_fast(session: Session) -> None:
         "A-" * 50_000,
     ]
     for text in texts:
-        start = time.perf_counter()
+        start = time.process_time()
         transcript_text(text, "Jane Quinn Sample")
         without_contacts(session, text)
-        assert time.perf_counter() - start < 3, text[:20]
+        assert time.process_time() - start < 3, text[:20]
 
 
 @pytest.mark.parametrize(

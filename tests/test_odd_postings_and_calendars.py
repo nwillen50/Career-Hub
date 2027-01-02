@@ -97,9 +97,9 @@ def test_places_on_separate_lines_stay_separate(env: Any) -> None:  # noqa: F811
 
 @pytest.mark.parametrize("filler", [" ", " -", ",-"])
 def test_a_location_full_of_separators_is_read_quickly(filler: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     parse_places(["Boston" + filler * 20_000 + "MA"])
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize(

@@ -279,30 +279,33 @@ def build_tasks(
     ]
     # The jobs the user chose come first, and of those the ones that close this week (CH-296).
     chosen = _chosen_jobs(session)
-    known = {job.dedupe_key for job, _, _ in todo}
+    # By posting, not by title: another opening with the same title is another job.
+    known = {job.id for job, _, _ in todo}
+    wanted = with_other_postings(session, {job.id for job in chosen})
     waiting: list[tuple[Job, float, datetime | None]] = [
         (job, assessment.fit_score or 0.0, due) for job, assessment, due in todo
     ]
     chosen_at: dict[str, int] = {}
     for job in chosen:  # one with no score yet, or that no longer passes the filters
         due = _deadline(job.structured_fields, zone)
-        if job.dedupe_key not in known and job.id not in done and (due is None or due >= now):
+        if job.id in done or (due is not None and due < now):
+            continue
+        if not with_other_postings(session, {job.id}) & known:
             if chosen_at.setdefault(job.dedupe_key, job.source_id) != job.source_id:
                 continue  # the same job, chosen at another site too (CH-303)
             waiting.append((job, 0.0, due))
-    wanted = {job.dedupe_key for job in chosen}
     week = now + timedelta(days=7)
     waiting.sort(
         key=lambda row: (
-            row[0].dedupe_key not in wanted,
-            not (row[0].dedupe_key in wanted and row[2] is not None and row[2] <= week),
+            row[0].id not in wanted,
+            not (row[0].id in wanted and row[2] is not None and row[2] <= week),
         )
     )
     first = waiting[: plan.tasks_per_plan]
     late = [row for row in first if not _in_time(row[2], plan.apply_minutes, free)]
     in_time = [row for row in waiting if _in_time(row[2], plan.apply_minutes, free)]
     for job, score, due in [*late, *in_time[: plan.tasks_per_plan]]:
-        mine = job.dedupe_key in wanted
+        mine = job.id in wanted
         label = f"{job.title} at {job.company.name}"
         tasks.append(
             PlanTask(f"Apply: {label}", plan.apply_minutes, score, due, "apply", job.id, mine)
