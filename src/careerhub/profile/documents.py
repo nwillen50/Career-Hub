@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from careerhub.core.textfile import decode_text
+from careerhub.profile.pdf_order import reordered
 
 #: Files bigger than this are refused, so a huge file can't use all memory.
 MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -318,7 +319,7 @@ def _read_pdf(path: Path) -> DocumentText:
         for index in range(pages):
             page = pdf[index]
             textpage = page.get_textpage()
-            parts.append(textpage.get_text_range())
+            parts.append(reordered(textpage) or textpage.get_text_range())
             textpage.close()
             page.close()
     finally:

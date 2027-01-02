@@ -12,6 +12,7 @@ Who the user is and what they want (build step 3, epic CH-18). Everything here i
 | `inputs` | Finds the LaTeX resume and the transcript PDF | CH-57 | Built |
 | `profile` | `load_profile()` assembles everything; `format_profile()` prints it | CH-57 | Built |
 | `documents` | Reads the text of a resume or transcript: PDF, Word, LaTeX, text | CH-90 | Built |
+| `pdf_order` | Reads two kinds of PDF page in order: dates a browser drew first, and terms side by side | CH-387 | Built |
 | `extract` | Resume and transcript into facts for you to review | CH-91 | Built |
 | `facts` | Accept or reject those facts; scoring uses only accepted ones | CH-110 | Built |
 | `eligibility` | Your highest degree, graduation date, and work authorization | CH-113 | Built |
