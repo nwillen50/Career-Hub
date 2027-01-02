@@ -183,6 +183,9 @@ def test_bullet_that_is_no_date_stays(line: str) -> None:
 @pytest.mark.parametrize("line", ["Bachelor\u00b4s degree", "`pandas` and `numpy` are used"])
 def test_accent_used_as_a_quote_stays(line: str) -> None:
     assert _join_accents(line) == line
+    for text in ("the students\u00b4 association", "I\u00b4m a student"):
+        assert _join_accents(text) == text
+    assert _join_accents("Jos\u00b4 e") == "Jos\u00e9"
 
 
 def test_heading_after_an_empty_account_link_stays() -> None:
