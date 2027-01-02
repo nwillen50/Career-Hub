@@ -46,12 +46,18 @@ _REVIEW_BEGINS = re.compile(
 #: "Late applications will not be accepted": then the date was the end, whatever else it says.
 _NO_LATER = re.compile(
     r"\blate applications\b[^.\n]{0,30}\bnot\b|\bapplications? (?:received|submitted|sent) after\b"
-    r"[^.\n]{0,40}\bnot be\b",
+    r"[^.\n]{0,40}\bnot be\b"
+    r"|\bapplications?\b[^.\n]{0,20}\bnot (?:be )?(?:accepted|considered|reviewed)\b[^.\n]{0,20}"
+    r"\bafter\b|\bno (?:\w+ )?applications\b[^.\n]{0,40}\bafter\b"
+    r"|\b(?:not|cannot|can't|won't) (?:accept|consider|review) (?:\w+ )?applications\b[^.\n]{0,40}"
+    r"\bafter\b",
     re.I,
 )
 #: After an early word, these say that the date is the end all the same.
 _THE_END = re.compile(
-    r"\b(?:final|last|regular|clos(?:e|es|ing))\b|, (?:but )?the deadline\b", re.I
+    r"\b(?:final|last|regular|clos(?:e|es|ing))\b|, (?:but )?the deadline\b"
+    r"|\bby the (?:application )?deadline (?:of|on)\b",
+    re.I,
 )
 #: One round of several. A later one may follow, but without one this was the end.
 _ROUND = re.compile(
@@ -166,8 +172,6 @@ def open_round(text: str | None, deadline: date | None, today: date) -> date | N
     mentions = _mentions(text or "")
     here = [mention for mention in mentions if mention.falls_on(deadline)]
     early = [mention.early for mention in here]
-    if any(mention.considered for mention in here) and _NO_LATER.search(text or ""):
-        return deadline
     if not here or not all(e or _ROUND.search(m.label) for e, m in zip(early, here, strict=True)):
         return deadline
     # Without a year, only a date further on in the posting can be a later one. Any other is a round
@@ -179,6 +183,8 @@ def open_round(text: str | None, deadline: date | None, today: date) -> date | N
         if mention.later and (mention.year or n > last)
     ]
     later = [day for day in others if day is not None]
+    if not later and any(m.considered for m in here) and _NO_LATER.search(text or ""):
+        return deadline  # with a later date, "none are accepted after" is about that one
     if ahead := [day for day in later if day >= today]:
         return min(ahead)
     if later:

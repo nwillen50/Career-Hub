@@ -229,15 +229,31 @@ def _day(value: object) -> date | None:
         return None
 
 
+_CODES = r"(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)"
+_DOLLAR_CODES = r"(?:CAD|AUD|NZD|SGD|HKD)"
+_NUMBER = r"\d(?:[\d.,]*\d)?[kK]?"  # not the full stop behind it
+_AMOUNT = rf"\$[ \t]?{_NUMBER}(?:\s{{0,2}}(?:-|\u2013|\u2014|to)\s{{0,2}}\$?[ \t]?{_NUMBER})?"
 _OTHER_MONEY = re.compile(
-    r"(?:[\u00a3\u20ac]|\b(?:CA|C|A|AU|S)\$|\b(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b\s?)\s?\d"
-    r"|\d\s?(?:[\u00a3\u20ac]|(?:GBP|EUR|CHF|CAD|AUD|SEK|DKK|NOK|PLN|INR)\b)"
+    rf"(?:[\u00a3\u20ac]|\b(?:CA|C|A|AU|S)\$|\b{_CODES}\b)[ \t]?\d"
+    rf"|\d[kK]?[ \t]?(?:[\u00a3\u20ac]|{_CODES}\b)"
 )
-_AMOUNT = r"\$\s?[\d.,]+[kK]?(?:\s{0,2}(?:-|\u2013|\u2014|to)\s{0,2}\$?\s?[\d.,]+[kK]?)?"
 _OTHER_DOLLARS = re.compile(
-    rf"\b(?:CAD|AUD|NZD|SGD|HKD)\s?{_AMOUNT}|{_AMOUNT}\s?(?:\(\s?)?(?:CAD|AUD|NZD|SGD|HKD)\b"
+    rf"\b{_DOLLAR_CODES}[ \t]?{_AMOUNT}|{_AMOUNT}[ \t]?(?:\([ \t]?)?{_DOLLAR_CODES}\b"
 )
 _DOLLARS = re.compile(r"(?<![A-Za-z])\$\s?\d|\bUS\$|\bUSD\b")
+#: "CAD" is also the software of every mechanical engineer: "CAD experience", "SolidWorks, CAD".
+_CAD_SOFTWARE = re.compile(
+    r"(?<!\d{3} )(?<!\d[kK] )\bCAD(?=[ \t]*/|[- \t]+"
+    r"(?:based|experience|software|skills?|design\w*|model\w*|tools?"
+    r"|packages?|systems?|programs?|drawings?|files?|work|proficiency|knowledge|engineers?"
+    r"|drafting|data|and|or)\b)|(?<=[A-Za-z], )CAD\b|(?<=[A-Za-z]/)CAD\b"
+)
+#: What a company raised or sells says nothing about pay: "a $50M Series B", "\u20ac20 million".
+_COMPANY_SUMS = re.compile(
+    r"(?:\b(?:US|CA|C|A|AU|S))?[$\u00a3\u20ac]\s?\d[\d.,]*\s?(?:[MB]|mm|bn|[mb]illion|trillion)\b"
+    r"|\b(?:USD|GBP|EUR|CAD|AUD)\s?\d[\d.,]*\s?(?:[MB]|mm|bn|[mb]illion|trillion)\b",
+    re.I,
+)
 
 
 def pays_other_money(text: str | None) -> bool:
@@ -246,7 +262,7 @@ def pays_other_money(text: str | None) -> bool:
     A model copies "\u00a350,000" into the field for dollars, which hid a job in London that pays
     more than the lowest pay asked for (CH-371). Nothing is converted: the pay counts as not known.
     """
-    text = text or ""
+    text = _COMPANY_SUMS.sub(" ", _CAD_SOFTWARE.sub(" ", text or ""))
     if _OTHER_DOLLARS.search(text):  # "$85,000 - $95,000 CAD"
         return not _DOLLARS.search(_OTHER_DOLLARS.sub(" ", text))
     return bool(_OTHER_MONEY.search(text)) and not _DOLLARS.search(text)

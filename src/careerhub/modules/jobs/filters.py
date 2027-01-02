@@ -51,7 +51,7 @@ from careerhub.modules.jobs.places import (
     state_of_city,
 )
 from careerhub.modules.jobs.store import stopped_sources
-from careerhub.modules.jobs.visa import visa_flag
+from careerhub.modules.jobs.visa import says_country, visa_flag
 from careerhub.profile.eligibility import Eligibility, rank
 from careerhub.profile.models import HardConstraints
 
@@ -678,7 +678,9 @@ def _location_ok(
         for wanted in constraints.locations
         if constraints.remote_ok or not place.remote
     ):
-        return None, f"{where} doesn't say which city"
+        told = all(_read_wanted(wanted).city is None for wanted in constraints.locations)
+        named = all(place.city for place in read_places)
+        return None, f"{where} doesn't say which {'state' if told and named else 'city'}"
     return False, f"located in {where}, outside your locations"
 
 
@@ -1126,7 +1128,9 @@ def _eligibility(
 #: The usual ITAR paragraph: "... or be eligible to obtain the required authorizations from the U.S.
 #: Department of State". Few get one, so the job is shown with a note, not as open (CH-371).
 _EXPORT_LICENSE = re.compile(
-    r"\beligible to (?:obtain|receive)\b[^.\n]{0,60}\bauthorizations?\b", re.I
+    r"\bor (?:\(\w+\) )?(?:(?:be|is|are|otherwise) )*eligible to (?:obtain|receive)\b[^.\n]{0,60}"
+    r"(?<!access )\bauthorizations?\b",  # a "DOE Q access authorization" is a clearance
+    re.I,
 )
 _OR_REMOTE = re.compile(r"\bor\s+(?:work\s+)?(?:fully|100%|entirely)\s+remote(?:ly)?\b", re.I)
 _HYBRID_ROLE = re.compile(
@@ -1141,6 +1145,14 @@ _REMOTE_JOB = re.compile(
     re.I,
 )
 _DENIED = re.compile(r"\b(?:not|no|never|nor|cannot|without)\b|n['\u2019]t\b", re.I)
+#: The same behind the words: "Hybrid work is not available", but not "fully remote, no travel".
+_DENIED_AFTER = re.compile(
+    r"(?:\b(?:not|never|no longer|cannot be)|n['\u2019]t)\s+(?:\w+\s+){0,2}?(?:available|accept\w*"
+    r"|possible|offer\w*|allow\w*|permit\w*|options?|support\w*|consider\w*|approv\w*|grant\w*)\b"
+    r"|\bunavailable\b|\bafter (?:your |the )?(?:first |one |two |six |\d+ )(?:\w+ )?"
+    r"(?:days?|weeks?|months?|years?)\b",
+    re.I,
+)
 
 
 def _affirmed(pattern: re.Pattern[str], posting: str) -> bool:
@@ -1150,7 +1162,8 @@ def _affirmed(pattern: re.Pattern[str], posting: str) -> bool:
     """
     for found in pattern.finditer(posting):
         before = re.split(r"[.!?;\n]", posting[max(found.start() - 40, 0) : found.start()])[-1]
-        if not _DENIED.search(before + found[0]):
+        behind = re.split(r"[.!?;\n]", posting[found.end() : found.end() + 80])[0]
+        if not _DENIED.search(before + found[0]) and not _DENIED_AFTER.search(behind):
             return True
     return False
 
@@ -1253,7 +1266,7 @@ def apply_filters(
         fields is not None
         and fields.visa_sponsorship == "no"
         and me.work_authorization == "needs_sponsorship"
-        and visa_flag(fields, job.location, me.work_rights) is None
+        and not says_country(fields, job.location)
     ):  # "Remote", without a country
         uncertain.append("the posting won't sponsor a work visa, and doesn't say for which country")
     if constraints.hide_no_visa_abroad and fields is not None:

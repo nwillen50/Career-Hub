@@ -113,6 +113,11 @@ FOREIGN_CITIES = {
     "kolkata": "IN", "new delhi": "IN", "herzliya": "IL", "haifa": "IL", "jerusalem": "IL",
     "stuttgart": "DE", "bogota": "CO", "medellin": "CO",
     "melbourne": "AU", "sao paulo": "BR", "mexico city": "MX", "dubai": "AE", "seoul": "KR",
+    "prague": "CZ", "lisbon": "PT", "milan": "IT", "budapest": "HU", "bucharest": "RO",
+    "krakow": "PL", "brussels": "BE", "istanbul": "TR", "manila": "PH", "taipei": "TW",
+    "hong kong": "HK", "shanghai": "CN", "beijing": "CN", "shenzhen": "CN", "kyoto": "JP",
+    "osaka": "JP", "bangkok": "TH", "jakarta": "ID", "kuala lumpur": "MY", "buenos aires": "AR",
+    "lagos": "NG", "nairobi": "KE", "auckland": "NZ", "brisbane": "AU",
 }  # fmt: skip
 #: Large US cities whose name alone says the country (none shares it with a big city elsewhere).
 #: The well-known ones, by state: a board often writes "Boston" alone.

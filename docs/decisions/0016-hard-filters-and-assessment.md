@@ -82,3 +82,11 @@ open. Only a date whose own words are about applying can take that place, never 
   costs a reading, and is the exception to ruling out by the listed place.
 - **The usual ITAR paragraph**, which ends in "or be eligible to obtain the required authorizations", is shown with a note to someone who
   needs sponsorship.
+
+## Amendment (CH-372, Jan 2): what the rules of CH-371 took too far
+
+- "CAD" beside a tool, a skill or a comma is the software, not Canadian dollars. Sums in millions are not pay.
+- "Full consideration by December 15" is the end when the posting accepts nothing after it and gives no later date.
+- "Hybrid work is not available" denies as much as "this is not hybrid". Only an authorization offered beside citizenship
+  ("or be eligible to obtain") counts as the ITAR paragraph; a clearance doesn't.
+- Well-known cities abroad, such as Prague and Taipei, are not "maybe in California".

@@ -52,6 +52,15 @@ def foreign_countries(places: list[Place], work_rights: Collection[str] | None) 
     return countries
 
 
+def says_country(fields: JobFields | None, location: str | None) -> bool:
+    """Say whether the posting or the board names a place whose country or region can be read."""
+    places = parse_places([*(fields.locations if fields else []), location or ""])
+    return any(
+        place.country or place.region or (place.city and city_country(place.city))
+        for place in places
+    )
+
+
 def _region_flag(
     fields: JobFields | None, places: list[Place], work_rights: Collection[str] | None
 ) -> VisaFlag | None:
