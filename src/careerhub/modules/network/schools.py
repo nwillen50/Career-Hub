@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
+from careerhub.core.search import fold
 from careerhub.modules.network.schools_table import RANK, Tie, ambiguous_choices, tie_between
 from careerhub.profile.facts import accepted_facts
 from careerhub.profile.files import ProfileFileError, load_preferences, load_profile_doc
@@ -40,12 +41,20 @@ BUILT_IN_ALIASES = {
 
 #: Places that have both "University of X" and a different "X University" (CH-155); for these the
 #: "X University" form keeps the word, so the two schools do not become one.
-_SHARED_NAMES = frozenset({"washington", "miami", "portland", "richmond", "charleston", "dayton"})
+_SHARED_NAMES = frozenset(
+    {"washington", "miami", "portland", "richmond", "charleston", "dayton", "york", "lincoln"}
+)
+
+
+def two_digit_years(text: str) -> set[str]:
+    """Return the last two digits of each year in a class year ("BA 1998", "'98", "05/1998")."""
+    full = re.findall(r"(?<!\d)(?:19|20)(\d\d)(?!\d)", text)
+    return set(full or re.findall(r"(?<!\d)(\d\d)(?!\d)", text))  # in "05/1998", 05 is no year
 
 
 def school_key(name: str, aliases: dict[str, list[str]] | None = None) -> str:
     """Return the key that identifies a school however its name is written."""
-    raw = [w for w in re.findall(r"[a-z0-9]+", name.lower())]
+    raw = [w for w in re.findall(r"[a-z0-9]+", fold(name))]
     words = [w for w in raw if w not in _NOISE]
     key = " ".join(words)
     lead = [w for w in raw if w != "the"]

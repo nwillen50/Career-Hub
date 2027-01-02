@@ -1,8 +1,10 @@
 <article class="card job reacted" role="status">
   <p>Marked <strong>{{ label }}</strong>{% if reason_label %} ({{ reason_label }}){% endif %}.</p>
+  {% if tracker_says %}<p>Your <a href="/tracker">Tracker</a> still has it as <strong>{{ tracker_says }}</strong>. Change it there if that isn't right.</p>{% endif %}
   <form method="post" action="/jobs/{{ job_id }}/undo" hx-post="/jobs/{{ job_id }}/undo" hx-target="closest article" hx-swap="outerHTML">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="feedback_id" value="{{ feedback_id }}">
     <button type="submit">Undo (for {{ seconds }} seconds)</button>
   </form>
 </article>
+{% from "macros.html" import standing %}{{ standing(stands) }}
