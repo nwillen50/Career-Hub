@@ -238,15 +238,17 @@ _OTHER_MONEY = re.compile(
     rf"|\d[kK]?[ \t]?(?:[\u00a3\u20ac]|{_CODES}\b)"
 )
 _OTHER_DOLLARS = re.compile(
-    rf"\b{_DOLLAR_CODES}[ \t]?{_AMOUNT}|{_AMOUNT}[ \t]?(?:\([ \t]?)?{_DOLLAR_CODES}\b"
+    rf"\b{_DOLLAR_CODES}[ \t]?{_AMOUNT}|(?i:\bcurrency:?\s){_DOLLAR_CODES}\s{{1,2}}{_AMOUNT}"
+    rf"|{_AMOUNT}[ \t]?(?:\([ \t]?)?{_DOLLAR_CODES}\b"
 )
 _DOLLARS = re.compile(r"(?<![A-Za-z])\$\s?\d|\bUS\$|\bUSD\b")
 #: "CAD" is also the software of every mechanical engineer: "CAD experience", "SolidWorks, CAD".
 _CAD_SOFTWARE = re.compile(
-    r"(?<!\d{3} )(?<!\d[kK] )\bCAD(?=[ \t]*/|[- \t]+"
+    r"(?<!\d{3} )(?<!\d\.\d\d )(?<!\d[kK] )\bCAD"
+    r"(?=[ \t]*/(?![ \t]*(?:year|yr|annum|hour|hr|month|week|day)\b)|[- \t]+"
     r"(?:based|experience|software|skills?|design\w*|model\w*|tools?"
     r"|packages?|systems?|programs?|drawings?|files?|work|proficiency|knowledge|engineers?"
-    r"|drafting|data|and|or)\b)|(?<=[A-Za-z], )CAD\b|(?<=[A-Za-z]/)CAD\b"
+    r"|drafting|data|and|or)\b)|(?<=[A-Za-z], )CAD\b(?![ \t]*\$?[ \t]?\d)|(?<=[A-Za-z]/)CAD\b"
 )
 #: What a company raised or sells says nothing about pay: "a $50M Series B", "\u20ac20 million".
 _COMPANY_SUMS = re.compile(

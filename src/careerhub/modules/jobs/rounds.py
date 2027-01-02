@@ -43,14 +43,19 @@ _CONSIDERED = re.compile(r"\b(?:full|best|first) consideration\b", re.I)
 _REVIEW_BEGINS = re.compile(
     r"\breview(?:ing)? of applications (?:will )?(?:begins?|starts?)\b", re.I
 )
+#: "After this date", "after the deadline", "after January 5", but not "after the job is filled".
+_AFTER = (
+    r"(?<!until )\bafter (?:that|this|it|then|midnight|the (?:\w+ )?(?:deadline|date)"
+    rf"|(?:{'|'.join(_MONTHS)})[a-z]*\.? \d|\d)"
+)
 #: "Late applications will not be accepted": then the date was the end, whatever else it says.
 _NO_LATER = re.compile(
     r"\blate applications\b[^.\n]{0,30}\bnot\b|\bapplications? (?:received|submitted|sent) after\b"
     r"[^.\n]{0,40}\bnot be\b"
     r"|\bapplications?\b[^.\n]{0,20}\bnot (?:be )?(?:accepted|considered|reviewed)\b[^.\n]{0,20}"
-    r"\bafter\b|\bno (?:\w+ )?applications\b[^.\n]{0,40}\bafter\b"
+    rf"{_AFTER}|\bno (?:\w+ )?applications\b[^.\n]{{0,40}}{_AFTER}"
     r"|\b(?:not|cannot|can't|won't) (?:accept|consider|review) (?:\w+ )?applications\b[^.\n]{0,40}"
-    r"\bafter\b",
+    rf"{_AFTER}",
     re.I,
 )
 #: After an early word, these say that the date is the end all the same.
