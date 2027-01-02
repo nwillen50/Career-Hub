@@ -89,7 +89,10 @@ def add_job_routes(
     client: Callable[[], httpx.Client],
     render: Callable[..., Response],
 ) -> None:
-    """Add the `/add-job` page. `render(request, form, problem, status)` draws it."""
+    """Add the `/add-job` page, which `render(request, form, problem, status, field)` draws.
+
+    `field` is the box the problem is about.
+    """
 
     @app.get("/add-job", response_class=HTMLResponse)
     def show(request: Request) -> Response:
@@ -108,7 +111,7 @@ def add_job_routes(
         try:  # in a thread: a slow job board must not freeze the app's other pages
             job_id, listed = await run_in_threadpool(work)
         except ManualJobError as error:
-            return render(request, form, str(error), 200)
+            return render(request, form, str(error), 200, error.field)
         except ProfileFileError as error:
             return render(request, form, f"Nothing was added. {error}", 200)
         return RedirectResponse(f"/jobs/{job_id}{'?listed=1' if listed else ''}", status_code=303)

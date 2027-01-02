@@ -9,6 +9,7 @@ nightly rules in `ingest.py`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -16,9 +17,11 @@ import httpx
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Source
+from careerhub.modules.jobs.filters import KNOWN_NAMES
 from careerhub.modules.jobs.greenhouse import board_token, html_to_text
 from careerhub.modules.jobs.ingest import FetchError, ingest_source, read_listing, retryable_status
-from careerhub.modules.jobs.places import join_places
+from careerhub.modules.jobs.lever import NOT_FULL_TIME, pay_range
+from careerhub.modules.jobs.places import city_country, join_places, parse_place, place_key
 from careerhub.modules.jobs.sources import require_approved
 from careerhub.modules.jobs.store import IngestReport, NormalizedJob
 
@@ -38,11 +41,12 @@ def compensation_line(posting: dict[str, Any]) -> str:
     for part in components or []:
         if not isinstance(part, dict) or part.get("compensationType") != "Salary":
             continue
+        interval = _text(part.get("interval")).replace("1 ", "per ").lower()
         low, high = part.get("minValue"), part.get("maxValue")
-        if isinstance(low, int | float) and isinstance(high, int | float):
-            interval = _text(part.get("interval")).replace("1 ", "per ").lower()
-            currency = _text(part.get("currencyCode")) or "USD"
-            return f"Compensation: {currency} {low:g} to {high:g} {interval}".strip()
+        if any(end is not None and not isinstance(end, int | float) for end in (low, high)):
+            continue
+        if line := pay_range(part.get("currencyCode"), low, high, interval):
+            return line
     return ""
 
 
@@ -57,6 +61,27 @@ def workplace(posting: dict[str, Any]) -> str:
     return "remote" if posting.get("isRemote") is True else ""
 
 
+def _city_of(office: dict[str, Any]) -> str | None:
+    """Return "New York, NY" for an office that only has a name of its own ("Flatiron Office").
+
+    Most names say the place, and then nothing is added: the text would change, and the posting
+    would be read, and paid for, again (CH-368).
+    """
+    address = office.get("address")
+    postal = address.get("postalAddress") if isinstance(address, dict) else None
+    if not isinstance(postal, dict):
+        return None
+    name, city = _text(office.get("location")).strip(), _text(postal.get("addressLocality")).strip()
+    place = parse_place(name)
+    bare = re.sub(r"\b(?:office|hq|headquarters|campus)\b", " ", place_key(name)).strip()
+    says_where = place.country or place.region or place.remote
+    if not city or not name or says_where or city_country(bare) or bare in KNOWN_NAMES:
+        return None
+    if place_key(city) in place_key(name):
+        return None
+    return ", ".join(filter(None, (city, _text(postal.get("addressRegion")).strip())))
+
+
 def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     """Turn one Ashby posting into a `NormalizedJob`."""
     body = _text(posting.get("descriptionPlain")) or html_to_text(
@@ -66,11 +91,14 @@ def normalize(posting: dict[str, Any], company_name: str) -> NormalizedJob:
     mode = workplace(posting)
     if mode:
         lines.append(f"Workplace: {mode}")
+    if NOT_FULL_TIME.search(kind := _text(posting.get("employmentType"))):
+        lines.append(f"Employment type: {kind}")
     text = "\n".join(line for line in lines if line)
     others = posting.get("secondaryLocations")
-    offices = [posting.get("location")]
-    if isinstance(others, list):
-        offices += [office.get("location") for office in others if isinstance(office, dict)]
+    offices = [posting.get("location"), _city_of(posting)]
+    for office in others if isinstance(others, list) else []:
+        if isinstance(office, dict):
+            offices += [office.get("location"), _city_of(office)]
     return NormalizedJob(
         company_name=company_name,
         external_id=str(posting["id"]),
@@ -105,7 +133,7 @@ def fetch_ashby(source: Source, client: httpx.Client | None = None) -> list[Norm
             if not isinstance(record, dict) or record.get("isListed", True)
         ]
         return read_listing(listed, lambda record: normalize(record, source.name))
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise FetchError("Ashby's reply had an unexpected shape.") from None
 
 

@@ -12,11 +12,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from careerhub.core.models import Job, PlanBlock
+from careerhub.core.localtime import user_day
+from careerhub.core.models import Application, Assessment, Interaction, Job, Person, PlanBlock
+from careerhub.modules.jobs.applications import TO_APPLY_STATUSES, open_posting
 from careerhub.modules.jobs.reactions import applied_job_ids, settled_job_ids
+from careerhub.modules.jobs.same_job import with_other_postings
 from careerhub.modules.plan.weekly import WeekPlan
 
 PLAN_LENGTH = timedelta(days=7)
@@ -80,30 +83,59 @@ def kept_blocks(session: Session, now: datetime) -> list[KeptBlock]:
     applied, settled = applied_job_ids(session), settled_job_ids(session)
     ids = {block.job_id for block in rows}
     company: dict[int | None, int] = {}
-    gone = set(settled)  # not interested, posting closed, or applied already
+    gone = set(settled)  # not interested, posting closed, hidden, or applied already
     for job in session.scalars(select(Job).where(Job.id.in_(ids))):
         company[job.id] = job.company_id
-        if job.status == "closed":
+        if open_posting(session, job) is None:
             gone.add(job.id)
+    # Hidden by the user's rules since, unless they chose the job, perhaps in another source's
+    # posting of it (CH-347).
+    hidden = set(
+        session.scalars(
+            select(Assessment.job_id).where(
+                Assessment.job_id.in_(ids), Assessment.filter_passed.is_(False)
+            )
+        )
+    )
+    chosen = select(Application.job_id).where(Application.status.in_(TO_APPLY_STATUSES))
+    if hidden:
+        gone |= hidden - with_other_postings(session, set(session.scalars(chosen)))
     # One message covers every job at a company, so it counts while any of them is still to do.
     waiting = {
         company.get(block.job_id)
         for block in rows
         if block.kind == "apply" and block.done_at is None and block.job_id not in gone
     }
+    contacted = _contacted(session, set(company.values()))
     found = []
     for block in rows:
+        about = company.get(block.job_id)
         if block.done_at is not None:
             found.append(KeptBlock(block, "done"))
         elif block.kind == "apply" and block.job_id in applied:
             found.append(KeptBlock(block, "done", from_tracker=True))
-        elif block.job_id in gone and not (
-            block.kind == "outreach" and company.get(block.job_id) in waiting
+        elif (
+            block.kind == "outreach"
+            and about in contacted
+            and user_day(contacted[about]) >= user_day(block.kept_at)
         ):
+            found.append(KeptBlock(block, "done", from_tracker=True))
+        elif block.job_id in gone and not (block.kind == "outreach" and about in waiting):
             found.append(KeptBlock(block, "dropped"))
         else:
             found.append(KeptBlock(block, "open"))
     return found
+
+
+def _contacted(session: Session, companies: set[int]) -> dict[int | None, datetime]:
+    """Return when you last logged a contact with someone at each of these companies (CH-384)."""
+    rows = session.execute(
+        select(Person.company_id, func.max(Interaction.occurred_at))
+        .join(Interaction, Interaction.person_id == Person.id)
+        .where(Person.company_id.in_(companies))
+        .group_by(Person.company_id)
+    )
+    return {company: when for company, when in rows}
 
 
 def progress(blocks: list[KeptBlock]) -> Progress:
@@ -142,11 +174,13 @@ def minutes_done_this_week(session: Session, now: datetime) -> int:
     """Return the minutes finished in plans whose seven days are not over yet.
 
     A plan made in the middle of a week fits what is left of it; the next week starts fresh,
-    whenever the last blocks were finished.
+    whenever the last blocks were finished. In the plan you keep now, what the Tracker finished
+    counts too (CH-344).
     """
     rows = session.scalars(
         select(PlanBlock).where(
             PlanBlock.done_at.is_not(None), PlanBlock.kept_at > now - PLAN_LENGTH
         )
     )
-    return sum(int((b.ends_at - b.starts_at).total_seconds() // 60) for b in rows)
+    finished = sum(int((b.ends_at - b.starts_at).total_seconds() // 60) for b in rows)
+    return finished + sum(kept.minutes for kept in kept_blocks(session, now) if kept.from_tracker)

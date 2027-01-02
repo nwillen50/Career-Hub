@@ -48,13 +48,14 @@ def read_power_source() -> PowerSource:
 def keep_awake(spawn: Callable[..., Any] = subprocess.Popen) -> Iterator[None]:
     """Keep the Mac from going to sleep on its own while the block runs (does nothing elsewhere).
 
-    `-w` ties `caffeinate` to this process, so it also ends if the run is killed. If it can't be
-    started, the run goes on without it.
+    `-s` holds it on power, also when it woke with a dark screen, where `-i` does nothing (CH-381);
+    `-i` is for a run on battery. `-w` ties `caffeinate` to this process, so it also ends if the run
+    is killed. If it can't be started, the run goes on without it.
     """
     helper = None
     if sys.platform == "darwin":
         with suppress(OSError):
-            helper = spawn(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())])
+            helper = spawn(["/usr/bin/caffeinate", "-i", "-s", "-w", str(os.getpid())])
     try:
         yield
     finally:

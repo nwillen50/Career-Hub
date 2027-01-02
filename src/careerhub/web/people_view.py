@@ -9,17 +9,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from careerhub.core.models import Company, Interaction, Person
 from careerhub.core.search import contains
 from careerhub.core.settings import load_settings
-from careerhub.modules.network.interactions import CHANNELS
+from careerhub.modules.network.interactions import CHANNELS, is_import_tag
 
 MAX_CONTACTS = 300
 MAX_INTERACTIONS = 100
-_IMPORTED_PREFIX = "alumni:"
 
 
 @dataclass(frozen=True)
@@ -60,8 +59,8 @@ def _day(moment: datetime | None, zone: ZoneInfo) -> str:
 def split_how_known(how_known: str | None) -> tuple[str, str]:
     """Split `how_known` into the user's own words and the imported alumni tags."""
     notes = [n.strip() for n in (how_known or "").split(";") if n.strip()]
-    imported = [n for n in notes if n.lower().startswith(_IMPORTED_PREFIX)]
-    own = [n for n in notes if not n.lower().startswith(_IMPORTED_PREFIX)]
+    imported = [n for n in notes if is_import_tag(n)]
+    own = [n for n in notes if not is_import_tag(n)]
     return "; ".join(own), "; ".join(imported)
 
 
@@ -113,14 +112,20 @@ def gather_contacts(session: Session, text: str = "") -> list[ContactView]:
 
 
 def gather_interactions(session: Session, now: datetime) -> list[InteractionView]:
-    """Return the newest logged contacts, each with its follow-up state."""
+    """Return the newest logged contacts, and older ones that still wait for a follow-up.
+
+    Only this page can finish one, so none may drop off its end (CH-331).
+    """
     zone = ZoneInfo(load_settings().timezone)
     labels = dict(CHANNELS)
+    order = (Interaction.occurred_at.desc(), Interaction.id.desc())
+    newest = select(Interaction.id).order_by(*order).limit(MAX_INTERACTIONS)
+    waiting = and_(Interaction.follow_up_due.is_not(None), Interaction.follow_up_done.is_(False))
     rows = session.execute(
         select(Interaction, Person)
         .join(Person, Person.id == Interaction.person_id)
-        .order_by(Interaction.occurred_at.desc(), Interaction.id.desc())
-        .limit(MAX_INTERACTIONS)
+        .where(or_(Interaction.id.in_(newest), waiting))
+        .order_by(*order)
     ).all()
     return [
         InteractionView(
@@ -133,10 +138,15 @@ def gather_interactions(session: Session, now: datetime) -> list[InteractionView
             summary=i.summary or "",
             follow_up=_day(i.follow_up_due, zone),
             done=i.follow_up_done,
-            overdue=bool(i.follow_up_due and not i.follow_up_done and i.follow_up_due <= now),
+            overdue=not i.follow_up_done and "" < _day(i.follow_up_due, zone) <= _day(now, zone),
         )
         for i, p in rows
     ]
+
+
+def older_interactions(session: Session, shown: int) -> int:
+    """Return how many logged contacts the Interactions page leaves out."""
+    return max(0, (session.scalar(select(func.count()).select_from(Interaction)) or 0) - shown)
 
 
 def people_choices(session: Session) -> list[tuple[int, str]]:

@@ -46,3 +46,11 @@ temporary home folder.
 - **Still needs a Mac session:** run `hub schedule install`, then the `launchctl bootstrap` line, and
   check the next morning that `shortlist/index.html` updated (the "5 consecutive nights" check).
 - If the venv moves, run `hub schedule install` again to refresh the path.
+
+## Amendment (CH-381, Jan 2): compared with Apple's documentation and sources
+
+- `caffeinate -i` has no effect while the Mac is awake with a dark screen, which is how launchd may start a job. `-s` has, on power. We use both.
+- The guide first suggests the setting that keeps the Mac awake on power. The `pmset` wake is at the run time, not two minutes before:
+  a job that came due during sleep starts at the wake, and after a wake nobody asked for the Mac may soon sleep again.
+- A changed Python binary, a switched-off background item and a hidden notification can each lose a night or its notice, and no
+  code can see them. They are in `setup.md` and `mac-session.md`.
