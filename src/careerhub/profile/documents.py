@@ -270,11 +270,11 @@ def _scanned_message(numbers: list[int]) -> str:
 _ALONE = {
     "\u00b4": "\u0301", "\u00a8": "\u0308", "\u02c6": "\u0302", "\u02dc": "\u0303",
     "\u02c7": "\u030c", "\u02d8": "\u0306", "\u02d9": "\u0307", "\u02da": "\u030a",
-    "\u02dd": "\u030b", "\u00b8": "\u0327", "`": "\u0300",
+    "\u02dd": "\u030b", "`": "\u0300",
 }  # fmt: skip
 _ACCENT_ALONE = re.compile(
-    r"((?<=[^\W\d_])`|[\u00b4\u00a8\u02c6\u02dc\u02c7\u02d8\u02d9\u02da\u02dd\u00b8])[ ]?"
-    r"([A-Za-z\u0131])"
+    r"((?<=[^\W\d_])`(?=[^\W\d_])|\u00b4(?!s\b)"  # not "`pandas` and", "Bachelor\u00b4s"
+    r"|[\u00a8\u02c6\u02dc\u02c7\u02d8\u02d9\u02da\u02dd])[ ]?([A-Za-z\u0131])"
 )
 
 
@@ -289,6 +289,10 @@ def _join_accents(text: str) -> str:
         whole = unicodedata.normalize("NFC", letter + _ALONE[found[1]])
         return whole if len(whole) == 1 else found[0]
 
+    # A cedilla is drawn after its letter: "Franc\u00b8ois".
+    text = re.sub(
+        "([CcSsTt])[ ]?\u00b8", lambda m: unicodedata.normalize("NFC", m[1] + "\u0327"), text
+    )
     return _ACCENT_ALONE.sub(joined, text)
 
 

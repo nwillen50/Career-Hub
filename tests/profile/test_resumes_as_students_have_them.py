@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -145,10 +146,59 @@ def test_other_latex_reads_as_before(source: str, text: str) -> None:
     ("drawn", "text"),
     [
         ("Universit`e de Montr\u00b4eal", "Universit\u00e8 de Montr\u00e9al"),
-        ("Fran\u00b8cois", "Fran\u00e7ois"),
+        ("Franc\u00b8ois S\u00b8ahin", "Fran\u00e7ois \u015eahin"),
         ("run `make test` here", "run `make test` here"),
         ("5\u00b4 11", "5\u00b4 11"),
     ],
 )
 def test_accents_drawn_alone_join_their_letter(drawn: str, text: str) -> None:
     assert _join_accents(drawn) == text
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "3M Company, Saint Paul, MN 55144",
+        "24 Hour Fitness, Carlsbad, CA 92008",
+        "6/22 - 8/22 Acme Robotics, Boston, MA 02110",
+        "Project 2 Maple Labs, Boston, MA 02110",
+    ],
+)
+def test_employer_before_a_city_and_zip_stays(line: str) -> None:
+    assert line.partition(",")[0] in personal_text(line, NAME)
+
+
+def test_capitals_do_not_hang() -> None:
+    start = time.monotonic()
+    personal_text("1 A," + "A" * 250, NAME)
+    assert time.monotonic() - start < 0.5
+
+
+@pytest.mark.parametrize("line", ["* Python 3\n2019", "* Calculus 2 2019", "* 5 talks 2019"])
+def test_bullet_that_is_no_date_stays(line: str) -> None:
+    assert transcript_text(line, NAME) == line
+    assert personal_text(line, NAME) == line
+
+
+@pytest.mark.parametrize("line", ["Bachelor\u00b4s degree", "`pandas` and `numpy` are used"])
+def test_accent_used_as_a_quote_stays(line: str) -> None:
+    assert _join_accents(line) == line
+
+
+def test_heading_after_an_empty_account_link_stays() -> None:
+    assert "Experience" in personal_text("github.com/\nExperience\nAcme", NAME)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["* June 10, 2019", "* 15 August 2019", "Jun 22 - Aug 22 Acme Robotics, Boston, MA 02110"],
+)
+def test_an_awards_date_and_a_jobs_line_stay(line: str) -> None:
+    assert line.partition(",")[0] in personal_text(line, NAME)
+
+
+@pytest.mark.parametrize(
+    "line", ["4501 El Camino Real, Palo Alto, CA 94306", "Home: 12 Avenida Norte, Austin, TX 78701"]
+)
+def test_a_street_without_a_word_for_it_goes(line: str) -> None:
+    assert not any(word in personal_text(line, NAME) for word in ("4501", "Camino", "Avenida"))
