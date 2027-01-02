@@ -31,19 +31,28 @@ _LETTERS = str.maketrans(
     {"ł": "l", "ø": "o", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe"}
     | {"ð": "d", "þ": "th", "ı": "i", "ə": "e"}
 )
-_NEXT = re.compile(r"\s*(?:\||\s/\s)")
-_ENDS = re.compile(r"[,()]|\s[-\u2013\u2014]\s")
-_COUNTRY = ("us", "usa", "u s", "u s a", "united states", "united states of america")
-_ONLY_REMOTE = set("remote flexible anywhere us usa u s a united states of america".split())
-_MODES = ("hybrid", "onsite", "on site", "in office", "in person")
-_SHORT = {"new york city": "new york", "nyc": "new york", "sf": "san francisco"}
+#: What stands between two places, besides ";": "Boston, MA / Remote", "Boston | New York".
+_NEXT_PLACE = re.compile(r"\s*\|\s*|\s/\s")
+#: What stands between the parts of one: "Boston, MA (Hybrid)", "Hybrid - Boston, MA".
+_PLACE_ENDS = re.compile(r"[,()]|\s[-\u2013\u2014]\s")
+_THIS_COUNTRY = ("us", "usa", "u s", "u s a", "united states", "united states of america")
+_ONLY_REMOTE = set(
+    "remote flexible anywhere fully within in the us usa u s a united states of america".split()
+)
+_WORK_MODES = ("hybrid", "onsite", "on site", "in office", "in person")
+_NO_PLACE = (*_WORK_MODES, *_THIS_COUNTRY, "remote", "flexible", "anywhere", "multiple locations")
+_OTHER_NAMES = {
+    "new york city": "new york", "nyc": "new york", "sf": "san francisco",
+    "saint louis": "st louis", "saint paul": "st paul", "united kingdom": "uk",
+}  # fmt: skip
+#: Cities that boards often write without their state. A fixed list, as it decides saved keys.
 _STATE_OF = {
     "new york": "ny", "san francisco": "ca", "los angeles": "ca", "san diego": "ca",
     "palo alto": "ca", "mountain view": "ca", "sunnyvale": "ca", "boston": "ma", "seattle": "wa",
     "chicago": "il", "denver": "co", "austin": "tx", "houston": "tx", "dallas": "tx",
     "atlanta": "ga", "philadelphia": "pa", "pittsburgh": "pa", "minneapolis": "mn",
 }  # fmt: skip
-_STATES = {
+_STATE_CODES = {
     "alabama": "al", "alaska": "ak", "arizona": "az", "arkansas": "ar", "california": "ca",
     "colorado": "co", "connecticut": "ct", "delaware": "de", "district of columbia": "dc",
     "florida": "fl", "georgia": "ga", "hawaii": "hi", "idaho": "id", "illinois": "il",
@@ -54,7 +63,8 @@ _STATES = {
     "north carolina": "nc", "north dakota": "nd", "ohio": "oh", "oklahoma": "ok", "oregon": "or",
     "pennsylvania": "pa", "rhode island": "ri", "south carolina": "sc", "south dakota": "sd",
     "tennessee": "tn", "texas": "tx", "utah": "ut", "vermont": "vt", "virginia": "va",
-    "washington": "wa", "west virginia": "wv", "wisconsin": "wi", "wyoming": "wy", "d c": "dc",
+    "washington": "wa", "west virginia": "wv", "wisconsin": "wi", "wyoming": "wy",
+    "d c": "dc", "puerto rico": "pr", "guam": "gu", "virgin islands": "vi",
 }  # fmt: skip
 
 
@@ -68,18 +78,32 @@ def _squash(text: str) -> str:
 def _place(location: str | None) -> str:
     first = (location or "").split(";")[0]
     words = set(_squash(first).split())
-    if "remote" in words and not words - _ONLY_REMOTE:
+    if "remote" in words and words <= _ONLY_REMOTE:
         return "remote"
-    first = _NEXT.split(first)[0] or first
-    parts = [part for text in _ENDS.split(first) if (part := _squash(text))]
-    parts = [part for part in parts if part not in _MODES] or parts
-    if len(parts) > 1 and parts[-1] in _COUNTRY:
-        parts.pop()
-    parts[:1] = [_SHORT.get(part, part) for part in parts[:1]]
+    spots = [_squash(spot) for spot in _NEXT_PLACE.split(first)]
+    named = [n for n, spot in enumerate(spots) if spot and spot not in _NO_PLACE]
+    chosen = _NEXT_PLACE.split(first)[named[0]] if named else first
+    parts = [part for text in _PLACE_ENDS.split(chosen) if (part := _squash(text))]
+    parts = [part for part in parts if part not in _WORK_MODES] or parts
+    for end in (-1, 0):  # "Boston, MA, USA" and "United States - Boston, MA"
+        if len(parts) > 1 and parts[end] in _THIS_COUNTRY:
+            parts.pop(end)
+    if len(parts) == 1 and parts[0] not in _STATE_CODES:  # "Boston Massachusetts"
+        for name, code in sorted(_STATE_CODES.items(), key=lambda s: -len(s[0])):
+            if parts[0].endswith(f" {name}"):
+                parts = [parts[0].removesuffix(f" {name}"), code]
+                break
+    parts = [_OTHER_NAMES.get(part, part) for part in parts]
+    if len(parts) == 2 and parts[0] in _STATE_CODES.values() and parts[1] not in _STATE_CODES:
+        if parts[1] not in _STATE_CODES.values():
+            parts.reverse()  # "MA - Boston"
     if len(parts) > 1:
-        parts[-1] = _STATES.get(parts[-1], parts[-1])
-    elif parts and parts[0] in _STATE_OF:
-        parts.append(_STATE_OF[parts[0]])
+        parts[-1] = _STATE_CODES.get(parts[-1], parts[-1])
+    elif parts:
+        parts += [_STATE_OF[parts[0]]] if parts[0] in _STATE_OF else []
+        parts = ["us"] if parts[0] in _THIS_COUNTRY else parts
+    if named and "remote" in spots[: named[0]]:
+        parts.insert(0, "remote")  # "Remote | Canada" isn't the office there
     return " ".join(parts)
 
 
@@ -103,24 +127,39 @@ def upgrade() -> None:
                 {"key": key, "id": job_id},
             )
     for key in sorted(changed):
-        # Two postings at one source are two openings, and nothing says which one a copy belongs to.
+        # Two postings at one board are two openings, and nothing says which one a copy belongs to.
         # But a closed one followed by a new one is the same opening, posted again (CH-315).
-        for which in ("1 = 1", "status != 'closed'"):
+        for which in ("1 = 1", "job.status != 'closed'"):
             _link(bind, key, which)
 
 
 def _link(bind: sa.Connection, key: str, which: str) -> None:
-    """Link the originals with `key`, among the postings `which` chooses, if no source has two."""
+    """Make the postings with `key`, among those `which` chooses, one job if no board has two.
+
+    A search site repeats itself, so there two postings are no two openings (ADR-0011).
+    """
     found = bind.execute(
         sa.text(
-            "SELECT id, source_id, duplicate_of_id FROM job "
-            f"WHERE dedupe_key = :key AND {which} ORDER BY first_seen_at, id"
+            "SELECT coalesce(job.duplicate_of_id, job.id) FROM job "
+            f"WHERE job.dedupe_key = :key AND {which} ORDER BY job.first_seen_at, job.id"
         ),
         {"key": key},
-    ).fetchall()
-    if len({source for _, source, _ in found}) < len(found):
+    ).scalars()
+    first, *others = dict.fromkeys(found) or [0]  # none, if all of them are closed
+    if not others:
         return
-    first, *others = [job_id for job_id, _, original in found if original is None] or [None]
+    # Also the copies that have another key, such as the board's posting of a job you pasted.
+    every = ", ".join(str(int(job_id)) for job_id in (first, *others))
+    twice = bind.execute(
+        sa.text(
+            "SELECT 1 FROM job JOIN source ON source.id = job.source_id "
+            f"WHERE (job.id IN ({every}) OR job.duplicate_of_id IN ({every})) "
+            f"AND source.kind != 'themuse' AND {which} "
+            "GROUP BY job.source_id HAVING count(*) > 1 LIMIT 1"
+        )
+    ).first()
+    if twice:
+        return
     for other in others:
         for column in ("id", "duplicate_of_id"):  # one at a time, so each uses its index
             bind.execute(

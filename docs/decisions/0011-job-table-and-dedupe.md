@@ -124,5 +124,6 @@ search site's old posting closes (14 days). A search never lists everything, so 
 A job you applied to came back to Today, because The Muse wrote its place in another way than the company's board. The place in the
 key is now brought to one form first (`store.first_place`): state names become codes, "United States" and "Hybrid" are left out, "Flexible /
 Remote" and "Remote (US)" are "remote", and about twenty large cities get their state when it is missing. "Springfield" doesn't, as there are
-many. The form is part of saved keys, so it uses fixed lists of its own, and a change of it needs a migration. The upgrade links the
-postings it finds to be one job, except where a board has two with the same title: nothing says which one is meant.
+many. The form is part of saved keys, so it uses fixed lists of its own, and a change of it needs a migration. Of "Hybrid | Boston,
+MA" or "Remote / Canada" the part that names a place counts. The upgrade links the postings it finds to be one job, except where a board
+has two with the same title: nothing says which one is meant.

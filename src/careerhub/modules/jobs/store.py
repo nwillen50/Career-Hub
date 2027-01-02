@@ -72,22 +72,28 @@ def squash(text: str | None) -> str:
 
 
 #: What stands between two places, besides ";": "Boston, MA / Remote", "Boston | New York".
-_NEXT_PLACE = re.compile(r"\s*(?:\||\s/\s)")
+_NEXT_PLACE = re.compile(r"\s*\|\s*|\s/\s")
 #: What stands between the parts of one: "Boston, MA (Hybrid)", "Hybrid - Boston, MA".
 _PLACE_ENDS = re.compile(r"[,()]|\s[-\u2013\u2014]\s")
-_THIS_COUNTRY = frozenset(
-    {"us", "usa", "u s", "u s a", "united states", "united states of america"}
+_THIS_COUNTRY = ("us", "usa", "u s", "u s a", "united states", "united states of america")
+_ONLY_REMOTE = set(
+    "remote flexible anywhere fully within in the us usa u s a united states of america".split()
 )
-_ONLY_REMOTE = frozenset("remote flexible anywhere us usa u s a united states of america".split())
-_WORK_MODES = frozenset({"hybrid", "onsite", "on site", "in office", "in person"})
-_STATE_CODES = {name: code.lower() for code, name in US_STATES.items()} | {"d c": "dc"}
-_SHORT_CITIES = {"new york city": "new york", "nyc": "new york", "sf": "san francisco"}
+_WORK_MODES = ("hybrid", "onsite", "on site", "in office", "in person")
+_NO_PLACE = (*_WORK_MODES, *_THIS_COUNTRY, "remote", "flexible", "anywhere", "multiple locations")
+_OTHER_NAMES = {
+    "new york city": "new york", "nyc": "new york", "sf": "san francisco",
+    "saint louis": "st louis", "saint paul": "st paul", "united kingdom": "uk",
+}  # fmt: skip
 #: Cities that boards often write without their state. A fixed list, as it decides saved keys.
 _STATE_OF = {
     "new york": "ny", "san francisco": "ca", "los angeles": "ca", "san diego": "ca",
     "palo alto": "ca", "mountain view": "ca", "sunnyvale": "ca", "boston": "ma", "seattle": "wa",
     "chicago": "il", "denver": "co", "austin": "tx", "houston": "tx", "dallas": "tx",
     "atlanta": "ga", "philadelphia": "pa", "pittsburgh": "pa", "minneapolis": "mn",
+}  # fmt: skip
+_STATE_CODES = {name: code.lower() for code, name in US_STATES.items()} | {
+    "d c": "dc", "puerto rico": "pr", "guam": "gu", "virgin islands": "vi",
 }  # fmt: skip
 
 
@@ -102,18 +108,32 @@ def first_place(location: str | None) -> str:
     """
     first = (location or "").split(";")[0]
     words = set(squash(first).split())
-    if "remote" in words and not words - _ONLY_REMOTE:
+    if "remote" in words and words <= _ONLY_REMOTE:
         return "remote"
-    first = _NEXT_PLACE.split(first)[0] or first
-    parts = [part for text in _PLACE_ENDS.split(first) if (part := squash(text))]
+    spots = [squash(spot) for spot in _NEXT_PLACE.split(first)]
+    named = [n for n, spot in enumerate(spots) if spot and spot not in _NO_PLACE]
+    chosen = _NEXT_PLACE.split(first)[named[0]] if named else first
+    parts = [part for text in _PLACE_ENDS.split(chosen) if (part := squash(text))]
     parts = [part for part in parts if part not in _WORK_MODES] or parts
-    if len(parts) > 1 and parts[-1] in _THIS_COUNTRY:
-        parts.pop()
-    parts[:1] = [_SHORT_CITIES.get(part, part) for part in parts[:1]]
+    for end in (-1, 0):  # "Boston, MA, USA" and "United States - Boston, MA"
+        if len(parts) > 1 and parts[end] in _THIS_COUNTRY:
+            parts.pop(end)
+    if len(parts) == 1 and parts[0] not in _STATE_CODES:  # "Boston Massachusetts"
+        for name, code in sorted(_STATE_CODES.items(), key=lambda s: -len(s[0])):
+            if parts[0].endswith(f" {name}"):
+                parts = [parts[0].removesuffix(f" {name}"), code]
+                break
+    parts = [_OTHER_NAMES.get(part, part) for part in parts]
+    if len(parts) == 2 and parts[0] in _STATE_CODES.values() and parts[1] not in _STATE_CODES:
+        if parts[1] not in _STATE_CODES.values():
+            parts.reverse()  # "MA - Boston"
     if len(parts) > 1:
         parts[-1] = _STATE_CODES.get(parts[-1], parts[-1])
-    elif parts and parts[0] in _STATE_OF:
-        parts.append(_STATE_OF[parts[0]])
+    elif parts:
+        parts += [_STATE_OF[parts[0]]] if parts[0] in _STATE_OF else []
+        parts = ["us"] if parts[0] in _THIS_COUNTRY else parts
+    if named and "remote" in spots[: named[0]]:
+        parts.insert(0, "remote")  # "Remote | Canada" isn't the office there
     return " ".join(parts)
 
 

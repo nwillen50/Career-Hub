@@ -17,6 +17,8 @@ from careerhub.core.secrets import new_database_key
 from careerhub.core.storage import open_engine, session_factory
 from careerhub.modules.jobs import NormalizedJob, store_jobs
 from careerhub.modules.jobs.applications import track
+from careerhub.modules.jobs.manual import add_job
+from careerhub.modules.jobs.reactions import react
 from careerhub.modules.jobs.store import first_place
 from careerhub.modules.plan.weekly import build_tasks
 from careerhub.web.today import gather_today
@@ -35,6 +37,19 @@ SAME = [
     ("Boston, MA | New York, NY", "Boston, MA"),
     ("Cambridge, MA / Remote", "Cambridge, Massachusetts"),
     ("Washington, D.C.", "Washington, DC"),
+    ("Washington D.C.", "Washington, DC"),
+    ("Boston Massachusetts", "Boston, MA"),
+    ("Charleston West Virginia", "Charleston, WV"),
+    ("San Juan, Puerto Rico", "San Juan, PR"),
+    ("USA", "United States"),
+    ("United States - Boston, MA", "Boston, MA"),
+    ("United States | Boston, MA", "Boston, MA"),
+    ("Hybrid | Boston, MA", "Boston, MA"),
+    ("MA - Boston", "Boston, MA"),
+    ("London, UK", "London, United Kingdom"),
+    ("Saint Louis, MO", "St. Louis, Missouri"),
+    ("Remote within the US", "Remote"),
+    ("Remote / Canada", "Remote - Canada"),
     ("Washington, DC", "Washington, District of Columbia"),
     ("M\u00fcnchen, Germany", "Munchen, Germany"),
 ]
@@ -44,6 +59,12 @@ DIFFERENT = [
     ("Springfield", "Springfield, MA"),
     ("Remote", "Remote - Germany"),
     ("Remote", "Boston, MA"),
+    ("Remote / Canada", "Flexible / Remote"),
+    ("Remote | Germany", "Remote | New York, NY"),
+    ("Remote | Canada", "Canada"),
+    ("Hybrid | Boston, MA", "Hybrid | New York, NY"),
+    ("United States | Boston, MA", "United States | New York, NY"),
+    ("Tbilisi, Georgia", "Atlanta, Georgia"),
     ("Washington, DC", "Seattle, Washington"),
     ("New York, NY", "Albany, New York"),
     ("United States", "Remote"),
@@ -126,6 +147,16 @@ def test_the_upgrade_links_what_was_saved_as_two_jobs(session: Session) -> None:
     assert (own.duplicate_of_id, copy.duplicate_of_id) == (None, own.id)
 
 
+def test_the_upgrade_passes_over_jobs_that_are_all_closed(session: Session) -> None:
+    jobs = post(session, "greenhouse", ["Waltham, Massachusetts"], 2)
+    for job in jobs:
+        before(job)
+        job.status = "closed"
+    session.commit()
+    upgraded(session)
+    assert [job.duplicate_of_id for job in jobs] == [None]
+
+
 def test_the_upgrade_keeps_two_openings_apart(session: Session) -> None:
     """Nothing says which of the two the other site's posting is."""
     jobs = post(session, "greenhouse", ["Boston, MA", "Boston, MA, USA"], 2)
@@ -144,6 +175,57 @@ def test_the_upgrade_uses_the_rule_of_the_app() -> None:
         "careerhub.core.migrations.versions.c383a0de0001_places_spelled_differently"
     )
     places = [place for pair in SAME + DIFFERENT for place in pair]
-    places += ["", "; Boston", "US", "Troms\u00f8", "Austin, TX or Remote", "Georgia", "MA, Boston"]
+    places += [
+        "",
+        "; Boston",
+        "US",
+        "Troms\u00f8",
+        "Austin, TX or Remote",
+        "Georgia",
+        "MA, Boston",
+        "Hybrid",
+        "|",
+        " / ",
+    ]
     for place in places:
         assert saved._place(place) == first_place(place), place
+
+
+def test_an_opening_in_another_city_is_no_repost(session: Session) -> None:
+    """Both were "hybrid", so the second was hidden as the one you had turned down."""
+    (old,) = post(session, "greenhouse", ["Hybrid | Boston, MA"], 5)
+    react(session, old.id, "not_interested")
+    source = session.get(Source, old.source_id)
+    assert source is not None
+    item = NormalizedJob(
+        "Acme", "new", "Optical Engineer", "https://e.x/n", "Hybrid | New York, NY"
+    )
+    store_jobs(session, source, [item])
+    new = session.scalars(select(Job).where(Job.external_id == "new")).one()
+    session.add(Assessment(job_id=new.id, filter_passed=True, fit_score=80))
+    session.commit()
+    assert [card.job_id for card in gather_today(session).jobs] == [new.id]
+
+
+def test_the_upgrade_links_a_search_site_that_repeats_itself(session: Session) -> None:
+    (own,) = post(session, "greenhouse", ["Waltham, Massachusetts, United States"], 3)
+    copies = post(session, "themuse", ["Waltham, MA", "Waltham, MA"], 2)
+    for job in (own, *copies):
+        before(job)
+    session.commit()
+    upgraded(session)
+    assert [job.duplicate_of_id for job in (own, *copies)] == [None, own.id, own.id]
+
+
+def test_the_upgrade_follows_a_copy_to_the_job_you_pasted(session: Session) -> None:
+    """Pasted text has no place, so the board's posting has another key than the job it joins."""
+    text = "Design lenses and test them. " * 20
+    pasted = add_job(session, "https://x.example/jobs/9", "Acme", "Optical Engineer", text).job
+    (own,) = post(session, "greenhouse", ["Waltham, Massachusetts, United States"], 2)
+    (copy,) = post(session, "themuse", ["Waltham, MA"], 1)
+    assert own.duplicate_of_id == copy.duplicate_of_id == pasted.id
+    own.dedupe_key = "old"
+    before(copy)
+    session.commit()
+    upgraded(session)
+    assert own.duplicate_of_id == copy.duplicate_of_id == pasted.id
